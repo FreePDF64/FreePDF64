@@ -1,4 +1,6 @@
-27.11.2026 V8.2.2
+29.11.2026 V8.2.2
+Neu -> Leertaste zeigt auf Verzeichnissen die Gesamtgröße an, auf Dateien die Eigenschaften.
+Neu -> ".." steht nun erster Stelle der Dateiliste und öffnet mit Doppelklick das übergeordnete Verzeichnis.
 Fix -> Codeoptimierungen durchgeführt.
 16.11.2026 V8.2.1
 Fix -> Codeoptimierungen durchgeführt. Autosize der Namensspalte funktioniert endlich wie gewünscht - die restlichen Spaltenbreiten kann man manuell anpassen.
