@@ -1,5 +1,6 @@
-30.11.2026 V8.2.3
+02.12.2026 V8.2.3
 Neu -> "Tatsächliche Datei- und Verzeichnisnamen anzeigen" (z.B. "Users" anstatt "Benutzer") und "Systemdateien anzeigen".
+Fix -> "Kopieren" und "Bewegen" nun mit einem kleinen Dialog.
 Fix -> "Versteckte Dateien anzeigen" verbessert.
 29.11.2026 V8.2.2
 Neu -> Leertaste zeigt auf Verzeichnissen die Gesamtgröße an, auf Dateien die Eigenschaften.
