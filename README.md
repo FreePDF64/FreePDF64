@@ -1,4 +1,4 @@
-**Are you looking for a brand-new, fast PDF viewer? Then you’ve come to the right place.: [FreePDF64-Viewer Portable](https://github.com/FreePDF64/FreePDF64ViewerPortable)**
+**Are you looking for a brand-new, fast PDF viewer? Then you’ve come to the right place -> [FreePDF64-Viewer Portable](https://github.com/FreePDF64/FreePDF64ViewerPortable)**
 
 ---
 <div align="center">
