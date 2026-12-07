@@ -57,9 +57,9 @@ var
   var G: TGroupBox; E: TEdit; L: TLabel; R: TSearchRec; Info: string;
   begin
     G := TGroupBox.Create(D); G.Parent := D; G.Caption := Heading;
-    G.SetBounds(S(12), S(Y), S(396), S(88));
+    G.SetBounds(S(12), S(Y), S(456), S(88));
     E := TEdit.Create(D); E.Parent := G; E.ReadOnly := True;
-    E.SetBounds(S(12), S(23), S(372), S(25)); E.Text := Path;
+    E.SetBounds(S(12), S(23), S(432), S(25)); E.Text := Path;
     E.Hint := Path; E.ShowHint := True;
     Info := 'Dateiinformationen nicht verfügbar';
     if FindFirst(Path, faAnyFile, R) = 0 then
@@ -75,7 +75,7 @@ var
   var B: TButton;
   begin
     B := TButton.Create(D); B.Parent := D; B.Caption := Caption;
-    B.SetBounds(S(20+X*128), S(Y), S(124), S(28));
+    B.SetBounds(S(20+X*148), S(Y), S(144), S(28));
     B.WordWrap := True;
     if Code = mrRetry then
     begin
@@ -99,15 +99,15 @@ begin
     if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
       D.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height,
         PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
-    D.ClientWidth := S(420); D.ClientHeight := S(274);
+    D.ClientWidth := S(480); D.ClientHeight := S(274);
     AddFile('Vorhandenes Ziel', APath, 10);
     AddFile('Neue Quelle', ASource, 105);
     Btn('Überschreiben',0,204,mrYes,ACanReplace);
-    Btn('Alle ersetzen',1,204,mrYesToAll,ACanReplace);
-    Btn('Überspringen',2,204,mrIgnore);
-    Btn('Umbenennen',0,236,mrRetry);
-    Btn('Alle überspringen',2,236,mrAll);
-    Btn('Abbrechen',1,236,mrCancel);
+    Btn('Alle überschreiben',1,204,mrYesToAll,ACanReplace);
+    Btn('Umbenennen',2,204,mrRetry);
+    Btn('Überspringen',0,236,mrIgnore);
+    Btn('Alle überspringen',1,236,mrAll);
+    Btn('Abbruch',2,236,mrCancel);
     Result := D.ShowModal;
   finally D.Free; end;
 end;
