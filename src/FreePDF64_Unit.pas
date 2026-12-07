@@ -163,7 +163,6 @@ type
     FwdBtn: TToolButton;
     ActionList1: TActionList;
     LMDShellFolderBackward1: TLMDShellFolderBackward;
-    LMDShellFolderCreateFolder1: TLMDShellFolderCreateFolder;
     LMDShellFolderForward1: TLMDShellFolderForward;
     LMDShellFolderUpLevel1: TLMDShellFolderUpLevel;
     LMDShellListCopy1: TLMDShellEditCopy;
@@ -214,6 +213,8 @@ type
     Bewegen1: TMenuItem;
     Btn_Copy: TSpeedButton;
     VersteckteDateienanzeigen1: TMenuItem;
+    Systemdateienanzeigen1: TMenuItem;
+    TatsaechlicheNamen1: TMenuItem;
     Einstellungen1: TMenuItem;
     N5: TMenuItem;
     N6: TMenuItem;
@@ -391,7 +392,6 @@ type
     Programmfenster1: TMenuItem;
     Dateisystem1: TMenuItem;
     WindowsIntegration1: TMenuItem;
-    UPD: TMenuItem;
     PortMonitorLoglschen1: TMenuItem;
     Timer3: TTimer;
     LetztenPDFPrfberichtanzeigen1: TMenuItem;
@@ -410,6 +410,8 @@ type
     procedure ShowFolders1Click(Sender: TObject);
     procedure Gitternetzlinien1Click(Sender: TObject);
     procedure VersteckteDateienanzeigen1Click(Sender: TObject);
+    procedure Systemdateienanzeigen1Click(Sender: TObject);
+    procedure TatsaechlicheNamen1Click(Sender: TObject);
     procedure Einstellungen1Click(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure PDF_ErstellungClick(Sender: TObject);
@@ -428,6 +430,7 @@ type
     procedure Allelschen1Click(Sender: TObject);
     procedure Anleitung1Click(Sender: TObject);
     procedure LMDShellTree1Change(Sender: TObject; Node: TTreeNode);
+    procedure LMDShellTreeExpanded(Sender: TObject; Node: TTreeNode);
     procedure BtnEditorClick(Sender: TObject);
     procedure FormatBtnClick(Sender: TObject);
     procedure Favoritenspeichern1Click(Sender: TObject);
@@ -581,6 +584,7 @@ type
       Shift: TShiftState; X, Y: Integer);
     procedure Btn_MoveMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
+    procedure Btn_NewFolderClick(Sender: TObject);
     procedure Btn_NewFolderMouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
     procedure Btn_DeleteMouseDown(Sender: TObject; Button: TMouseButton;
@@ -631,16 +635,13 @@ type
       var InfoTip: string);
     procedure AutoFormatClick(Sender: TObject);
     procedure PortMonitorlogansehen1Click(Sender: TObject);
-    procedure UPDClick(Sender: TObject);
     procedure Btn_RenameMouseEnter(Sender: TObject);
+    procedure ShellListEditing(Sender: TObject; Item: TListItem;
+      var AllowEdit: Boolean);
     procedure LMDShellTree1Editing(Sender: TObject; Node: TTreeNode;
       var AllowEdit: Boolean);
     procedure LMDShellTree2Editing(Sender: TObject; Node: TTreeNode;
       var AllowEdit: Boolean);
-    procedure LMDShellTree2MouseDown(Sender: TObject; Button: TMouseButton;
-      Shift: TShiftState; X, Y: Integer);
-    procedure LMDShellTree1MouseDown(Sender: TObject; Button: TMouseButton;
-      Shift: TShiftState; X, Y: Integer);
     procedure PortMonitorLoglschen1Click(Sender: TObject);
     procedure Timer3Timer(Sender: TObject);
     procedure LetztenPDFPrfberichtanzeigen1Click(Sender: TObject);
@@ -652,10 +653,10 @@ type
     private
       { Private-Deklarationen }
       wcActive, wcPrevious: TWinControl;
+      FActualNames: Boolean;
       FSortColumn, FSortColumn2: Integer;
       FSortAscending, FSortAscending2: Boolean;
       FDirectoryNavigation1: Boolean;
-      F2Pressed: Boolean;
       FExplicitExit: Boolean;
       // Patch 19: nur die sichtbare Größenspalte zeichnen.
       FList1OldWndProc, FList2OldWndProc: TWndMethod;
@@ -669,10 +670,37 @@ type
       FParentDummy: string;
       FParentBusy: Boolean;
       FParentInputBusy: Boolean;
+      FParentNavigationList: TLMDShellList;
+      FParentColumnWidths: array[1..3] of Integer;
+      FStableWidths: array[1..2, 0..3] of Integer;
+      FHeaderTracking: array[1..2] of Boolean;
+      FListSubclassHandle1, FListSubclassHandle2: HWND;
+      FFitColumns: Boolean;
+      FColumnGuardActive: Boolean;
+      FStatusUpdatePending: Boolean;
+      FFolderChangeActive1, FFolderChangeActive2: Boolean;
+      FFolderRedrawLocked: array[1..2] of Boolean;
+      FColumnQuietUntil: array[1..2] of UInt64;
+      FColumnQuietTimer: TTimer;
+      FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
+      FStatusUpdateSides: Integer;
+      FActiveListSide: Integer;
+      FStartupActiveListSide: Integer;
       FParentFailed: Boolean;
       FFolderSortPending1, FFolderSortPending2: Boolean;
+      FTextPreviewSource: TLMDShellList;
+      FInfoPreviewSource: TLMDShellList;
+      FInfoPreviewName: string;
       FFolderOrder1, FFolderOrder2: TArray<string>;
       FFolderOrderPath1, FFolderOrderPath2: string;
+      FDirectorySizes: TDictionary<string, string>;
+      FDirectorySizeGeneration1, FDirectorySizeGeneration2: UInt64;
+      FDirectorySizePath1, FDirectorySizePath2: string;
+      procedure TrackReturnFolder(Side: Integer; AFolder: TLMDShellFolder);
+      procedure RestoreReturnFolder(Side: Integer);
+      procedure ColumnQuietTimerTick(Sender: TObject);
+      procedure ResetDirectorySizes(AList: TLMDShellList; AFolder: TLMDShellFolder;
+        var APath: string; var AGeneration: UInt64);
       procedure CaptureFolderOrder(AList: TLMDShellList; AFolder: TLMDShellFolder;
         var Msg: TMessage; var AOrder: TArray<string>; var APath: string);
       procedure DeleteTreeRedrawTimerTick(Sender: TObject);
@@ -682,13 +710,21 @@ type
       procedure ParentNavigate(AList: TLMDShellList);
       procedure List1DrawProbe(var Msg: TMessage);
       procedure List2DrawProbe(var Msg: TMessage);
+      function DirectorySizeKey(AList: TLMDShellList; const Caption: string): string;
+      procedure RequestDirectorySize(AList: TLMDShellList; var Key: Word);
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
       function FreePDF64Speicher: UInt64;
       procedure StatusBarAnpassen;
       procedure FitShellListColumns(AList: TLMDShellList);
+      procedure RestoreStableInfoColumns(AList: TLMDShellList);
+      procedure EnsureListSubclass(AList: TLMDShellList);
       procedure WMFitShellListColumns(var Msg: TMessage); message WM_APP + 173;
+      procedure WMUpdateFolderStatus(var Msg: TMessage); message WM_APP + 175;
+      procedure WMDirectorySizeReady(var Msg: TMessage); message WM_APP + 174;
       procedure WMStartInTray(var Msg: TMessage); message WM_START_IN_TRAY;
       procedure WMActivateFreePDFMain(var Msg: TMessage); message WM_ACTIVATE_FREEPDF_MAIN;
+
+      procedure ApplyActualName(ShellItem: TLMDCustomShellItem);
     public
       { Public-Deklarationen }
       PDF_UeberwachungsDatei: string;
@@ -701,6 +737,7 @@ type
       procedure WMSettingChange(var Message: TMessage); message WM_SETTINGCHANGE;
       procedure WMQueryEndSession(var Msg: TWMQueryEndSession); message WM_QUERYENDSESSION;
       procedure ActiveControlChanged(Sender: TObject);
+      procedure SaveActiveListSide;
       procedure PDFVerknuepfungClick(Sender: TObject);
     protected
     published
@@ -710,6 +747,7 @@ type
 
 var
   FreePDF64_Form: TFreePDF64_Form;
+  DirectorySizeClosing: Boolean; 
   // Globale Variablen
   Left, Top, Width, Height: Integer;
   AP4, AP5, AP6, Editor, Ghostscript, ViewJPEG, QPDF, STA1, STA2, Auswahl,
@@ -737,10 +775,253 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
-  FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
+
+var
+  GExplorerSystemFilesKnown: Boolean = False;
+  GExplorerSystemFilesValue: Boolean = False;
+
+
+type
+  TFPListSubclassProc = function(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
+    lParam: LPARAM; uIdSubclass, dwRefData: NativeUInt): LRESULT; stdcall;
+
+  TDirectorySizeResult = class
+  public
+    CacheKey: string;
+    Display: string;
+  end;
+
+function FPSetWindowSubclass(hWnd: HWND; pfnSubclass: TFPListSubclassProc;
+  uIdSubclass, dwRefData: NativeUInt): BOOL; stdcall;
+  external 'comctl32.dll' name 'SetWindowSubclass';
+
+function FPRemoveWindowSubclass(hWnd: HWND; pfnSubclass: TFPListSubclassProc;
+  uIdSubclass: NativeUInt): BOOL; stdcall;
+  external 'comctl32.dll' name 'RemoveWindowSubclass';
+
+function FPDefSubclassProc(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
+  lParam: LPARAM): LRESULT; stdcall;
+  external 'comctl32.dll' name 'DefSubclassProc';
+
+// Vorwärtsdeklaration, da die Routine bereits in den
+// Verzeichniswechsel- und Menü-Handlern verwendet wird.
+
+
+procedure PaintEmptyListScrollGutter(hWnd: HWND; Dpi: UINT);
+var
+  SI: TScrollInfo;
+  CR: TRect;
+  Gutter: Integer;
+  DC: HDC;
+  OldPen: HPEN;
+  Pen: HPEN;
+  HasScroll: Boolean;
+begin
+  if not IsWindow(hWnd) then Exit;
+
+  ZeroMemory(@SI, SizeOf(SI));
+  SI.cbSize := SizeOf(SI);
+  SI.fMask := SIF_RANGE or SIF_PAGE or SIF_POS;
+  HasScroll := GetScrollInfo(hWnd, SB_VERT, SI) and
+    (SI.nPage > 0) and
+    ((SI.nMax - SI.nMin + 1) > Integer(SI.nPage));
+
+  // Bei echtem Scrollbedarf zeichnet Windows den nativen Scrollbalken.
+  if HasScroll then Exit;
+  if not GetClientRect(hWnd, CR) then Exit;
+
+  Gutter := GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
+  if (Gutter <= 0) or (CR.Right - CR.Left <= Gutter) then Exit;
+
+  // Nur die leere Scrollleistenrinne zeichnen: kein Thumb und keine Pfeile.
+  CR.Left := CR.Right - Gutter;
+  DC := GetDC(hWnd);
+  if DC = 0 then Exit;
+  try
+    FillRect(DC, CR, GetSysColorBrush(COLOR_BTNFACE));
+    Pen := CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DSHADOW));
+    if Pen <> 0 then
+    begin
+      OldPen := SelectObject(DC, Pen);
+      MoveToEx(DC, CR.Left, CR.Top, nil);
+      LineTo(DC, CR.Left, CR.Bottom);
+      SelectObject(DC, OldPen);
+      DeleteObject(Pen);
+    end;
+  finally
+    ReleaseDC(hWnd, DC);
+  end;
+end;
+
+function BlockRootBackspace(AList: TLMDShellList; AFolder: TLMDShellFolder;
+  AMsg: UINT; AKey: WPARAM): Boolean;
+var
+  P, D: string;
+begin
+  Result := False;
+  if not ((AMsg = WM_KEYDOWN) or (AMsg = WM_KEYUP) or
+    (AMsg = WM_CHAR) or (AMsg = CN_KEYDOWN) or
+    (AMsg = CN_KEYUP) or (AMsg = CN_CHAR)) or (AKey <> VK_BACK) then Exit;
+  if (AList = nil) or (AFolder = nil) then Exit;
+  if AList.IsEditing or not Assigned(AFolder.ActiveFolder) then Exit;
+  P := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
+  D := ExtractFileDrive(P);
+  Result := (D <> '') and SameText(P, D);
+end;
+
+function FreePDF64ListSubclass(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
+  lParam: LPARAM; uIdSubclass, dwRefData: NativeUInt): LRESULT; stdcall;
+var
+  Form: TFreePDF64_Form;
+  Side, Col: Integer;
+  HeaderHandle: Winapi.Windows.HWND;
+  NM: PNMHdr;
+  ColumnMask: PCardinal;
+  ColumnWidthPtr: PInteger;
+  OriginalColumnWidth: Integer;
+begin
+  Form := TFreePDF64_Form(Pointer(dwRefData));
+  if (Form = nil) then
+  begin
+    Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+    Exit;
+  end;
+
+  if uIdSubclass = $F64001 then
+    Side := 1
+  else
+    Side := 2;
+
+  // Backspace im Stammverzeichnis vor der nativen LMD-Verarbeitung sperren.
+  if ((Side = 1) and BlockRootBackspace(Form.LMDShellList1,
+      Form.LMDShellFolder1, uMsg, wParam)) or
+     ((Side = 2) and BlockRootBackspace(Form.LMDShellList2,
+      Form.LMDShellFolder2, uMsg, wParam)) then
+  begin
+    Result := 0;
+    Exit;
+  end;
+
+  // LMD baut die Spalten schon vor OnChange neu auf. Zwischen den
+  // einzelnen Schritten darf weder Liste noch Header neu zeichnen.
+  if (uMsg = WM_NCDESTROY) then
+  begin
+    Form.FColumnQuietUntil[Side] := 0;
+    Form.FFolderRedrawLocked[Side] := False;
+  end;
+  if (uMsg = WM_SETREDRAW) and (wParam <> 0) and
+     (Form.FColumnQuietUntil[Side] <> 0) then
+  begin
+    Result := 0;
+    Exit;
+  end;
+  if ((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) and
+     Form.FormLoaded and not Form.FFitColumns and
+     not Form.FHeaderTracking[Side] and
+     (Form.FParentNavigationList = nil) and
+     (Form.FFolderRedrawLocked[Side] or IsWindowVisible(hWnd)) then
+  begin
+    if not Assigned(Form.FColumnQuietTimer) then
+    begin
+      Form.FColumnQuietTimer := TTimer.Create(Form);
+      Form.FColumnQuietTimer.Enabled := False;
+      Form.FColumnQuietTimer.Interval := 15;
+      Form.FColumnQuietTimer.OnTimer := Form.ColumnQuietTimerTick;
+    end;
+    Form.FColumnQuietUntil[Side] := GetTickCount64 + 50; //75;
+    Form.FColumnQuietTimer.Enabled := True;
+    if not Form.FFolderRedrawLocked[Side] then
+    begin
+      Form.FFolderRedrawLocked[Side] := True;
+      FPDefSubclassProc(hWnd, WM_SETREDRAW, 0, 0);
+      HeaderHandle := SendMessage(hWnd, LVM_GETHEADER, 0, 0);
+      if HeaderHandle <> 0 then
+        SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
+    end;
+  end;
+  if (uMsg = WM_PAINT) and (Form.FColumnQuietUntil[Side] <> 0) then
+  begin
+    ValidateRect(hWnd, nil);
+    Result := 0;
+    Exit;
+  end;
+
+  // Die native ListView-Nachricht abfangen. SendMessage-Aufrufe der
+  // LMD-Komponente umgehen den VCL-WindowProc-Hook und muessen deshalb
+  // direkt am nativen Fenster kontrolliert werden.
+  if (uMsg = LVM_SETCOLUMNWIDTH) and
+     (Form.FormLoaded or Form.FColumnGuardActive) and
+     not Form.FFitColumns and not Form.FHeaderTracking[Side] and
+     (wParam <= 3) then
+  begin
+    Col := Integer(wParam);
+    if Form.FStableWidths[Side, Col] > 0 then
+    begin
+      Result := 1;
+      Exit;
+    end;
+  end;
+
+  // Beide Zeichensatzvarianten von LVM_SETCOLUMN abfangen.
+  // LVM_FIRST + 26 = LVM_SETCOLUMNA, LVM_FIRST + 96 = LVM_SETCOLUMNW.
+  // LVM_INSERTCOLUMN wird bewusst nicht abgefangen.
+  if ((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) and
+     (Form.FormLoaded or Form.FColumnGuardActive) and
+     not Form.FFitColumns and not Form.FHeaderTracking[Side] and
+     (wParam >= 1) and (wParam <= 3) and (lParam <> 0) then
+  begin
+    ColumnMask := PCardinal(lParam);
+    Col := Integer(wParam);
+    if ((ColumnMask^ and $0002) <> 0) and
+       (Form.FStableWidths[Side, Col] > 0) then
+    begin
+      ColumnWidthPtr := PInteger(NativeUInt(lParam) + 8);
+      OriginalColumnWidth := ColumnWidthPtr^;
+      ColumnWidthPtr^ := Form.FStableWidths[Side, Col];
+      try
+        Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+      finally
+        ColumnWidthPtr^ := OriginalColumnWidth;
+      end;
+      Exit;
+    end;
+  end;
+
+  // Header-Dragging nativ erkennen, damit manuelle Breitenänderungen
+  // weiterhin erlaubt und anschließend als neue Sollbreite gespeichert werden.
+  if (uMsg = WM_NOTIFY) and (lParam <> 0) then
+  begin
+    NM := PNMHdr(lParam);
+    HeaderHandle := SendMessage(hWnd, LVM_GETHEADER, 0, 0);
+    if NM^.hwndFrom = HeaderHandle then
+    begin
+      if (NM^.code = HDN_BEGINTRACKA) or (NM^.code = HDN_BEGINTRACKW) then
+        Form.FHeaderTracking[Side] := True;
+      Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+      if (NM^.code = HDN_ENDTRACKA) or (NM^.code = HDN_ENDTRACKW) then
+      begin
+        for Col := 0 to 3 do
+          Form.FStableWidths[Side, Col] :=
+            SendMessage(hWnd, LVM_GETCOLUMNWIDTH, Col, 0);
+        Form.FHeaderTracking[Side] := False;
+        PostMessage(Form.Handle, WM_APP + 173, 0, 0);
+      end;
+      Exit;
+    end;
+  end;
+
+  Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+  // Ohne Scrollbedarf bleibt nur eine leere, dezente Rinne sichtbar.
+  // Sobald gescrollt werden muss, uebernimmt Windows den nativen Balken.
+  if uMsg = WM_PAINT then
+    PaintEmptyListScrollGutter(hWnd, Form.CurrentPPI);
+end;
+
 
 // Beim automatischen Anzeigen einer erzeugten PDF darf der gestartete
 // Viewer die Vordergrundaktivierung von FreePDF64 übernehmen.
@@ -1123,6 +1404,26 @@ begin
   wcActive := FreePDF64_Form.ActiveControl;
 end;
 
+procedure TFreePDF64_Form.SaveActiveListSide;
+var
+  IniDat: TIniFile;
+  IniPath: string;
+begin
+  if not FormLoaded then Exit;
+  if FindCmdLineSwitch('viewer-independent', ['-'], True) or
+     FindCmdLineSwitch('viewer-empty', ['-'], True) then
+    Exit;
+
+  IniPath := IncludeTrailingBackslash(ExtractFilePath(Application.ExeName)) +
+    'FreePDF64.ini';
+  IniDat := TIniFile.Create(IniPath);
+  try
+    IniDat.WriteInteger('Start', 'ActiveList', FActiveListSide);
+  finally
+    IniDat.Free;
+  end;
+end;
+
 // Doppelklick auf Splitter2
 procedure TFreePDF64_Form.SplDblClick(Sender: TObject);
 
@@ -1238,7 +1539,9 @@ function UniInputQuery(const ACaption, APrompt: string;
                        var Value: string;
                        const AHint: string = '';
                        const MultiLine: Boolean = False;
-                       const Password: Boolean = False): Boolean;
+                       const Password: Boolean = False;
+                       ACenterControl: TWinControl = nil;
+                       ASelectionLength: Integer = -1): Boolean;
 const
   SOK     = 'OK';
   SCancel = 'Abbrechen';
@@ -1256,20 +1559,32 @@ const
   procedure CenterOnMain(Form: TForm);
   var
     X, Y: Integer;
+    P: TPoint;
+    R: TRect;
   begin
-    X := Application.MainForm.Left +
-         (Application.MainForm.Width - Form.Width) div 2;
-    Y := Application.MainForm.Top +
-         (Application.MainForm.Height - Form.Height) div 2;
-
-    if X < 0 then X := 0;
-    if X + Form.Width > Screen.Width then
-      X := Screen.Width - Form.Width;
-
-    if Y < 0 then Y := 0;
-    if Y + Form.Height > Screen.Height then
-      Y := Screen.Height - Form.Height;
-
+    if Assigned(ACenterControl) then
+    begin
+      P := ACenterControl.ClientToScreen(Point(0, 0));
+      X := P.X + (ACenterControl.ClientWidth - Form.Width) div 2;
+      Y := P.Y + (ACenterControl.ClientHeight - Form.Height) div 2;
+      R := Screen.MonitorFromPoint(P).WorkareaRect;
+      if X + Form.Width > R.Right then X := R.Right - Form.Width;
+      if Y + Form.Height > R.Bottom then Y := R.Bottom - Form.Height;
+      if X < R.Left then X := R.Left;
+      if Y < R.Top then Y := R.Top;
+      Form.Position := poDesigned;
+    end
+    else
+    begin
+      X := Application.MainForm.Left +
+           (Application.MainForm.Width - Form.Width) div 2;
+      Y := Application.MainForm.Top +
+           (Application.MainForm.Height - Form.Height) div 2;
+      if X < 0 then X := 0;
+      if X + Form.Width > Screen.Width then X := Screen.Width - Form.Width;
+      if Y < 0 then Y := 0;
+      if Y + Form.Height > Screen.Height then Y := Screen.Height - Form.Height;
+    end;
     Form.SetBounds(X, Y, Form.Width, Form.Height);
   end;
 
@@ -1359,6 +1674,18 @@ begin
     end;
 
     // Ergebnis
+    Form.ActiveControl := Edit;
+    if not MultiLine then
+    begin
+      if ASelectionLength >= 0 then
+      begin
+        TEdit(Edit).AutoSelect := False;
+        TEdit(Edit).SelStart := 0;
+        TEdit(Edit).SelLength := ASelectionLength;
+      end
+      else
+        TEdit(Edit).SelectAll;
+    end;
     if Form.ShowModal = mrOk then
     begin
       if MultiLine then
@@ -1555,8 +1882,7 @@ begin
         begin
           Memo1.Lines.Clear;
           // AP3: Welche PDF-Datei(en) soll ein Wasserzeichen erhalten?
-          AP3 := IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName)
-            + LMDShellList1.SelectedItems[I].DisplayName;
+          AP3 := LMDShellList1.SelectedItems[I].PathName;
 
           if Uppercase(ExtractFileExt(AP3)) <> ('.PDF') then
           begin
@@ -1754,8 +2080,7 @@ var
 
     if SL.SelCount <> 1 then Exit('');
 
-    Result := IncludeTrailingBackslash(SF.ActiveFolder.PathName) +
-              SL.SelectedItems[0].DisplayName;
+    Result := SL.SelectedItems[0].PathName;
 
     if UpperCase(ExtractFileExt(Result)) <> '.PDF' then
       Result := '';
@@ -1805,9 +2130,9 @@ begin
 
   // Zieldatei bestimmen
   if LMDShellList1.Focused then
-    Zieldatei := IncludeTrailingBackslash(Ziel) + LMDShellList1.SelectedItems[0].DisplayName
+    Zieldatei := IncludeTrailingBackslash(Ziel) + ExtractFileName(LMDShellList1.SelectedItems[0].PathName)
   else
-    Zieldatei := IncludeTrailingBackslash(Ziel) + LMDShellList2.SelectedItems[0].DisplayName;
+    Zieldatei := IncludeTrailingBackslash(Ziel) + ExtractFileName(LMDShellList2.SelectedItems[0].PathName);
 
   // Kommandozeile
   Zeile := Einstellungen_Form.Edit4.Text +
@@ -2064,7 +2389,16 @@ var
   IniFile: String;
   I: Integer;
 begin
+  FreeAndNil(FColumnQuietTimer);
+  DirectorySizeClosing := True;
+  FreeAndNil(FDirectorySizes);
   if FParentDummy <> '' then RemoveDir(FParentDummy);
+  // Native Subclass-Hooks vor dem Freigeben der Komponenten entfernen.
+  if LMDShellList1.HandleAllocated then
+    FPRemoveWindowSubclass(LMDShellList1.Handle, FreePDF64ListSubclass, $F64001);
+  if LMDShellList2.HandleAllocated then
+    FPRemoveWindowSubclass(LMDShellList2.Handle, FreePDF64ListSubclass, $F64002);
+
   // Vor dem Freigeben der Komponenten die originalen Handler herstellen.
   if Assigned(FList1OldWndProc) then
     LMDShellList1.WindowProc := FList1OldWndProc;
@@ -2116,79 +2450,38 @@ begin
 end;
 
 // List all files in a directory: Ergebnis ist in RESULT
-function ListFileDir(const Path: string): Integer;
+function ExplorerShowsSystemFiles: Boolean; forward;
+function SystemFilesEnabled: Boolean; forward;
+
+procedure ReadFolderStatus(const Path: string; out FileCount, DirCount: Integer;
+  out TotalSize: Int64);
 var
   SR: TSearchRec;
   SearchResult: Integer;
-  AttrMask: Integer;
-const
-  faHidden: Byte = 2;
+  ShowHidden, ShowSystem: Boolean;
 begin
-  Result := 0;
-
-  // ListFileDir wird für die Dateizählung verwendet. Verzeichnisse werden
-  // deshalb grundsätzlich nicht mitgezählt. Wenn versteckte/systembedingte
-  // Dateien ausgeblendet sind, werden auch diese nicht gezählt.
-  if FreePDF64_Form.VersteckteDateienanzeigen1.Checked then
-    AttrMask := faAnyFile - faDirectory
-  else
-    AttrMask := faAnyFile - faDirectory - faHidden - faSysFile;
-
-  SearchResult := FindFirst(IncludeTrailingPathDelimiter(Path) + '*.*',
-    AttrMask, SR);
-  if SearchResult <> 0 then
-    Exit;
-
+  FileCount := 0;
+  DirCount := 0;
+  TotalSize := 0;
+  ShowHidden := FreePDF64_Form.VersteckteDateienanzeigen1.Checked;
+  ShowSystem := SystemFilesEnabled;
+  SearchResult := FindFirst(IncludeTrailingPathDelimiter(Path) + '*', faAnyFile, SR);
+  if SearchResult <> 0 then Exit;
   try
     repeat
-      if (SR.Name <> '.') and (SR.Name <> '..') and
-         ((SR.Attr and faDirectory) = 0) then
-        Inc(Result);
+      if (SR.Name = '.') or (SR.Name = '..') then Continue;
+      if not ShowHidden and ((SR.Attr and $02) <> 0) then Continue;
+      if not ShowSystem and ((SR.Attr and $04) <> 0) then Continue;
+      if (SR.Attr and faDirectory) <> 0 then
+        Inc(DirCount)
+      else
+      begin
+        Inc(FileCount);
+        Inc(TotalSize, SR.Size);
+      end;
     until FindNext(SR) <> 0;
   finally
     FindClose(SR);
-  end;
-end;
-
-// Verzeichnisgröße auslesen mit/ohne Unterverzeichnisse
-function GetDirSize(const dir: string; subdir: Boolean): Int64;
-var
-  Rec: TSearchRec;
-  SearchResult: Integer;
-  AttrMask: Integer;
-  CurrentDir: string;
-const
-  faHidden: Byte = 2;
-begin
-  Result := 0;
-  CurrentDir := IncludeTrailingPathDelimiter(dir);
-
-  // Verzeichnisse müssen für die Rekursion mitgefunden werden.
-  // Die eigentliche Größenaddition erfolgt ausschließlich für Dateien.
-  if FreePDF64_Form.VersteckteDateienanzeigen1.Checked then
-    AttrMask := faAnyFile
-  else
-    AttrMask := faAnyFile - faHidden - faSysFile;
-
-  SearchResult := FindFirst(CurrentDir + '*.*', AttrMask, Rec);
-  if SearchResult <> 0 then
-    Exit;
-
-  try
-    repeat
-      if (Rec.Name <> '.') and (Rec.Name <> '..') then
-      begin
-        if (Rec.Attr and faDirectory) <> 0 then
-        begin
-          if subdir then
-            Inc(Result, GetDirSize(CurrentDir + Rec.Name, True));
-        end
-        else
-          Inc(Result, Rec.Size);
-      end;
-    until FindNext(Rec) <> 0;
-  finally
-    FindClose(Rec);
   end;
 end;
 
@@ -2202,80 +2495,281 @@ procedure TFreePDF64_Form.VerbindenBtClick(Sender: TObject);
 begin
   FavClose;
 
-  // Was war die letzte aktive Komponente?
-  if wcActive.Name = 'LMDShellList1' then
-    LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then
-    LMDShellList2.SetFocus;
+  // Letzte aktive Dateiliste wieder fokussieren.
+  if Assigned(wcActive) then
+  begin
+    if wcActive.Name = 'LMDShellList1' then
+      LMDShellList1.SetFocus
+    else if wcActive.Name = 'LMDShellList2' then
+      LMDShellList2.SetFocus;
+  end;
 
   Merge.Click;
 end;
 
 procedure SB_Left;
+var Path: string; FileCount, DirCount: Integer; TotalSize: Int64;
 begin
+  if not Assigned(FreePDF64_Form.LMDShellFolder1.ActiveFolder) then Exit;
+  Path := FreePDF64_Form.LMDShellFolder1.ActiveFolder.PathName;
+  ReadFolderStatus(Path, FileCount, DirCount, TotalSize);
   FreePDF64_Form.StatusBar_Left.SimpleText := 'Datei(en)/Verzeichnis(se): ' +
-    IntToStr(ListFileDir(IncludeTrailingBackslash
-    (FreePDF64_Form.LMDShellFolder1.ActiveFolder.PathName))) + '/' +
-    IntToStr(FreePDF64_Form.LMDShellList1.Items.Count -
-    ListFileDir(IncludeTrailingBackslash(FreePDF64_Form.LMDShellFolder1.
-    ActiveFolder.PathName))) +
-    ' - ' + IntToStr
-    (ListFileDir(IncludeTrailingBackslash(FreePDF64_Form.LMDShellFolder1.
-    ActiveFolder.PathName))) + ' Datei(en)' +
-    ' in ' + FormatByteString
-    (GetDirSize(IncludeTrailingBackslash(FreePDF64_Form.LMDShellFolder1.
-    ActiveFolder.PathName), False));
+    IntToStr(FileCount) + '/' + IntToStr(DirCount) + ' - ' +
+    IntToStr(FileCount) + ' Datei(en) in ' + FormatByteString(TotalSize);
 end;
 
 procedure SB_Right;
+var Path: string; FileCount, DirCount: Integer; TotalSize: Int64;
 begin
+  if not Assigned(FreePDF64_Form.LMDShellFolder2.ActiveFolder) then Exit;
+  Path := FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName;
+  ReadFolderStatus(Path, FileCount, DirCount, TotalSize);
   FreePDF64_Form.StatusBar_Right.SimpleText := 'Datei(en)/Verzeichnis(se): ' +
-    IntToStr(ListFileDir(IncludeTrailingBackslash
-    (FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName))) + '/' +
-    IntToStr(FreePDF64_Form.LMDShellList2.Items.Count -
-    ListFileDir(IncludeTrailingBackslash(FreePDF64_Form.LMDShellFolder2.
-    ActiveFolder.PathName))) + ' - ' +
-    IntToStr(ListFileDir(IncludeTrailingBackslash
-    (FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName))) + ' Datei(en)' +
-    ' in ' + FormatByteString
-    (GetDirSize(IncludeTrailingBackslash(FreePDF64_Form.LMDShellFolder2.
-    ActiveFolder.PathName), False));
+    IntToStr(FileCount) + '/' + IntToStr(DirCount) + ' - ' +
+    IntToStr(FileCount) + ' Datei(en) in ' + FormatByteString(TotalSize);
+end;
+
+procedure TFreePDF64_Form.ApplyActualName(ShellItem: TLMDCustomShellItem);
+var
+  P, N: string;
+  Ctx: TRttiContext;
+  NameField, ExtField: TRttiField;
+begin
+  if not FActualNames or not Assigned(ShellItem) then Exit;
+  if ShellItem.DisplayName = '..' then Exit;
+  P := ShellItem.PathName;
+  // Nur physische Pfade, keine Laufwerkswurzeln oder virtuellen Shell-Objekte.
+  if (Length(P) < 3) or (P[2] <> ':') or (P[3] <> '\') then Exit;
+  N := ExtractFileName(ExcludeTrailingPathDelimiter(P));
+  if (N = '') or (Length(ExcludeTrailingPathDelimiter(P)) <= 2) then Exit;
+  if (ShellItem.DisplayName = N) and (ShellItem.ExtDisplayName = N) then Exit;
+  Ctx := TRttiContext.Create;
+  try
+    try
+      NameField := Ctx.GetType(ShellItem.ClassType).GetField('FDisplayName');
+      ExtField := Ctx.GetType(ShellItem.ClassType).GetField('FExtDisplayName');
+      if (NameField = nil) or (ExtField = nil) then Exit;
+      NameField.SetValue(ShellItem, TValue.From<string>(N));
+      ExtField.SetValue(ShellItem, TValue.From<string>(N));
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 actual name: ' + E.Message));
+    end;
+  finally
+    Ctx.Free;
+  end;
+end;
+
+function ExplorerShowsSystemFiles: Boolean;
+var
+  Reg: TRegistry;
+begin
+  if GExplorerSystemFilesKnown then Exit(GExplorerSystemFilesValue);
+  Result := False;
+  Reg := TRegistry.Create(KEY_READ);
+  try
+    Reg.RootKey := HKEY_CURRENT_USER;
+    if Reg.OpenKeyReadOnly(
+      '\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced') then
+      if Reg.ValueExists('ShowSuperHidden') then
+        Result := Reg.ReadInteger('ShowSuperHidden') = 1;
+  finally
+    Reg.Free;
+  end;
+  GExplorerSystemFilesValue := Result;
+  GExplorerSystemFilesKnown := True;
+end;
+
+function SystemFilesEnabled: Boolean;
+begin
+  // Das Menüelement wird dynamisch in FormCreate angelegt. Während der
+  // frühen LMD-Initialisierung kann es noch nil sein.
+  Result := Assigned(FreePDF64_Form) and
+    Assigned(FreePDF64_Form.Systemdateienanzeigen1) and
+    FreePDF64_Form.Systemdateienanzeigen1.Checked and
+    ExplorerShowsSystemFiles;
 end;
 
 procedure TFreePDF64_Form.VersteckteDateienanzeigen1Click(Sender: TObject);
 var
-  tmpt: TLMDShellListOptions;
-  tmpt2: TLMDShellTreeOptions;
+  ListOptions1, ListOptions2: TLMDShellListOptions;
+  TreeOptions1, TreeOptions2: TLMDShellTreeOptions;
+  FolderPath1, FolderPath2: string;
+  List1HadFocus, List2HadFocus: Boolean;
 begin
-  if not VersteckteDateienanzeigen1.Checked then
-    MessageDlgCenter('Versteckte Dateien werden nur entsprechend der Explorer-Einstellung angezeigt.' + #13 +
-                     'Bedeutet: Wenn aktiviert im Explorer, dann auch sichtbar hier!',
-                      mtInformation, [mbOk]);
+  // Aktuelle Verzeichnisse und Fokus sichern. Das Setzen der LMD-Options
+  // kann die Shell-Listen intern neu initialisieren (bis hin zu "Mein PC").
+  FolderPath1 := LMDShellFolder1.ActiveFolder.PathName;
+  FolderPath2 := LMDShellFolder2.ActiveFolder.PathName;
+  List1HadFocus := LMDShellList1.Focused;
+  List2HadFocus := LMDShellList2.Focused;
 
   VersteckteDateienanzeigen1.Checked := not VersteckteDateienanzeigen1.Checked;
 
-  tmpt := LMDShellList1.Options;
-  tmpt2 := LMDShellTree1.Options;
+  // Jede Komponente behält ihre eigenen Optionen; nur das Hidden-Flag ändern.
+  ListOptions1 := LMDShellList1.Options;
+  ListOptions2 := LMDShellList2.Options;
+  TreeOptions1 := LMDShellTree1.Options;
+  TreeOptions2 := LMDShellTree2.Options;
+
   if VersteckteDateienanzeigen1.Checked then
   begin
-    Include(tmpt, loShowHidden);
-    Include(tmpt2, toShowHidden);
+    Include(ListOptions1, loShowHidden);
+    Include(ListOptions2, loShowHidden);
+    Include(TreeOptions1, toShowHidden);
+    Include(TreeOptions2, toShowHidden);
   end
   else
   begin
-    Exclude(tmpt, loShowHidden);
-    Exclude(tmpt2, toShowHidden);
+    Exclude(ListOptions1, loShowHidden);
+    Exclude(ListOptions2, loShowHidden);
+    Exclude(TreeOptions1, toShowHidden);
+    Exclude(TreeOptions2, toShowHidden);
   end;
-  LMDShellList1.Options := tmpt;
-  LMDShellList2.Options := tmpt;
-  LMDShellTree1.Options := tmpt2;
-  LMDShellTree2.Options := tmpt2;
 
-  LMDShellTree1.RefreshBranches(LMDShellTree1.Selected.Parent);
-  LMDShellTree2.RefreshBranches(LMDShellTree2.Selected.Parent);
+  LMDShellList1.Options := ListOptions1;
+  LMDShellList2.Options := ListOptions2;
+  LMDShellTree1.Options := TreeOptions1;
+  LMDShellTree2.Options := TreeOptions2;
+
+  // Ursprüngliche Verzeichnisse wiederherstellen.
+  if (FolderPath1 <> '') and DirectoryExists(FolderPath1) then
+    LMDShellFolder1.ChDir(FolderPath1);
+  if (FolderPath2 <> '') and DirectoryExists(FolderPath2) then
+    LMDShellFolder2.ChDir(FolderPath2);
+
+  // Die beiden Anzeigeoptionen muessen unabhaengig bleiben. Das Aendern
+  // von loShowHidden/toShowHidden kann den LMD-Filter intern neu aufbauen;
+  // deshalb den kombinierten Filterzustand danach explizit erneut setzen.
+  LMDShellList1.Filtered := FActualNames or not ShowNetworkShares.Checked or
+    not SystemFilesEnabled;
+  LMDShellList2.Filtered := FActualNames or not ShowNetworkShares.Checked or
+    not SystemFilesEnabled;
+  LMDShellTree1.Filtered := FActualNames or not ShowNetworkShares.Checked or
+    not SystemFilesEnabled;
+  LMDShellTree2.Filtered := FActualNames or not ShowNetworkShares.Checked or
+    not SystemFilesEnabled;
+
+  LMDShellFolder1.ActiveFolder.Refresh;
+  LMDShellFolder2.ActiveFolder.Refresh;
+  LMDShellList1.RefreshData;
+  LMDShellList2.RefreshData;
+  Application.ProcessMessages;
+
+
+
+  // Vollstaendige Tree-Aktualisierung nach dem Optionswechsel.
+  LMDShellTree1.Refresh;
+  LMDShellTree2.Refresh;
+  Application.ProcessMessages;
+
+  // Fokus der zuvor aktiven Dateiliste beibehalten.
+  if List1HadFocus then
+    LMDShellList1.SetFocus
+  else if List2HadFocus then
+    LMDShellList2.SetFocus;
 
   SB_Left;
   SB_Right;
+end;
+
+procedure TFreePDF64_Form.Systemdateienanzeigen1Click(Sender: TObject);
+var
+  FolderPath1, FolderPath2: string;
+begin
+  // Beide Seiten unabhaengig sichern, da ein Shell-Refresh die Tree-Auswahl
+  // auf den Root-/Desktop-Knoten zuruecksetzen kann.
+  FolderPath1 := LMDShellFolder1.ActiveFolder.PathName;
+  FolderPath2 := LMDShellFolder2.ActiveFolder.PathName;
+  // AutoCheck ist bewusst False: Der Zustand wird hier explizit umgeschaltet.
+  // Ausschalten muss jederzeit moeglich sein, unabhaengig von Windows.
+  if Systemdateienanzeigen1.Checked then
+    Systemdateienanzeigen1.Checked := False
+  else
+  begin
+    // Einschalten ist nur moeglich, wenn Windows die Anzeige erlaubt.
+    if not ExplorerShowsSystemFiles then
+    begin
+      MessageDlgCenter('Systemdateien werden nur entsprechend der Einstellung in den' + #13 +
+                       'Ordneroptionen des Datei-Explorers angezeigt. Die Ansicht muss' + #13 +
+                       'dort aktiviert sein, damit diese hier auch sichtbar sind.',
+                       mtInformation, [mbOk]);
+      Exit;
+    end;
+    Systemdateienanzeigen1.Checked := True;
+  end;
+
+  LMDShellList1.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+  LMDShellList2.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+  LMDShellTree1.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+  LMDShellTree2.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+
+  LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
+  LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
+  LMDShellTree1.Perform(WM_SETREDRAW, 0, 0);
+  LMDShellTree2.Perform(WM_SETREDRAW, 0, 0);
+  try
+    // Pfade nach dem Umschalten explizit wiederherstellen.
+    if (FolderPath1 <> '') and DirectoryExists(FolderPath1) then
+      LMDShellFolder1.ChDir(FolderPath1);
+    if (FolderPath2 <> '') and DirectoryExists(FolderPath2) then
+      LMDShellFolder2.ChDir(FolderPath2);
+
+    Application.ProcessMessages;
+
+    LMDShellFolder1.ActiveFolder.Refresh;
+    LMDShellFolder2.ActiveFolder.Refresh;
+
+    LMDShellList1.RefreshData;
+    LMDShellList2.RefreshData;
+
+    // Die LMD-Shell uebernimmt Eintraege teilweise erst nach dem Refresh
+    // ueber Nachrichten. Erst diese abarbeiten, dann die fertigen Listen filtern.
+    Application.ProcessMessages;
+
+
+
+    // Vollstaendige Tree-Aktualisierung nach dem Optionswechsel.
+    LMDShellTree1.Refresh;
+    LMDShellTree2.Refresh;
+    Application.ProcessMessages;
+
+    SB_Left;
+    SB_Right;
+  finally
+    LMDShellTree1.Perform(WM_SETREDRAW, 1, 0);
+    LMDShellTree2.Perform(WM_SETREDRAW, 1, 0);
+    LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
+    LMDShellList2.Perform(WM_SETREDRAW, 1, 0);
+
+    LMDShellTree1.Invalidate;
+    LMDShellTree2.Invalidate;
+    LMDShellList1.Invalidate;
+    LMDShellList2.Invalidate;
+
+    LMDShellTree1.Update;
+    LMDShellTree2.Update;
+    LMDShellList1.Update;
+    LMDShellList2.Update;
+  end;
+end;
+
+procedure TFreePDF64_Form.TatsaechlicheNamen1Click(Sender: TObject);
+var
+  Ini: TIniFile;
+  NewValue: Boolean;
+begin
+  NewValue := not TatsaechlicheNamen1.Checked;
+  Ini := TIniFile.Create(IncludeTrailingBackslash(ExtractFilePath(Application.ExeName)) + 'FreePDF64.ini');
+  try
+    Ini.WriteBool('Folder', 'ActualNames', NewValue);
+    TatsaechlicheNamen1.Checked := NewValue;
+  finally
+    Ini.Free;
+  end;
+
+  MessageDlgCenter('Diese Einstellung wird automatisch in der FreePDF64.ini' + #13 +
+                   'gespeichert und beim nächsten Programmstart übernommen.',
+                    mtInformation, [mbOK]);
 end;
 
 // Aufruf der Github-Release-Seite von FreePDF64
@@ -2283,7 +2777,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '27.11.2026';
+  Datum := '06.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -2329,18 +2823,22 @@ begin
   LMDShellList2.SetFocus;
 end;
 
+procedure TFreePDF64_Form.ShellListEditing(Sender: TObject; Item: TListItem;
+  var AllowEdit: Boolean);
+begin
+  AllowEdit := False;
+end;
+
 procedure TFreePDF64_Form.LMDShellTree1Editing(Sender: TObject; Node: TTreeNode;
   var AllowEdit: Boolean);
 begin
-  AllowEdit := F2Pressed;
-//  F2Pressed := False;
+  AllowEdit := False;
 end;
 
 procedure TFreePDF64_Form.LMDShellTree2Editing(Sender: TObject; Node: TTreeNode;
   var AllowEdit: Boolean);
 begin
-  AllowEdit := F2Pressed;
-//  F2Pressed := False;
+  AllowEdit := False;
 end;
 
 procedure TFreePDF64_Form.BackBtnClick(Sender: TObject);
@@ -2470,8 +2968,8 @@ begin
         SelFileList.Capacity := SelCount;
         for I := 0 to SelCount - 1 do
         begin
-          SelFileList.Add(SelectedItems[I].DisplayName);
-          m[I] := SelectedItems[I].DisplayName;
+          SelFileList.Add(ExtractFileName(SelectedItems[I].PathName));
+          m[I] := ExtractFileName(SelectedItems[I].PathName);
           AppendMemoText('Senden folgender Datei(en): '
             + IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName) +
             SelectedItems[I].DisplayName + #13);
@@ -2495,8 +2993,8 @@ begin
         SelFileList.Capacity := SelCount;
         for I := 0 to SelCount - 1 do
         begin
-          SelFileList.Add(SelectedItems[I].DisplayName);
-          m[I] := SelectedItems[I].DisplayName;
+          SelFileList.Add(ExtractFileName(SelectedItems[I].PathName));
+          m[I] := ExtractFileName(SelectedItems[I].PathName);
           AppendMemoText('Senden folgender Datei(en): '
             + IncludeTrailingBackslash(LMDShellFolder2.ActiveFolder.PathName) +
             SelectedItems[I].DisplayName + #13);
@@ -2532,8 +3030,7 @@ begin
           (LMDShellFolder1.ActiveFolder.PathName) + m[I]));
         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
           ' -           Dateigröße: ' + FormatByteString
-          (MyFileSize(IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.
-          PathName) + LMDShellList1.SelectedItems[I].DisplayName))));
+          (MyFileSize(LMDShellList1.SelectedItems[I].PathName))));
       end;
       Closefile(F)
     end
@@ -2546,8 +3043,7 @@ begin
           (LMDShellFolder2.ActiveFolder.PathName) + m[I]));
         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
           ' -           Dateigröße: ' + FormatByteString
-          (MyFileSize(IncludeTrailingBackslash(LMDShellFolder2.ActiveFolder.
-          PathName) + LMDShellList2.SelectedItems[I].DisplayName))));
+          (MyFileSize(LMDShellList2.SelectedItems[I].PathName))));
       end;
       Closefile(F);
     end;
@@ -2675,14 +3171,17 @@ begin
     WriteBool('Folder', 'Gridlines', LMDShellList2.GridLines);
     WriteBool('Folder', 'ResizeEqual', ResizeEqual.Checked);
     WriteBool('Folder', 'ShowHidden', VersteckteDateienanzeigen1.Checked);
+    WriteBool('Folder', 'ShowSystemFiles', Systemdateienanzeigen1.Checked);
+    WriteBool('Folder', 'ActualNames', TatsaechlicheNamen1.Checked);
     // Counter wird separat mit SaveCounter gesichert.
+    WriteInteger('Start', 'ActiveList', FActiveListSide);
     WriteInteger('Start', 'Sort ColumnL', FSortColumn);
     WriteInteger('Start', 'Sort ColumnR', FSortColumn2);
     WriteBool('Start', 'SortDir ColumnL', FSortAscending);
     WriteBool('Start', 'SortDir ColumnR', FSortAscending2);
 
     WriteBool('Start', 'Logdatei', Logdatei.Checked);
-    WriteBool('Start', 'Rename by double-clicking', UPD.Checked);
+    DeleteKey('Start', 'Rename by double-clicking');
     WriteBool('Start', 'ShowNetworkShares Button', ShowNetworkShares.Checked);
     WriteInteger('Start', 'ShowFolders', Baum);
     WriteBool('Start', 'System Tray', InDenTray.Checked);
@@ -2701,12 +3200,12 @@ begin
     WriteBool('Start', 'Watermark bg', Wasserzeichen_Form.bgWatermark.Checked);
     WriteBool('Start', 'Stamp fg', Wasserzeichen_Form.vgStamp.Checked);
     // Linke, rechte Column-Breite schreiben
-    WriteInteger('Start', 'ColumnsL Width1', LMDShellList1.Column[1].Width);
-    WriteInteger('Start', 'ColumnsL Width2', LMDShellList1.Column[2].Width);
-    WriteInteger('Start', 'ColumnsL Width3', LMDShellList1.Column[3].Width);
-    WriteInteger('Start', 'ColumnsR Width1', LMDShellList2.Column[1].Width);
-    WriteInteger('Start', 'ColumnsR Width2', LMDShellList2.Column[2].Width);
-    WriteInteger('Start', 'ColumnsR Width3', LMDShellList2.Column[3].Width);
+    WriteInteger('Start', 'ColumnsL Width1', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 1, 0));
+    WriteInteger('Start', 'ColumnsL Width2', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 2, 0));
+    WriteInteger('Start', 'ColumnsL Width3', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 3, 0));
+    WriteInteger('Start', 'ColumnsR Width1', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 1, 0));
+    WriteInteger('Start', 'ColumnsR Width2', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 2, 0));
+    WriteInteger('Start', 'ColumnsR Width3', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 3, 0));
   end;
   // Speicher wird wieder freigeben
   IniDat.Free;
@@ -3193,6 +3692,10 @@ begin
     PDF_Erstellung.Visible := False;
     FormatBtn.Visible      := False;
     PanelBottom.Visible    := False;
+    FInfoPreviewSource := ShellList;
+    FInfoPreviewName := SelFile;
+    MemoBtn.Visible := True;
+    if Memo1.CanFocus then Memo1.SetFocus;
   end;
 
   MemoBtn.Visible := True;
@@ -3201,7 +3704,8 @@ end;
 
 procedure TFreePDF64_Form.PDFFontsBtnClick(Sender: TObject);
 var
-  I: Integer;
+  ShellList: TLMDShellList;
+  SelFile: string;
   Befehlszeile, Work, PDFDatei: String;
 
   function ActiveList: TLMDShellList;
@@ -3253,6 +3757,9 @@ begin
     Exit;
   end;
 
+  ShellList := ActiveList;
+  SelFile := ShellList.Selected.Caption;
+
   // Arbeitsverzeichnis
   Work := ExtractFilePath(ActiveFolder.ActiveFolder.PathName);
 
@@ -3280,6 +3787,10 @@ begin
     PDF_Erstellung.Visible := False;
     FormatBtn.Visible      := False;
     PanelBottom.Visible    := False;
+    FInfoPreviewSource := ShellList;
+    FInfoPreviewName := SelFile;
+    MemoBtn.Visible := True;
+    if Memo1.CanFocus then Memo1.SetFocus;
   end;
 
   MemoBtn.Visible := True;
@@ -3445,6 +3956,7 @@ var
   Answer: Integer;
   WaitForm: TForm;
   WaitLabel: TLabel;
+  WaitPPI: Integer;
 
   function ActiveList: TLMDShellList;
   begin
@@ -3557,20 +4069,33 @@ begin
     WaitForm := TForm.CreateNew(Self);
     WaitForm.Caption := 'Bitte warten';
     WaitForm.BorderStyle := bsDialog;
-    WaitForm.Position := poScreenCenter;
-    WaitForm.ClientWidth := 400;
-    WaitForm.ClientHeight := 105;
+    WaitForm.Position := poOwnerFormCenter;
+    WaitForm.PopupMode := pmExplicit;
+    WaitForm.PopupParent := Self;
+    WaitForm.Scaled := True;
     WaitForm.BorderIcons := [];
     WaitForm.FormStyle := fsStayOnTop;
+    WaitForm.HandleNeeded;
+    WaitPPI := WaitForm.CurrentPPI;
+    if WaitPPI <= 0 then WaitPPI := 96;
+    WaitForm.Font.Name := 'Segoe UI';
+    WaitForm.Font.Size := 10;
+    WaitForm.ClientWidth := MulDiv(400, WaitPPI, 96);
+    WaitForm.ClientHeight := MulDiv(105, WaitPPI, 96);
 
     WaitLabel := TLabel.Create(WaitForm);
     WaitLabel.Parent := WaitForm;
     WaitLabel.Caption :=
       'Der PDF-Prüfbericht wird erstellt.' + sLineBreak +
       'Bitte warten. Dieser Vorgang kann einige Zeit dauern.';
-    WaitLabel.Left := 16;
-    WaitLabel.Top := 20;
+    WaitLabel.Left := MulDiv(16, WaitPPI, 96);
+    WaitLabel.Top := MulDiv(20, WaitPPI, 96);
     WaitLabel.AutoSize := True;
+    // Auch bei abweichenden Systemschriftgrößen ausreichend Platz lassen.
+    if WaitForm.ClientWidth < WaitLabel.Left * 2 + WaitLabel.Width then
+      WaitForm.ClientWidth := WaitLabel.Left * 2 + WaitLabel.Width;
+    if WaitForm.ClientHeight < WaitLabel.Top * 2 + WaitLabel.Height then
+      WaitForm.ClientHeight := WaitLabel.Top * 2 + WaitLabel.Height;
 
     WaitForm.Show;
     WaitForm.Update;
@@ -4265,23 +4790,6 @@ begin
   end;
 end;
 
-procedure TFreePDF64_Form.UPDClick(Sender: TObject);
-begin
-  UPD.Checked := Not UPD.Checked;
-  if not UPD.Checked then
-  begin
-    LMDShellList1.ReadOnly := True;
-    LMDShellList2.ReadOnly := True;
-    F2Pressed := False;
-  end else
-  if UPD.Checked then
-  begin
-    LMDShellList1.ReadOnly := False;
-    LMDShellList2.ReadOnly := False;
-    F2Pressed := True;
-  end;
-end;
-
 procedure TFreePDF64_Form.EditorClick(Sender: TObject);
 begin
   Editoraufrufen1.Click;
@@ -4339,15 +4847,95 @@ begin
   Result := SHFileOperation(sh) = 0;
 end;
 
+procedure TFreePDF64_Form.Btn_NewFolderClick(Sender: TObject);
+var
+  Folder: TLMDShellFolder;
+  CenterControl: TWinControl;
+  AList: TLMDShellList;
+  J: Integer;
+  PreviousIndex: Integer;
+  Item: TListItem;
+  BasePath, NewName, NewPath: string;
+  I: Integer;
+  Err: Cardinal;
+begin
+  if LMDShellTree1.Focused or LMDShellList1.Focused then
+    Folder := LMDShellFolder1
+  else if LMDShellTree2.Focused or LMDShellList2.Focused then
+    Folder := LMDShellFolder2
+  else if FActiveListSide = 2 then
+    Folder := LMDShellFolder2
+  else
+    Folder := LMDShellFolder1;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  BasePath := Folder.ActiveFolder.PathName;
+  if not DirectoryExists(BasePath) then Exit;
+  BasePath := IncludeTrailingPathDelimiter(BasePath);
+  NewName := 'Neuer Ordner';
+  I := 2;
+  while FileExists(BasePath + NewName) or DirectoryExists(BasePath + NewName) do
+  begin
+    NewName := 'Neuer Ordner (' + IntToStr(I) + ')';
+    Inc(I);
+  end;
+  if Folder = LMDShellFolder1 then CenterControl := LMDShellList1
+  else CenterControl := LMDShellList2;
+  AList := TLMDShellList(CenterControl);
+  PreviousIndex := -1;
+  Item := AList.ItemFocused;
+  if Assigned(AList.Selected) and
+     ((Item = nil) or not Item.Selected) then
+    Item := AList.Selected;
+  if Assigned(Item) then PreviousIndex := Item.Index;
+  if not UniInputQuery('Neuer Ordner', 'Ordnername:', NewName, '', False, False, CenterControl) then
+  begin
+    // Auswahl und Tastaturfokus ohne Aktualisierung der Liste wiederherstellen.
+    if AList.CanFocus then AList.SetFocus;
+    if AList.Items.Count > 0 then
+    begin
+      if (PreviousIndex < 0) or (PreviousIndex >= AList.Items.Count) then
+        PreviousIndex := 0;
+      Item := AList.Items[PreviousIndex];
+      if not Item.Selected then Item.Selected := True;
+      Item.Focused := True;
+    end;
+    Exit;
+  end;
+  if (NewName = '') or (NewName = '.') or (NewName = '..') or
+     (NewName <> Trim(NewName)) or (Copy(NewName, Length(NewName), 1) = '.') or
+     (Pos('\', NewName) > 0) or (Pos('/', NewName) > 0) or
+     (Pos(':', NewName) > 0) then
+  begin
+    ShowMessage('Ungültiger Verzeichnisname.');
+    Exit;
+  end;
+  NewPath := BasePath + NewName;
+  if not Winapi.Windows.CreateDirectory(PChar(NewPath), nil) then
+  begin
+    Err := GetLastError;
+    ShowMessage('Ordner konnte nicht erstellt werden: ' + SysErrorMessage(Err));
+    Exit;
+  end;
+  RefreshBtClick(Sender);
+  if AList.CanFocus then AList.SetFocus;
+  for I := 0 to AList.Items.Count - 1 do
+    if SameText(AList.Items[I].Caption, NewName) then
+    begin
+      for J := 0 to AList.Items.Count - 1 do
+        if J <> I then AList.Items[J].Selected := False;
+      AList.ItemIndex := I;
+      AList.Selected := AList.Items[I];
+      AList.Items[I].Selected := True;
+      AList.Items[I].Focused := True;
+      AList.Items[I].MakeVisible(False);
+      Break;
+    end;
+end;
+
 procedure TFreePDF64_Form.Btn_NewFolderMouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
   Btn_NewFolder.Flat := True;
-
-  if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
-    LMDShellList1.ClearSelection
-  else if LMDShellList2.Focused and (LMDShellList2.SelCount > 0) then
-    LMDShellList2.ClearSelection
 end;
 
 procedure TFreePDF64_Form.Btn_NewFolderMouseUp(Sender: TObject;
@@ -4425,23 +5013,68 @@ end;
 
 procedure TFreePDF64_Form.Btn_RenameClick(Sender: TObject);
 var
-  I: Integer;
+  OldPath, NewPath, NewName: string;
+  Err: Cardinal;
+  TreeSide, SelectionLength: Integer;
+  CenterControl: TWinControl;
 begin
-  LMDShellList1.ReadOnly := False;
-  LMDShellList2.ReadOnly := False;
-  F2Pressed := True;
-
-  if (LMDShellList1.Focused and Assigned(LMDShellList1.Selected)) = True then
-    LMDShellList1.Rename
-  else
-  if (LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True then
-     LMDShellList2.Rename;
-
-  if ((LMDShellTree1.Focused and Assigned(LMDShellTree1.Selected)) = True) then
-    LMDShellTree1.Rename
-  else
-  if ((LMDShellTree2.Focused and Assigned(LMDShellTree2.Selected)) = True) then
-    LMDShellTree2.Rename;
+  OldPath := '';
+  CenterControl := LMDShellList1;
+  TreeSide := 0;
+  if LMDShellList1.Focused and Assigned(LMDShellList1.Selected) then
+  begin
+    if LMDShellList1.Selected.Caption = '..' then Exit;
+    OldPath := LMDShellList1.SelectedItem.PathName;
+  end
+  else if LMDShellList2.Focused and Assigned(LMDShellList2.Selected) then
+  begin
+    if LMDShellList2.Selected.Caption = '..' then Exit;
+    OldPath := LMDShellList2.SelectedItem.PathName;
+    CenterControl := LMDShellList2;
+  end
+  else if LMDShellTree1.Focused and Assigned(LMDShellTree1.Selected) then
+  begin
+    OldPath := LMDShellFolder1.ActiveFolder.PathName;
+    TreeSide := 1;
+  end
+  else if LMDShellTree2.Focused and Assigned(LMDShellTree2.Selected) then
+  begin
+    OldPath := LMDShellFolder2.ActiveFolder.PathName;
+    TreeSide := 2;
+    CenterControl := LMDShellList2;
+  end;
+  if not (FileExists(OldPath) or DirectoryExists(OldPath)) then Exit;
+  OldPath := ExcludeTrailingPathDelimiter(OldPath);
+  NewName := ExtractFileName(OldPath);
+  if (NewName = '') or (Pos(':', NewName) > 0) then Exit;
+  SelectionLength := Length(NewName);
+  if not DirectoryExists(OldPath) then
+  begin
+    var Ext := ExtractFileExt(NewName);
+    if (Ext <> '') and (Length(Ext) < Length(NewName)) then
+      SelectionLength := Length(NewName) - Length(Ext);
+  end;
+  if not UniInputQuery('Umbenennen', 'Neuer Name:', NewName, '', False, False,
+    CenterControl, SelectionLength) then Exit;
+  if NewName = ExtractFileName(OldPath) then Exit;
+  if (NewName = '') or (NewName = '.') or (NewName = '..') or
+     (NewName <> Trim(NewName)) or (Copy(NewName, Length(NewName), 1) = '.') or
+     (Pos('\', NewName) > 0) or (Pos('/', NewName) > 0) or
+     (Pos(':', NewName) > 0) then
+  begin
+    ShowMessage('Ungültiger Datei- oder Verzeichnisname.');
+    Exit;
+  end;
+  NewPath := ExtractFilePath(OldPath) + NewName;
+  if not Winapi.Windows.MoveFile(PChar(OldPath), PChar(NewPath)) then
+  begin
+    Err := GetLastError;
+    ShowMessage('Umbenennen fehlgeschlagen: ' + SysErrorMessage(Err));
+    Exit;
+  end;
+  if TreeSide = 1 then LMDShellFolder1.ChDir(NewPath);
+  if TreeSide = 2 then LMDShellFolder2.ChDir(NewPath);
+  RefreshBtClick(Sender);
 end;
 
 procedure TFreePDF64_Form.Btn_RenameMouseDown(Sender: TObject;
@@ -4452,11 +5085,7 @@ end;
 
 procedure TFreePDF64_Form.Btn_RenameMouseEnter(Sender: TObject);
 begin
-  if not UPD.Checked then
-    Btn_Rename.Hint := 'Umbenennen hiermit möglich, nicht per Doppelklick oder RMB-Kontextmenü!' + #13 +
-                       'Bei Bedarf kann die Funktion unter „Optionen ? Oberfläche“ aktiviert werden'
-  else
-    Btn_Rename.Hint := '';
+  Btn_Rename.Hint := 'Datei oder Verzeichnis umbenennen (F2)';
 end;
 
 procedure TFreePDF64_Form.Btn_RenameMouseUp(Sender: TObject;
@@ -4550,11 +5179,23 @@ var
   Param: String;
   S: TStringList;
   PDFSelection: TStringList;
+  PreviewSource: TLMDShellList;
+  UTF8Valid: Boolean;
+  TextStream: TFileStream;
+  TextBytes: TBytes;
+  TextEncoding: TEncoding;
+  BOMSize: Integer;
 begin
   if (LMDShellList1.Focused and Assigned(LMDShellList1.Selected)) = True then
-    Auswahl := LMDShellList1.SelectedItem.PathName
+  begin
+    PreviewSource := LMDShellList1;
+    Auswahl := LMDShellList1.SelectedItem.PathName;
+  end
   else if (LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True then
-    Auswahl := LMDShellList2.SelectedItem.PathName
+  begin
+    PreviewSource := LMDShellList2;
+    Auswahl := LMDShellList2.SelectedItem.PathName;
+  end
   else
     Exit;
 
@@ -4607,7 +5248,7 @@ begin
       Exit;
     end;
 
-  // Alle markierten PDFs in einem einzigen Viewer-Aufruf uebergeben.
+  // Alle markierten PDFs in einem einzigen Viewer-Aufruf übergeben.
   // So gehen beim gleichzeitigen Start keine Dateien durch die
   // Single-Instance-Weiterleitung verloren.
   if SameText(ExtractFileExt(Auswahl), '.pdf') then
@@ -4656,13 +5297,31 @@ begin
   begin
     S := TStringList.Create;
     try
+      // BOM erkennen; ohne BOM gültiges UTF-8 bevorzugen, sonst ANSI.
+      TextStream := TFileStream.Create(Auswahl, fmOpenRead or fmShareDenyNone);
       try
-        S.LoadFromFile(Auswahl, TEncoding.UTF8);
-      except
-        on E: Exception do
-        begin
-          S.LoadFromFile(Auswahl, TEncoding.ANSI);
-        end;
+        SetLength(TextBytes, TextStream.Size);
+        if Length(TextBytes) > 0 then
+          TextStream.ReadBuffer(TextBytes[0], Length(TextBytes));
+      finally
+        TextStream.Free;
+      end;
+      TextEncoding := nil;
+      BOMSize := TEncoding.GetBufferEncoding(TextBytes, TextEncoding);
+      if BOMSize > 0 then
+        S.Text := TextEncoding.GetString(TextBytes, BOMSize,
+          Length(TextBytes) - BOMSize)
+      else
+      begin
+        UTF8Valid := Length(TextBytes) = 0;
+        if Length(TextBytes) > 0 then
+          UTF8Valid := Winapi.Windows.MultiByteToWideChar(CP_UTF8,
+            MB_ERR_INVALID_CHARS, PAnsiChar(@TextBytes[0]),
+            Length(TextBytes), nil, 0) > 0;
+        if UTF8Valid then
+          S.Text := TEncoding.UTF8.GetString(TextBytes)
+        else
+          S.Text := TEncoding.ANSI.GetString(TextBytes);
       end;
 
       Memo1.Lines.Assign(S);
@@ -4687,6 +5346,9 @@ begin
       PanelBottom.Visible    := False;
 
       MemoBtn.Visible := True;
+      FTextPreviewSource := PreviewSource;
+      if Memo1.CanFocus then
+        Memo1.SetFocus;
     end
     else
     begin
@@ -4965,19 +5627,185 @@ begin
   FreePDF64_Notify.ShowModal;
 end;
 
+// Bestätigung vor dem Kopieren oder Bewegen zwischen den Dateilisten.
+function ConfirmFileTransfer(AList: TLMDShellList;
+  ASource, ADest: TLMDShellFolder; const AAction: string): Boolean;
+var
+  Dlg: TForm;
+  Footer: TPanel;
+  BtnOK, BtnCancel: TButton;
+  ItemText, Summary: string;
+  I, PPI, W, Files, Folders, Unknown: Integer;
+  Data: WIN32_FILE_ATTRIBUTE_DATA;
+  Total: UInt64;
+
+  function S(Value: Integer): Integer;
+  begin
+    Result := MulDiv(Value, PPI, 96);
+  end;
+
+  procedure AddLabel(const AText: string; Y, H: Integer; Bold: Boolean);
+  var
+    L: TLabel;
+  begin
+    L := TLabel.Create(Dlg);
+    L.Parent := Dlg;
+    L.AutoSize := False;
+    L.WordWrap := True;
+    L.ShowAccelChar := False;
+    L.SetBounds(S(12), S(Y), W - S(24), S(H));
+    L.Caption := AText;
+    if Bold then
+      L.Font.Style := [fsBold];
+  end;
+
+  procedure AddPath(const AText: string; Y: Integer);
+  var
+    E: TEdit;
+  begin
+    E := TEdit.Create(Dlg);
+    E.Parent := Dlg;
+    E.SetBounds(S(12), S(Y), W - S(24), S(26));
+    E.ReadOnly := True;
+    E.Text := AText;
+    E.Hint := AText;
+    E.ShowHint := True;
+  end;
+
+begin
+  Result := False;
+  if (AList.SelCount = 0) or not Assigned(ASource.ActiveFolder) or
+    not Assigned(ADest.ActiveFolder) then
+    Exit;
+
+  if AList.SelCount = 1 then
+    ItemText := AAction + ' von "' + AList.SelectedItems[0].DisplayName + '"'
+  else
+    ItemText := AAction + ' von ' + IntToStr(AList.SelCount) + ' markierten Einträgen';
+
+  // Nur markierte Einträge prüfen, keine rekursive Verzeichnisberechnung.
+  Files := 0;
+  Folders := 0;
+  Unknown := 0;
+  Total := 0;
+  for I := 0 to AList.SelCount - 1 do
+    if GetFileAttributesEx(PChar(AList.SelectedItems[I].PathName),
+      GetFileExInfoStandard, @Data) then
+    begin
+      if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        Inc(Folders)
+      else
+      begin
+        Inc(Files);
+        Total := Total + (UInt64(Data.nFileSizeHigh) shl 32) + Data.nFileSizeLow;
+      end;
+    end
+    else
+      Inc(Unknown);
+  Summary := Format('%d Datei(en)  |  %d Verzeichnis(se)', [Files, Folders]);
+  if Unknown > 0 then
+    Summary := Summary + Format('  |  %d unbekannt', [Unknown]);
+  Summary := Summary + '  |  ' + FormatByteString(Total);
+  if (Folders > 0) or (Unknown > 0) then
+    Summary := Summary + ' (nur ermittelte Dateien)';
+
+  Dlg := TForm.CreateNew(Application.MainForm);
+  try
+    Dlg.Caption := 'FreePDF64 - ' + AAction;
+    Dlg.BorderStyle := bsDialog;
+    Dlg.BorderIcons := [biSystemMenu];
+    Dlg.Position := poOwnerFormCenter;
+    Dlg.PopupMode := pmExplicit;
+    Dlg.PopupParent := Application.MainForm;
+    Dlg.Scaled := True;
+    Dlg.Color := clBtnFace;
+    Dlg.HandleNeeded;
+    PPI := Dlg.CurrentPPI;
+    if PPI <= 0 then
+      PPI := 96;
+    Dlg.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
+    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
+      Dlg.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height, PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+    W := S(500);
+    Dlg.ClientWidth := W;
+    Dlg.ClientHeight := S(218);
+
+    AddLabel(ItemText, 10, 36, True);
+    AddLabel('Quellverzeichnis:', 48, 18, False);
+    AddPath(ASource.ActiveFolder.PathName, 67);
+    AddLabel('Zielverzeichnis:', 96, 18, False);
+    AddPath(ADest.ActiveFolder.PathName, 115);
+    AddLabel(Summary, 146, 34, False);
+
+    Footer := TPanel.Create(Dlg);
+    Footer.Parent := Dlg;
+    Footer.Align := alBottom;
+    Footer.Height := S(38);
+    Footer.BevelOuter := bvNone;
+    Footer.ParentBackground := False;
+    Footer.Color := clBtnFace;
+
+    BtnOK := TButton.Create(Dlg);
+    BtnOK.Parent := Footer;
+    BtnOK.SetBounds(W - S(208), S(5), S(94), S(28));
+    BtnOK.Caption := 'OK';
+    BtnOK.ModalResult := mrOk;
+
+    BtnCancel := TButton.Create(Dlg);
+    BtnCancel.Parent := Footer;
+    BtnCancel.SetBounds(W - S(106), S(5), S(94), S(28));
+    BtnCancel.Caption := 'Abbrechen';
+    BtnCancel.ModalResult := mrCancel;
+    BtnCancel.Cancel := True;
+    BtnCancel.Default := True;
+    Dlg.ActiveControl := BtnCancel;
+    Result := Dlg.ShowModal = mrOk;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TransferMainSelection(AOwner: TForm; AList, ATargetList: TLMDShellList;
+  ADest: TLMDShellFolder; AMove: Boolean);
+var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
+  SkipAll, SkipConflicts, ReplaceAll, Cancelled, Moved: Boolean;
+  Dest, ActionName: string;
+begin
+  if not Assigned(ADest.ActiveFolder) then Exit;
+  Dest := IncludeTrailingPathDelimiter(ADest.ActiveFolder.PathName);
+  if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
+  Paths := TStringList.Create;
+  try
+    for I := 0 to AList.SelCount - 1 do
+      Paths.Add(AList.SelectedItems[I].PathName);
+    SkipAll := False; SkipConflicts := False; ReplaceAll := False; Cancelled := False;
+    DoneCount := 0; ConflictCount := 0; FailedCount := 0;
+    for I := 0 to Paths.Count - 1 do
+    begin
+      TransferOne(AOwner, Paths[I], Dest, ActionName, AMove, False,
+        SkipAll, SkipConflicts, ReplaceAll, Cancelled, DoneCount, ConflictCount,
+        FailedCount, Moved);
+      if Cancelled then Break;
+    end;
+    AList.RefreshData; ATargetList.RefreshData;
+  finally Paths.Free; end;
+end;
+
 procedure TFreePDF64_Form.Bewegen1Click(Sender: TObject);
 begin
   if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
   begin
-    LMDShellList1.CutToClipboard;
-    LMDShellList2.ClearSelection;
-    LMDShellList2.PasteFromClipboard;
+    if not ConfirmFileTransfer(LMDShellList1, LMDShellFolder1,
+      LMDShellFolder2, 'Bewegen') then
+      Exit;
+    TransferMainSelection(Self, LMDShellList1, LMDShellList2, LMDShellFolder2, True);
   end
   else if LMDShellList2.Focused and (LMDShellList2.SelCount > 0) then
   begin
-    LMDShellList2.CutToClipboard;
-    LMDShellList1.ClearSelection;
-    LMDShellList1.PasteFromClipboard;
+    if not ConfirmFileTransfer(LMDShellList2, LMDShellFolder2,
+      LMDShellFolder1, 'Bewegen') then
+      Exit;
+    TransferMainSelection(Self, LMDShellList2, LMDShellList1, LMDShellFolder1, True);
     LMDShellList2.SetFocus;
   end;
 //  RefreshBt.Click;
@@ -5001,9 +5829,7 @@ begin
           Einstellungen_Form.Edit2.Text := 'notepad.exe';
         ShellExecute(Application.Handle, 'open',
           PChar(Einstellungen_Form.Edit2.Text),
-          PChar(' "' + IncludeTrailingBackslash
-          (LMDShellFolder1.ActiveFolder.PathName) + LMDShellList1.SelectedItems
-          [I].DisplayName + '"'), NIL, SW_SHOWNORMAL)
+          PChar(' "' + LMDShellList1.SelectedItems[I].PathName + '"'), NIL, SW_SHOWNORMAL)
       end;
     end
     else if (LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True
@@ -5016,9 +5842,7 @@ begin
           Einstellungen_Form.Edit2.Text := 'notepad.exe';
         ShellExecute(Application.Handle, 'open',
           PChar(Einstellungen_Form.Edit2.Text),
-          PChar(' "' + IncludeTrailingBackslash
-          (LMDShellFolder2.ActiveFolder.PathName) + LMDShellList2.SelectedItems
-          [I].DisplayName + '"'), NIL, SW_SHOWNORMAL)
+          PChar(' "' + LMDShellList2.SelectedItems[I].PathName + '"'), NIL, SW_SHOWNORMAL)
       end;
     end;
   except
@@ -5447,6 +6271,160 @@ end;
 
 // Patch 18: Testet, ob LMDShell CustomDraw-Benachrichtigungen
 // an das jeweilige ListView-Fenster reflektiert. Keine Zeichenänderungen.
+// Logical file sizes; do not follow junctions or symbolic links.
+procedure ScanDirectorySize(const Path: string; var Bytes: Int64;
+  var Partial: Boolean);
+var
+  SR: TSearchRec;
+  Code: Integer;
+  Base: string;
+begin
+  Base := IncludeTrailingPathDelimiter(Path);
+  Code := FindFirst(Base + '*', faAnyFile, SR);
+  if Code <> 0 then
+  begin
+    if Code <> ERROR_FILE_NOT_FOUND then Partial := True;
+    Exit;
+  end;
+  try
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+      begin
+        if (SR.Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+          Partial := True
+        else if (SR.Attr and faDirectory) <> 0 then
+          ScanDirectorySize(Base + SR.Name, Bytes, Partial)
+        else if SR.Size >= 0 then
+          Inc(Bytes, SR.Size);
+      end;
+      Code := FindNext(SR);
+    until Code <> 0;
+    if Code <> ERROR_NO_MORE_FILES then Partial := True;
+  finally
+    FindClose(SR);
+  end;
+end;
+
+function DirectorySizeText(Bytes: Int64): string;
+begin
+  if Bytes < 1024 then
+    Result := Format('%d Byte', [Bytes])
+  else if Bytes < 1024 * 1024 then
+    Result := FormatFloat('0.00', Bytes / 1024.0) + ' KB'
+  else if Bytes < Int64(1024) * 1024 * 1024 then
+    Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0)) + ' MB'
+  else if Bytes < Int64(1024) * 1024 * 1024 * 1024 then
+    Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0)) + ' GB'
+  else
+    Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0)) + ' TB';
+end;
+
+procedure TFreePDF64_Form.ResetDirectorySizes(AList: TLMDShellList;
+  AFolder: TLMDShellFolder; var APath: string; var AGeneration: UInt64);
+var
+  NewPath, Prefix, CacheKey: string;
+  Keys: TArray<string>;
+begin
+  NewPath := '';
+  if Assigned(AFolder.ActiveFolder) then
+    NewPath := AFolder.ActiveFolder.PathName;
+  if SameText(APath, NewPath) then Exit;
+  APath := NewPath;
+  Inc(AGeneration);
+  if not Assigned(FDirectorySizes) then Exit;
+  Prefix := AList.Name + '|';
+  Keys := FDirectorySizes.Keys.ToArray;
+  for CacheKey in Keys do
+    if Copy(CacheKey, 1, Length(Prefix)) = Prefix then
+      FDirectorySizes.Remove(CacheKey);
+end;
+
+function TFreePDF64_Form.DirectorySizeKey(AList: TLMDShellList;
+  const Caption: string): string;
+var
+  Folder: TLMDShellFolder;
+  Generation: UInt64;
+begin
+  Result := '';
+  if AList = LMDShellList1 then
+  begin
+    Folder := LMDShellFolder1;
+    Generation := FDirectorySizeGeneration1;
+  end
+  else
+  begin
+    Folder := LMDShellFolder2;
+    Generation := FDirectorySizeGeneration2;
+  end;
+  if Assigned(Folder.ActiveFolder) then
+    Result := AList.Name + '|' + UIntToStr(Generation) + '|' +
+      IncludeTrailingPathDelimiter(Folder.ActiveFolder.PathName) + Caption;
+end;
+
+procedure TFreePDF64_Form.RequestDirectorySize(AList: TLMDShellList;
+  var Key: Word);
+var
+  Path, CacheKey, Existing: string;
+  Attr: DWORD;
+  Worker: TThread;
+  TargetHandle: HWND;
+begin
+  if AList.IsEditing or not Assigned(AList.Selected) or
+     not Assigned(AList.SelectedItem) then Exit;
+  if AList.Selected.Caption = '..' then Exit;
+  Path := AList.SelectedItem.PathName;
+  Attr := GetFileAttributes(PChar(Path));
+  if (Attr = INVALID_FILE_ATTRIBUTES) or ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0) then
+  begin
+    PropertiesBtn.Click;
+    Exit;
+  end;
+  Key := 0;
+  if AList = LMDShellList1 then
+    ResetDirectorySizes(AList, LMDShellFolder1, FDirectorySizePath1, FDirectorySizeGeneration1)
+  else
+    ResetDirectorySizes(AList, LMDShellFolder2, FDirectorySizePath2, FDirectorySizeGeneration2);
+  CacheKey := DirectorySizeKey(AList, AList.Selected.Caption);
+  if CacheKey = '' then Exit;
+  if not Assigned(FDirectorySizes) then
+    FDirectorySizes := TDictionary<string, string>.Create;
+  if FDirectorySizes.TryGetValue(CacheKey, Existing) and (Existing = '…') then Exit;
+  if (Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+  begin
+    FDirectorySizes.AddOrSetValue(CacheKey, '–');
+    AList.Invalidate;
+    Exit;
+  end;
+  FDirectorySizes.AddOrSetValue(CacheKey, '…');
+  AList.Invalidate;
+  TargetHandle := Handle;
+  Worker := TThread.CreateAnonymousThread(
+    procedure
+    var
+      Bytes: Int64;
+      Partial: Boolean;
+      Display: string;
+      UpdateData: TDirectorySizeResult;
+    begin
+      Bytes := 0;
+      Partial := False;
+      try
+        ScanDirectorySize(Path, Bytes, Partial);
+        Display := DirectorySizeText(Bytes);
+        if Partial then Display := '≥ ' + Display;
+      except
+        Display := '–';
+      end;
+      UpdateData := TDirectorySizeResult.Create;
+      UpdateData.CacheKey := CacheKey;
+      UpdateData.Display := Display;
+      if not PostMessage(TargetHandle, WM_APP + 174,
+        WPARAM(UpdateData), 0) then
+        UpdateData.Free;
+    end);
+  Worker.Start;
+end;
+
 procedure TFreePDF64_Form.DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
 var
   CD: PNMLVCustomDraw;
@@ -5475,20 +6453,15 @@ begin
 
   ItemIndex := Integer(CD^.nmcd.dwItemSpec);
   if (ItemIndex < 0) or (ItemIndex >= AList.Items.Count) then Exit;
-  if AList.Items[ItemIndex].SubItems.Count = 0 then Exit;
-  if not TryStrToInt64(Trim(AList.Items[ItemIndex].SubItems[0]), Bytes) then Exit;
-  if Bytes < 0 then Exit;
-
-  if Bytes < 1024 then
-    SizeText := Format('%d Byte', [Bytes])
-  else if Bytes < 1024 * 1024 then
-    SizeText := FormatFloat('0.00', Bytes / 1024.0) + ' KB'
-  else if Bytes < Int64(1024) * 1024 * 1024 then
-    SizeText := FormatFloat('0.00', Bytes / (1024.0 * 1024.0)) + ' MB'
-  else if Bytes < Int64(1024) * 1024 * 1024 * 1024 then
-    SizeText := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0)) + ' GB'
-  else
-    SizeText := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0)) + ' TB';
+  if not Assigned(FDirectorySizes) or (FDirectorySizes.Count = 0) or
+     not FDirectorySizes.TryGetValue(DirectorySizeKey(AList,
+       AList.Items[ItemIndex].Caption), SizeText) then
+  begin
+    if AList.Items[ItemIndex].SubItems.Count = 0 then Exit;
+    if not TryStrToInt64(Trim(AList.Items[ItemIndex].SubItems[0]), Bytes) then Exit;
+    if Bytes < 0 then Exit;
+    SizeText := DirectorySizeText(Bytes);
+  end;
 
   // Rechteck des Subitems vom nativen ListView abfragen.
   R.Left := LVIR_BOUNDS;
@@ -5571,20 +6544,120 @@ end;
 procedure TFreePDF64_Form.ParentNavigate(AList: TLMDShellList);
 var
   Folder: TLMDShellFolder;
-  Child: string;
-  I: Integer;
+  CurrentPath, ParentPath, Child, DisplayChild, Drive: string;
+  I, Side: Integer;
+  Item: TListItem;
+  ListHandle, HeaderHandle: HWND;
+  DesktopPath: array[0..MAX_PATH] of Char;
 begin
-  if AList = LMDShellList1 then Folder := LMDShellFolder1
-  else Folder := LMDShellFolder2;
-  Child := ExtractFileName(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName));
-  if AList = LMDShellList1 then ParentFolderLClick(Self)
-  else ParentFolderRClick(Self);
-  for I := 0 to AList.Items.Count - 1 do
-    if SameText(AList.Items[I].Caption, Child) then
+  if Assigned(FParentNavigationList) then Exit;
+  FavClose;
+  if AList = LMDShellList1 then
+  begin
+    Folder := LMDShellFolder1;
+    Side := 1;
+  end
+  else
+  begin
+    Folder := LMDShellFolder2;
+    Side := 2;
+  end;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+
+  CurrentPath := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
+  DisplayChild := Folder.ActiveFolder.DisplayName;
+  // Der Shell-Desktop kann als virtueller Alias geliefert werden.
+  if (CurrentPath = '') or StartsWithColons(CurrentPath) then
+    if SameText(DisplayChild, 'Desktop') or
+       SameText(CurrentPath, '::{00021400-0000-0000-C000-000000000046}') or
+       SameText(CurrentPath, '::{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}') then
+      if SHGetFolderPath(0, CSIDL_DESKTOPDIRECTORY, 0, 0,
+        PChar(@DesktopPath[0])) = S_OK then
+        CurrentPath := ExcludeTrailingPathDelimiter(string(PChar(@DesktopPath[0])));
+  Drive := ExtractFileDrive(CurrentPath);
+  Child := ExtractFileName(CurrentPath);
+
+  ListHandle := AList.Handle;
+  HeaderHandle := SendMessage(ListHandle, LVM_GETHEADER, 0, 0);
+  for I := 1 to 3 do
+    FParentColumnWidths[I] := SendMessage(ListHandle, LVM_GETCOLUMNWIDTH, I, 0);
+  FParentNavigationList := AList;
+  SendMessage(ListHandle, WM_SETREDRAW, 0, 0);
+  if HeaderHandle <> 0 then
+    SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
+  try
+    // Dateisystempfade direkt auflösen, unabhängig von Shell-Aliasnamen.
+    if Drive <> '' then
     begin
-      AList.ItemIndex := I;
-      Break;
+      if SameText(CurrentPath, Drive) then
+      begin
+        if Copy(Drive, 1, 2) = '\\' then
+          ParentPath := ExtractFileDir(Drive)
+        else
+          ParentPath := '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}';
+        Child := Drive;
+      end
+      else
+        ParentPath := ExtractFileDir(CurrentPath);
+      if (ParentPath = '') or SameText(ParentPath, CurrentPath) then Exit;
+      if (Length(ParentPath) = 2) and (ParentPath[2] = ':') then
+        ParentPath := IncludeTrailingPathDelimiter(ParentPath);
+      Folder.ChDir(ParentPath);
+    end
+    else
+      // Virtuelle Shell-Ordner besitzen keinen physischen Elternpfad.
+      Folder.LevelUp;
+
+    if not Assigned(Folder.ActiveFolder) then Exit;
+    if SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+      CurrentPath) then Exit;
+    // Auswahl auch nach einer weiteren Shell-Aktualisierung wiederherstellen.
+    FReturnChild[Side] := Child;
+    FReturnDisplay[Side] := DisplayChild;
+    AList.SetFocus;
+    for I := 0 to AList.Items.Count - 1 do
+    begin
+      Item := AList.Items[I];
+      if (Item.Caption <> '..') and
+        (SameText(Item.Caption, Child) or SameText(Item.Caption, DisplayChild) or
+         ((Length(Drive) = 2) and SameText(CurrentPath, Drive) and
+          SameText(Copy(Item.Caption, Length(Item.Caption) - 3, 4),
+            '(' + Drive + ')'))) then
+      begin
+        AList.Selected := Item;
+        Item.Selected := True;
+        Item.Focused := True;
+        Item.MakeVisible(False);
+        Exit;
+      end;
     end;
+    if (AList.Selected = nil) and (AList.Items.Count > 0) then
+      AList.Items[0].Focused := True;
+  finally
+    try
+      for I := 1 to 3 do
+      begin
+        if AList.Column[I].Width <> FParentColumnWidths[I] then
+          AList.Column[I].Width := FParentColumnWidths[I];
+        if SendMessage(ListHandle, LVM_GETCOLUMNWIDTH, I, 0) <> FParentColumnWidths[I] then
+          SendMessage(ListHandle, LVM_SETCOLUMNWIDTH, I, FParentColumnWidths[I]);
+      end;
+    finally
+      // Die bestehende Zeichensperre an den Ruhezeit-Timer uebergeben.
+      // Weitere LMD-Spaltennachrichten verlaengern nun dieselbe Ruhezeit.
+      FParentNavigationList := nil;
+      FFolderRedrawLocked[Side] := True;
+      if not Assigned(FColumnQuietTimer) then
+      begin
+        FColumnQuietTimer := TTimer.Create(Self);
+        FColumnQuietTimer.Enabled := False;
+        FColumnQuietTimer.Interval := 15;
+        FColumnQuietTimer.OnTimer := ColumnQuietTimerTick;
+      end;
+      FColumnQuietUntil[Side] := GetTickCount64 + 75;
+      FColumnQuietTimer.Enabled := True;
+    end;
+  end;
 end;
 
 function TFreePDF64_Form.ParentInput(AList: TLMDShellList; var Msg: TMessage): Boolean;
@@ -5869,7 +6942,18 @@ end;
 procedure TFreePDF64_Form.List1DrawProbe(var Msg: TMessage);
 var
   CountMsg: TMessage;
+  I: Integer;
+  HeaderCode: Integer;
+  ColumnMask: PCardinal;
+  ColumnWidthPtr: PInteger;
+  OriginalColumnWidth: Integer;
 begin
+  if BlockRootBackspace(LMDShellList1, LMDShellFolder1, Msg.Msg, Msg.WParam) then
+  begin
+    Msg.Result := 0;
+    Exit;
+  end;
+  EnsureListSubclass(LMDShellList1);
   // Group the final cache before painting, not inside the column event.
   if (Msg.Msg = WM_PAINT) and FFolderSortPending1 and not FParentBusy then
   begin
@@ -5879,11 +6963,69 @@ begin
     FFolderOrder1 := nil;
     FFolderOrderPath1 := '';
   end;
+  // Nur explizite Layoutberechnungen und Header-Dragging dürfen
+  // die einmal festgelegten nativen Spaltenbreiten ändern.
+  HeaderCode := 0;
+  if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and
+    (Msg.LParam <> 0) then
+    if PNMHdr(Msg.LParam)^.hwndFrom = HWND(SendMessage(
+      LMDShellList1.Handle, LVM_GETHEADER, 0, 0)) then
+    begin
+      HeaderCode := PNMHdr(Msg.LParam)^.code;
+      if (HeaderCode = HDN_BEGINTRACKA) or (HeaderCode = HDN_BEGINTRACKW) then
+        FHeaderTracking[1] := True;
+    end;
+  if (FormLoaded or FColumnGuardActive) and not FFitColumns and not FHeaderTracking[1] and
+    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 3) and
+    (FStableWidths[1, Integer(Msg.WParam)] > 0) then
+  begin
+    Msg.Result := 1;
+    Exit;
+  end;
   if ParentInput(LMDShellList1, Msg) then Exit;
   if Msg.Msg = LVM_SETITEMCOUNT then
+  begin
+    // Native ListView-Pufferung auch für OwnerData-Informationsspalten.
+    SendMessage(LMDShellList1.Handle, LVM_SETEXTENDEDLISTVIEWSTYLE,
+      $00010000, $00010000); // LVS_EX_DOUBLEBUFFER
     ParentBeforeCount(LMDShellList1, LMDShellFolder1, Msg);
+  end;
   CaptureFolderOrder(LMDShellList1, LMDShellFolder1, Msg, FFolderOrder1, FFolderOrderPath1);
-  if Assigned(FList1OldWndProc) then FList1OldWndProc(Msg);
+  if Assigned(FList1OldWndProc) then
+  begin
+    if ((Msg.Msg = LVM_FIRST + 26) or (Msg.Msg = LVM_FIRST + 96)) and
+       not FFitColumns and not FHeaderTracking[1] and
+       (Msg.WParam >= 1) and (Msg.WParam <= 3) and (Msg.LParam <> 0) then
+    begin
+      ColumnMask := PCardinal(Msg.LParam);
+      if ((ColumnMask^ and $0002) <> 0) and
+         (FStableWidths[1, Integer(Msg.WParam)] > 0) then
+      begin
+        ColumnWidthPtr := PInteger(NativeUInt(Msg.LParam) + 8);
+        OriginalColumnWidth := ColumnWidthPtr^;
+        ColumnWidthPtr^ := FStableWidths[1, Integer(Msg.WParam)];
+        try
+          FList1OldWndProc(Msg);
+        finally
+          ColumnWidthPtr^ := OriginalColumnWidth;
+        end;
+      end
+      else
+        FList1OldWndProc(Msg);
+    end
+    else
+      FList1OldWndProc(Msg);
+  end;
+  if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
+  begin
+    for I := 0 to 3 do
+      FStableWidths[1, I] := SendMessage(LMDShellList1.Handle,
+        LVM_GETCOLUMNWIDTH, I, 0);
+    FHeaderTracking[1] := False;
+    PostMessage(Handle, WM_APP + 173, 0, 0);
+  end;
+  if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
+    PostMessage(Handle, WM_APP + 173, 0, 0);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
@@ -5893,7 +7035,18 @@ end;
 procedure TFreePDF64_Form.List2DrawProbe(var Msg: TMessage);
 var
   CountMsg: TMessage;
+  I: Integer;
+  HeaderCode: Integer;
+  ColumnMask: PCardinal;
+  ColumnWidthPtr: PInteger;
+  OriginalColumnWidth: Integer;
 begin
+  if BlockRootBackspace(LMDShellList2, LMDShellFolder2, Msg.Msg, Msg.WParam) then
+  begin
+    Msg.Result := 0;
+    Exit;
+  end;
+  EnsureListSubclass(LMDShellList2);
   // Group the final cache before painting, not inside the column event.
   if (Msg.Msg = WM_PAINT) and FFolderSortPending2 and not FParentBusy then
   begin
@@ -5903,11 +7056,69 @@ begin
     FFolderOrder2 := nil;
     FFolderOrderPath2 := '';
   end;
+  // Nur explizite Layoutberechnungen und Header-Dragging dürfen
+  // die einmal festgelegten nativen Spaltenbreiten ändern.
+  HeaderCode := 0;
+  if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and
+    (Msg.LParam <> 0) then
+    if PNMHdr(Msg.LParam)^.hwndFrom = HWND(SendMessage(
+      LMDShellList2.Handle, LVM_GETHEADER, 0, 0)) then
+    begin
+      HeaderCode := PNMHdr(Msg.LParam)^.code;
+      if (HeaderCode = HDN_BEGINTRACKA) or (HeaderCode = HDN_BEGINTRACKW) then
+        FHeaderTracking[2] := True;
+    end;
+  if (FormLoaded or FColumnGuardActive) and not FFitColumns and not FHeaderTracking[2] and
+    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 3) and
+    (FStableWidths[2, Integer(Msg.WParam)] > 0) then
+  begin
+    Msg.Result := 1;
+    Exit;
+  end;
   if ParentInput(LMDShellList2, Msg) then Exit;
   if Msg.Msg = LVM_SETITEMCOUNT then
+  begin
+    // Native ListView-Pufferung auch für OwnerData-Informationsspalten.
+    SendMessage(LMDShellList2.Handle, LVM_SETEXTENDEDLISTVIEWSTYLE,
+      $00010000, $00010000); // LVS_EX_DOUBLEBUFFER
     ParentBeforeCount(LMDShellList2, LMDShellFolder2, Msg);
+  end;
   CaptureFolderOrder(LMDShellList2, LMDShellFolder2, Msg, FFolderOrder2, FFolderOrderPath2);
-  if Assigned(FList2OldWndProc) then FList2OldWndProc(Msg);
+  if Assigned(FList2OldWndProc) then
+  begin
+    if ((Msg.Msg = LVM_FIRST + 26) or (Msg.Msg = LVM_FIRST + 96)) and
+       not FFitColumns and not FHeaderTracking[2] and
+       (Msg.WParam >= 1) and (Msg.WParam <= 3) and (Msg.LParam <> 0) then
+    begin
+      ColumnMask := PCardinal(Msg.LParam);
+      if ((ColumnMask^ and $0002) <> 0) and
+         (FStableWidths[2, Integer(Msg.WParam)] > 0) then
+      begin
+        ColumnWidthPtr := PInteger(NativeUInt(Msg.LParam) + 8);
+        OriginalColumnWidth := ColumnWidthPtr^;
+        ColumnWidthPtr^ := FStableWidths[2, Integer(Msg.WParam)];
+        try
+          FList2OldWndProc(Msg);
+        finally
+          ColumnWidthPtr^ := OriginalColumnWidth;
+        end;
+      end
+      else
+        FList2OldWndProc(Msg);
+    end
+    else
+      FList2OldWndProc(Msg);
+  end;
+  if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
+  begin
+    for I := 0 to 3 do
+      FStableWidths[2, I] := SendMessage(LMDShellList2.Handle,
+        LVM_GETCOLUMNWIDTH, I, 0);
+    FHeaderTracking[2] := False;
+    PostMessage(Handle, WM_APP + 173, 0, 0);
+  end;
+  if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
+    PostMessage(Handle, WM_APP + 173, 0, 0);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
@@ -5927,6 +7138,8 @@ begin
   // WM_SETREDRAW-Sperre beim Verzeichniswechsel.
   LMDShellList1.DoubleBuffered := True;
   LMDShellList2.DoubleBuffered := True;
+  LMDShellTree1.OnExpanded := LMDShellTreeExpanded;
+  LMDShellTree2.OnExpanded := LMDShellTreeExpanded;
   // Menüeintrag zur Windows-PDF-Verknüpfung dynamisch ergänzen.
   PDFMenuItem := TMenuItem.Create(MainMenu1);
   PDFMenuItem.Caption := 'PDF-Dateien mit dem FreePDF64-Viewer verknüpfen...';
@@ -5937,12 +7150,25 @@ begin
   MsgDlgIcons[mtInformation] := TMsgDlgIcon.mdiInformation;
   Screen.OnActiveControlChange := ActiveControlChanged;
 
+  // Eigener Menüpunkt fuer Systemdateien; der Status spiegelt
+  // die Windows-Explorer-Einstellung ShowSuperHidden wider.
+  Systemdateienanzeigen1 := TMenuItem.Create(MainMenu1);
+  Systemdateienanzeigen1.Caption := 'Systemdateien anzeigen';
+  Systemdateienanzeigen1.AutoCheck := False;
+  Systemdateienanzeigen1.OnClick := Systemdateienanzeigen1Click;
+  FreePDF64_Form.Systemdateienanzeigen1.Checked := ExplorerShowsSystemFiles;
+  Ansicht1.Insert(VersteckteDateienanzeigen1.MenuIndex + 1,
+    Systemdateienanzeigen1);
+
   // Grundzustände
   PDFPanelH := PDFPanel.Height;
   ShowVomTray := False;
   Suche_ItemAnzeigen := False;
   Baum := 0;
   FormLoaded := False;
+  FActiveListSide := 1;
+  FStartupActiveListSide := 1;
+  FColumnGuardActive := False;
   Versch1 := 2;
 
   IniPath := IncludeTrailingBackslash(ExtractFilePath(Application.ExeName)) + 'FreePDF64.ini';
@@ -5952,12 +7178,18 @@ begin
     try
       Ini := TIniFile.Create(IniPath);
 
+      FActualNames := Ini.ReadBool('Folder', 'ActualNames', False);
+      FStartupActiveListSide := Ini.ReadInteger('Start', 'ActiveList', 1);
+      if not (FStartupActiveListSide in [1, 2]) then
+        FStartupActiveListSide := 1;
+      TatsaechlicheNamen1.Checked := FActualNames;
+
       // Netzwerkfilter
       ShowNetworkShares.Checked := Ini.ReadBool('Start', 'ShowNetworkShares Button', ShowNetworkShares.Checked);
-      LMDShellTree1.Filtered := not ShowNetworkShares.Checked;
-      LMDShellList1.Filtered := not ShowNetworkShares.Checked;
-      LMDShellTree2.Filtered := not ShowNetworkShares.Checked;
-      LMDShellList2.Filtered := not ShowNetworkShares.Checked;
+      LMDShellTree1.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+      LMDShellList1.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+      LMDShellTree2.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
+      LMDShellList2.Filtered := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
       LMDShellFolder1.Filtered := not ShowNetworkShares.Checked;
       LMDShellFolder2.Filtered := not ShowNetworkShares.Checked;
 
@@ -5982,6 +7214,12 @@ begin
       ResizeEqual.Checked := Ini.ReadBool('Folder', 'ResizeEqual', ResizeEqual.Checked);
       VersteckteDateienanzeigen1.Checked := Ini.ReadBool('Folder', 'ShowHidden', VersteckteDateienanzeigen1.Checked);
 
+      // Zustand der Systemdatei-Anzeige zusammen mit den uebrigen
+      // Einstellungen speichern/wiederherstellen. Die tatsaechliche
+      // Anzeige bleibt zusaetzlich an die Windows-Ordneroption gebunden.
+      Systemdateienanzeigen1.Checked := Ini.ReadBool(
+        'Folder', 'ShowSystemFiles', Systemdateienanzeigen1.Checked);
+
       // Startoptionen
       InDenTray.Checked := Ini.ReadBool('Start', 'System Tray', InDenTray.Checked);
       Systray_Taskleiste.Checked := Ini.ReadBool('Start', 'System Tray/Taskbar', Systray_Taskleiste.Checked);
@@ -5996,7 +7234,6 @@ begin
       Logdatei.Checked := Ini.ReadBool('Start', 'Logdatei', Logdatei.Checked);
 
 
-      UPD.Checked := Ini.ReadBool('Start', 'Rename by double-clicking', UPD.Checked);
 
       if not Ini.ValueExists('Start', 'Splashscreen') then
         Ini.WriteBool('Start', 'Splashscreen', True);
@@ -6081,6 +7318,21 @@ begin
   FList2OldWndProc := LMDShellList2.WindowProc;
   LMDShellList1.WindowProc := List1DrawProbe;
   LMDShellList2.WindowProc := List2DrawProbe;
+
+  // Native Subclassing: fängt auch direkte SendMessage-Aufrufe der
+  // LMD-Komponenten ab, die den VCL-WindowProc-Hook umgehen.
+  if LMDShellList1.HandleAllocated then
+  begin
+    FListSubclassHandle1 := LMDShellList1.Handle;
+    FPSetWindowSubclass(LMDShellList1.Handle, FreePDF64ListSubclass,
+      $F64001, NativeUInt(Self));
+  end;
+  if LMDShellList2.HandleAllocated then
+  begin
+    FListSubclassHandle2 := LMDShellList2.Handle;
+    FPSetWindowSubclass(LMDShellList2.Handle, FreePDF64ListSubclass,
+      $F64002, NativeUInt(Self));
+  end;
   CreateGUID(ParentGuid);
   FParentDummy := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) +
     'FreePDF64_Navigation_' + GUIDToString(ParentGuid);
@@ -6302,15 +7554,17 @@ procedure TFreePDF64_Form.Kopieren1Click(Sender: TObject);
 begin
   if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
   begin
-    LMDShellList1.CopyToClipboard;
-    LMDShellList2.ClearSelection;
-    LMDShellList2.PasteFromClipboard;
+    if not ConfirmFileTransfer(LMDShellList1, LMDShellFolder1,
+      LMDShellFolder2, 'Kopieren') then
+      Exit;
+    TransferMainSelection(Self, LMDShellList1, LMDShellList2, LMDShellFolder2, False);
   end
   else if LMDShellList2.Focused and (LMDShellList2.SelCount > 0) then
   begin
-    LMDShellList2.CopyToClipboard;
-    LMDShellList1.ClearSelection;
-    LMDShellList1.PasteFromClipboard;
+    if not ConfirmFileTransfer(LMDShellList2, LMDShellFolder2,
+      LMDShellFolder1, 'Kopieren') then
+      Exit;
+    TransferMainSelection(Self, LMDShellList2, LMDShellList1, LMDShellFolder1, False);
   end;
 //  RefreshBt.Click;
 end;
@@ -6342,6 +7596,7 @@ end;
 // Soll bei einem Druckerwechsel ansprechen, damit der neue Standarddrucker angezeigt wird
 procedure TFreePDF64_Form.WMSettingChange(var Message: TMessage);
 begin
+  GExplorerSystemFilesKnown := False;
   Printer.printerindex := -1;
   StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
     [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
@@ -6401,21 +7656,11 @@ begin
   end;
 
 
-  if not UPD.Checked then
-  begin
-    LMDShellList1.ReadOnly := True;
-    LMDShellList2.ReadOnly := True;
-    F2Pressed := False;
-  end else
-  if UPD.Checked then
-  begin
-    LMDShellList1.ReadOnly := False;
-    LMDShellList2.ReadOnly := False;
-    F2Pressed := True;
-  end;
-
   BasePath := ExtractFilePath(Application.ExeName);
   IniFile  := IncludeTrailingBackslash(BasePath) + 'FreePDF64.ini';
+
+  // Die vom Benutzer gewaehlte Programmoption nicht bei jedem FormShow
+  // erneut mit der Windows-Explorer-Einstellung ueberschreiben.
 
   FreePDF64_Form.Caption := 'FreePDF64 - die PDF-Toolsammlung | ' + GetCurrentUserName +
                             ' | ' + ComputerName + ' | ' + OperatingSystemDisplayName;
@@ -6906,6 +8151,19 @@ begin
     TClickSplitter(Splitter2).OnDblClick := SplDblClick;
     TClickSplitter(Splitter3).OnDblClick := SplDblClick3;
 
+    // Die geladenen Informationsspaltenbreiten vor der ersten Navigation
+    // als feste Sollbreiten sichern und die native Kontrolle vor dem
+    // LMD-Verzeichniswechsel installieren.
+    FStableWidths[1, 1] := LMDShellList1.Column[1].Width;
+    FStableWidths[1, 2] := LMDShellList1.Column[2].Width;
+    FStableWidths[1, 3] := LMDShellList1.Column[3].Width;
+    FStableWidths[2, 1] := LMDShellList2.Column[1].Width;
+    FStableWidths[2, 2] := LMDShellList2.Column[2].Width;
+    FStableWidths[2, 3] := LMDShellList2.Column[3].Width;
+    FColumnGuardActive := True;
+    EnsureListSubclass(LMDShellList1);
+    EnsureListSubclass(LMDShellList2);
+
     LMDShellList1.ClearSelection;
     LMDShellList2.ClearSelection;
     if LMDShellList1.Items.Count > 0 then
@@ -6915,6 +8173,7 @@ begin
     LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
     try
       LMDShellFolder1.ChDir(A_S);
+      LMDShellFolder1.RootFolder := A_S;
     finally
       LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
       LMDShellList1.Invalidate;
@@ -6930,13 +8189,22 @@ begin
       LMDShellList2.Update;
     end;
 
-    QuellBtn.Click;
-    ZielBtn.Click;
+    // Startverzeichnisse wurden bereits geladen; kein erneutes ChDir.
+    if LMDShellList1.Selected = nil then
+      LMDShellList1.ItemIndex := 0;
+    if LMDShellList2.Selected = nil then
+      LMDShellList2.ItemIndex := 0;
 
     FormLoaded := True;
     // Erst nach der vollstaendigen Initialisierung und dem Layout
     // beide Namensspalten auf die verbleibende Breite setzen.
     PostMessage(Handle, WM_APP + 173, 0, 0);
+
+    // Zuletzt aktive Dateiliste wieder aktivieren.
+    if FStartupActiveListSide = 2 then
+      LMDShellList2.SetFocus
+    else
+      LMDShellList1.SetFocus;
 
     // Beim Start in den SysTray verschwinden?
     if InDenTray.Checked then
@@ -6960,15 +8228,26 @@ end;
 
 procedure TFreePDF64_Form.LMDShellFolder1Change(Sender: TObject);
 var
-  SavedWidths: array[1..3] of Integer;
-  ColIndex: Integer;
   I, j: Integer;
   s: String;
+  HeaderHandle: HWND;
+  RedrawLocked: Boolean;
 begin
-  // Aktuelle, auch manuell eingestellte Informationsspalten sichern.
-  for ColIndex := 1 to 3 do
-    SavedWidths[ColIndex] := LMDShellList1.Column[ColIndex].Width;
+  FFolderChangeActive1 := True;
+  EnsureListSubclass(LMDShellList1);
+  HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
+  RedrawLocked := FParentNavigationList <> LMDShellList1;
+  if RedrawLocked then
+  begin
+    FFolderRedrawLocked[1] := True;
+    SendMessage(LMDShellList1.Handle, WM_SETREDRAW, 0, 0);
+    if HeaderHandle <> 0 then
+      SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
+  end;
   try
+    TrackReturnFolder(1, LMDShellFolder1);
+    ResetDirectorySizes(LMDShellList1, LMDShellFolder1,
+      FDirectorySizePath1, FDirectorySizeGeneration1);
     // ------------------------------------------------------------
     // Index des vorherigen Verzeichnisses bestimmen
     // ------------------------------------------------------------
@@ -7001,6 +8280,8 @@ begin
           begin
             LMDShellList1.ItemIndex := j;
             LMDShellList1.Selected := LMDShellList1.Items[j];
+            LMDShellList1.Items[j].Focused := True;
+            LMDShellList1.Items[j].MakeVisible(False);
             Break;
           end;
         end;
@@ -7011,6 +8292,9 @@ begin
          (LMDShellList1.SelCount = 0) then
       begin
         LMDShellList1.ItemIndex := 0;
+        LMDShellList1.Items[0].Selected := True;
+        LMDShellList1.Items[0].Focused := True;
+        LMDShellList1.Items[0].MakeVisible(False);
       end;
     end;
 
@@ -7057,6 +8341,8 @@ begin
     // ------------------------------------------------------------
     // Reset für Suche
     // ------------------------------------------------------------
+    // Keine Nachrichtenverarbeitung mitten im Listenaufbau.
+
     Suche_ItemAnzeigen := False;
 
     // ------------------------------------------------------------
@@ -7065,48 +8351,57 @@ begin
     QL;
 
   finally
-    // LMD darf beim Ordnerwechsel keine Informationsspalten verbreitern.
-    for ColIndex := 1 to 3 do
-      if LMDShellList1.Column[ColIndex].Width <> SavedWidths[ColIndex] then
-        LMDShellList1.Column[ColIndex].Width := SavedWidths[ColIndex];
-    if FormLoaded then
-      PostMessage(Handle, WM_APP + 173, 0, 0);
-    // ------------------------------------------------------------
-    // Wurde der Change durch einen Doppelklick auf ein
-    // Verzeichnis ausgelöst?
-    //
-    // Dann war die LMDShellList während der Navigation
-    // für das Zeichnen gesperrt.
-    // ------------------------------------------------------------
-    if FDirectoryNavigation1 then
+    FFolderChangeActive1 := False;
+    FDirectoryNavigation1 := False;
+    // Freigabe erst nach Rueckkehr aus der LMD-Navigation.
+    if FFolderRedrawLocked[1] and FormLoaded and
+      PostMessage(Handle, WM_APP + 173, 0, 0) then
     begin
-      FDirectoryNavigation1 := False;
-
-      // Zeichnen wieder einschalten
-      LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
-
-      // Jetzt genau einmal neu zeichnen
-      LMDShellList1.Invalidate;
-      LMDShellList1.Update;
+      // Die Layout-Nachricht uebernimmt die abschliessende Neuzeichnung.
+    end
+    else
+    begin
+      try
+        RestoreStableInfoColumns(LMDShellList1);
+        FitShellListColumns(LMDShellList1);
+      finally
+        if FFolderRedrawLocked[1] then
+        begin
+          FFolderRedrawLocked[1] := False;
+          HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
+          if HeaderHandle <> 0 then
+            SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
+          SendMessage(LMDShellList1.Handle, WM_SETREDRAW, 1, 0);
+          RedrawWindow(LMDShellList1.Handle, nil, 0,
+            RDW_INVALIDATE or RDW_ALLCHILDREN);
+        end;
+      end;
     end;
   end;
 end;
 
 procedure TFreePDF64_Form.LMDShellFolder2Change(Sender: TObject);
 var
-  SavedWidths: array[1..3] of Integer;
-  ColIndex: Integer;
   I, j: Integer;
   s, fileName: String;
+  HeaderHandle: HWND;
+  RedrawLocked: Boolean;
 begin
-  // Aktuelle, auch manuell eingestellte Informationsspalten sichern.
-  for ColIndex := 1 to 3 do
-    SavedWidths[ColIndex] := LMDShellList2.Column[ColIndex].Width;
-  // ------------------------------------------------------------
-  // Zeichnen der LMDShellList2 während des Verzeichniswechsels
-  // unterdrücken, um Flackern zu vermeiden.
-  // ------------------------------------------------------------
+  FFolderChangeActive2 := True;
+  EnsureListSubclass(LMDShellList2);
+  HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
+  RedrawLocked := FParentNavigationList <> LMDShellList2;
+  if RedrawLocked then
+  begin
+    FFolderRedrawLocked[2] := True;
+    SendMessage(LMDShellList2.Handle, WM_SETREDRAW, 0, 0);
+    if HeaderHandle <> 0 then
+      SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
+  end;
   try
+    TrackReturnFolder(2, LMDShellFolder2);
+    ResetDirectorySizes(LMDShellList2, LMDShellFolder2,
+      FDirectorySizePath2, FDirectorySizeGeneration2);
 
     // ------------------------------------------------------------
     // Index des vorherigen Verzeichnisses bestimmen
@@ -7138,6 +8433,8 @@ begin
           begin
             LMDShellList2.ItemIndex := j;
             LMDShellList2.Selected := LMDShellList2.Items[j];
+            LMDShellList2.Items[j].Focused := True;
+            LMDShellList2.Items[j].MakeVisible(False);
             Break;
           end;
         end;
@@ -7148,6 +8445,9 @@ begin
          (LMDShellList2.SelCount = 0) then
       begin
         LMDShellList2.ItemIndex := 0;
+        LMDShellList2.Items[0].Selected := True;
+        LMDShellList2.Items[0].Focused := True;
+        LMDShellList2.Items[0].MakeVisible(False);
       end;
     end;
 
@@ -7197,6 +8497,8 @@ begin
     // ------------------------------------------------------------
     // Reset für Suche
     // ------------------------------------------------------------
+    // Keine Nachrichtenverarbeitung mitten im Listenaufbau.
+
     Suche_ItemAnzeigen := False;
 
     // ------------------------------------------------------------
@@ -7205,20 +8507,31 @@ begin
     ZL;
 
   finally
-    // LMD darf beim Ordnerwechsel keine Informationsspalten verbreitern.
-    for ColIndex := 1 to 3 do
-      if LMDShellList2.Column[ColIndex].Width <> SavedWidths[ColIndex] then
-        LMDShellList2.Column[ColIndex].Width := SavedWidths[ColIndex];
-    if FormLoaded then
-      PostMessage(Handle, WM_APP + 173, 0, 0);
-    // ------------------------------------------------------------
-    // Zeichnen wieder einschalten
-    // ------------------------------------------------------------
-    LMDShellList2.Perform(WM_SETREDRAW, 1, 0);
-
-    // Nur einmal neu zeichnen
-    LMDShellList2.Invalidate;
-    LMDShellList2.Update;
+    FFolderChangeActive2 := False;
+    // Freigabe erst nach Rueckkehr aus der LMD-Navigation.
+    if FFolderRedrawLocked[2] and FormLoaded and
+      PostMessage(Handle, WM_APP + 173, 0, 0) then
+    begin
+      // Die Layout-Nachricht uebernimmt die abschliessende Neuzeichnung.
+    end
+    else
+    begin
+      try
+        RestoreStableInfoColumns(LMDShellList2);
+        FitShellListColumns(LMDShellList2);
+      finally
+        if FFolderRedrawLocked[2] then
+        begin
+          FFolderRedrawLocked[2] := False;
+          HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
+          if HeaderHandle <> 0 then
+            SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
+          SendMessage(LMDShellList2.Handle, WM_SETREDRAW, 1, 0);
+          RedrawWindow(LMDShellList2.Handle, nil, 0,
+            RDW_INVALIDATE or RDW_ALLCHILDREN);
+        end;
+      end;
+    end;
   end;
 end;
 
@@ -7581,6 +8894,8 @@ end;
 
 procedure TFreePDF64_Form.LMDShellList1Enter(Sender: TObject);
 begin
+  FActiveListSide := 1;
+  SaveActiveListSide;
   PDF_Erstellung.Enabled := True;
 
   if (LMDShellList1.Items.Count > 0) and (LMDShellList1.SelCount = 0) then
@@ -7594,9 +8909,67 @@ begin
   Ziellabel.Color := clBtnFace;
 end;
 
+function ShellItemHasSystemAttribute(Sender: TObject;
+  ShellItem: TLMDCustomShellItem): Boolean;
+var
+  ItemPath, BasePath, ItemName: string;
+  Attr: DWORD;
+  FindData: TWin32FindData;
+  FindHandle: THandle;
+begin
+  Result := False;
+  if not Assigned(ShellItem) then
+    Exit;
+
+  // PathName ist der vollstaendige Dateisystempfad des Shell-Eintrags.
+  // DisplayName ist dafuer ungeeignet, da es z.B. die Erweiterung ausblenden
+  // oder einen lokalisierten Anzeigenamen enthalten kann.
+  ItemPath := Trim(ShellItem.PathName);
+
+  // Nur wenn die Shell keinen Pfad liefert, auf den Namen im aktiven
+  // Verzeichnis zurueckfallen.
+  if (ItemPath = '') or (ExtractFilePath(ItemPath) = '') then
+  begin
+    BasePath := '';
+    if Sender = FreePDF64_Form.LMDShellList1 then
+      BasePath := FreePDF64_Form.LMDShellFolder1.ActiveFolder.PathName
+    else if Sender = FreePDF64_Form.LMDShellList2 then
+      BasePath := FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName;
+
+    ItemName := ExtractFileName(Trim(ShellItem.DisplayName));
+    if (BasePath = '') or (ItemName = '') then
+      Exit;
+    ItemPath := IncludeTrailingPathDelimiter(BasePath) + ItemName;
+  end;
+
+  // Laufwerkswurzeln sind keine auszublendenden Systemverzeichnisse.
+  if (Length(ItemPath) = 3) and (ItemPath[2] = ':') and
+     (ItemPath[3] = '\') then
+    Exit;
+
+  Attr := GetFileAttributes(PChar(ItemPath));
+  if Attr = INVALID_FILE_ATTRIBUTES then
+  begin
+    // Gesperrte Systemdateien: Attribute aus dem Verzeichniseintrag lesen.
+    FindHandle := Winapi.Windows.FindFirstFile(PChar(ItemPath), FindData);
+    if FindHandle <> INVALID_HANDLE_VALUE then
+    try
+      Attr := FindData.dwFileAttributes;
+    finally
+      Winapi.Windows.FindClose(FindHandle);
+    end;
+  end;
+  Result := (Attr <> INVALID_FILE_ATTRIBUTES) and
+    ((Attr and FILE_ATTRIBUTE_SYSTEM) <> 0);
+end;
+
 procedure TFreePDF64_Form.LMDShellList1FilterItem(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
 begin
-  Accept := not ShellItem.DisplayName.Contains('\\');
+  Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
+  if Accept and not SystemFilesEnabled and
+     ShellItemHasSystemAttribute(Sender, ShellItem) then
+    Accept := False;
+  if Accept then ApplyActualName(ShellItem);
 end;
 
 function GetFileModifiedTime(const FileName: string): TDateTime;
@@ -7727,13 +9100,23 @@ begin
   if LMDShellList1.SelCount > 0 then
     PDF_Erstellung.Caption := ('Markiert: ' + IntToStr(LMDShellList1.SelCount) + ' => Erstellung starten!');
 
-  SB_Left;
+  FStatusUpdateSides := FStatusUpdateSides or 1;
+  if not FStatusUpdatePending then
+  begin
+    FStatusUpdatePending := True;
+    PostMessage(Handle, WM_APP + 175, 0, 0);
+  end;
 end;
 
 procedure TFreePDF64_Form.LMDShellList2Change(Sender: TObject; Item: TListItem;
   Change: TItemChange);
 begin
-  SB_Right;
+  FStatusUpdateSides := FStatusUpdateSides or 2;
+  if not FStatusUpdatePending then
+  begin
+    FStatusUpdatePending := True;
+    PostMessage(Handle, WM_APP + 175, 0, 0);
+  end;
 end;
 
 procedure TFreePDF64_Form.LMDShellList2Click(Sender: TObject);
@@ -7787,6 +9170,8 @@ end;
 
 procedure TFreePDF64_Form.LMDShellList2Enter(Sender: TObject);
 begin
+  FActiveListSide := 2;
+  SaveActiveListSide;
   PDF_Erstellung.Enabled := False;
 
   if (LMDShellList2.Items.Count > 0) and (LMDShellList2.SelCount = 0) then
@@ -7802,12 +9187,29 @@ end;
 
 procedure TFreePDF64_Form.LMDShellList2FilterItem(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
 begin
-  Accept := not ShellItem.DisplayName.Contains('\\');
+  Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
+  if Accept and not SystemFilesEnabled and
+     ShellItemHasSystemAttribute(Sender, ShellItem) then
+    Accept := False;
+  if Accept then ApplyActualName(ShellItem);
 end;
 
 procedure TFreePDF64_Form.LMDShellList1KeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
+var
+  CurrentPath, Drive: string;
 begin
+  if (Key = VK_BACK) and not LMDShellList1.IsEditing then
+  begin
+    Key := 0;
+    if not Assigned(LMDShellFolder1.ActiveFolder) then Exit;
+    CurrentPath := ExcludeTrailingPathDelimiter(LMDShellFolder1.ActiveFolder.PathName);
+    Drive := ExtractFileDrive(CurrentPath);
+    if (Drive <> '') and SameText(CurrentPath, Drive) then Exit;
+    ParentFolderL.Click;
+    Exit;
+  end;
+
   // Den PDF-Prüfbericht nicht durch automatische Auswahlereignisse schließen.
   if not PDFReportActive then
   begin
@@ -7819,17 +9221,14 @@ begin
   begin
     if IsIconic(Suche_Form.Handle) then
       Suche_Form.WindowState := wsNormal;
-    keybd_event(VK_SPACE, MapVirtualKey(VK_SPACE, 0), KEYEVENTF_EXTENDEDKEY, 0);
+    Exit;
   end;
 
   if (Key = VK_DELETE) and (LMDShellList1.IsEditing = False) then
     Btn_Delete.Click;
 
-  if (Key = VK_BACK) and (LMDShellList1.IsEditing = False) then
-    ParentFolderL.Click;
-
   if (Key = VK_SPACE) then
-    PropertiesBtn.Click;
+    RequestDirectorySize(LMDShellList1, Key);
 
   if Key = VK_RETURN then
   begin
@@ -7843,19 +9242,26 @@ procedure TFreePDF64_Form.LMDShellList1MouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X,
   Y: Integer);
 begin
-  if not UPD.Checked then
-    LMDShellList1.ReadOnly := True
-  else
-  if UPD.Checked then
-    LMDShellList1.ReadOnly := False;
-
   if Button = mbMiddle then
     ParentFolderL.Click;
 end;
 
 procedure TFreePDF64_Form.LMDShellList2KeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
+var
+  CurrentPath, Drive: string;
 begin
+  if (Key = VK_BACK) and not LMDShellList2.IsEditing then
+  begin
+    Key := 0;
+    if not Assigned(LMDShellFolder2.ActiveFolder) then Exit;
+    CurrentPath := ExcludeTrailingPathDelimiter(LMDShellFolder2.ActiveFolder.PathName);
+    Drive := ExtractFileDrive(CurrentPath);
+    if (Drive <> '') and SameText(CurrentPath, Drive) then Exit;
+    ParentFolderR.Click;
+    Exit;
+  end;
+
   // Den PDF-Prüfbericht nicht durch automatische Auswahlereignisse schließen.
   if not PDFReportActive then
   begin
@@ -7867,17 +9273,14 @@ begin
   begin
     if IsIconic(Suche_Form.Handle) then
       Suche_Form.WindowState := wsNormal;
-    keybd_event(VK_SPACE, MapVirtualKey(VK_SPACE, 0), KEYEVENTF_EXTENDEDKEY, 0);
+    Exit;
   end;
 
   if (Key = VK_DELETE) and (LMDShellList2.IsEditing = False) then
     Btn_Delete.Click;
 
-  if (Key = VK_BACK) and (LMDShellList2.IsEditing = False) then
-    ParentFolderR.Click;
-
   if (Key = VK_SPACE) then
-    PropertiesBtn.Click;
+    RequestDirectorySize(LMDShellList2, Key);
 
   if Key = VK_RETURN then
   begin
@@ -7891,12 +9294,6 @@ procedure TFreePDF64_Form.LMDShellList2MouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X,
   Y: Integer);
 begin
-  if not UPD.Checked then
-    LMDShellList2.ReadOnly := True
-  else
-  if UPD.Checked then
-    LMDShellList2.ReadOnly := False;
-
   if Button = mbMiddle then
     ParentFolderR.Click;
 end;
@@ -7915,8 +9312,6 @@ begin
     MemoBtn.Click;
     PDFPanel.Height := PDFPanelH;
   end;
-
-  SB_Left;
 
   // Linkes Bild anzeigen durch KeyUp/Down - linke Maustaste wurde nicht gedrückt...
   if Image1.Visible and (GetKeyState(VK_LBUTTON) and $8000 = 0) then
@@ -7950,8 +9345,6 @@ begin
     PDFPanel.Height := PDFPanelH;
   end;
 
-  SB_Right;
-
   // Rechtes Bild anzeigen durch KeyUp/Down - linke Maustaste wurde nicht gedrückt...
   if Image2.Visible and (GetKeyState(VK_LBUTTON) and $8000 = 0) then
   begin
@@ -7967,6 +9360,44 @@ begin
         Image2.Picture.LoadFromFile(Auswahl);
       end;
   end;
+end;
+
+function TreeDriveLetter(const S: string): Char;
+var
+  L: Integer;
+begin
+  Result := #0;
+  L := Length(S);
+  if (L = 2) and (S[2] = ':') then
+    Result := UpCase(S[1])
+  else if (L >= 4) and (S[L] = ')') and
+    (S[L - 1] = ':') and (S[L - 3] = '(') then
+    Result := UpCase(S[L - 2]);
+  if not (Result in ['A'..'Z']) then
+    Result := #0;
+end;
+
+function CompareActualTreeNodes(Node1, Node2: TTreeNode;
+  Data: NativeInt): Integer; stdcall;
+var
+  D1, D2: Char;
+begin
+  D1 := TreeDriveLetter(Node1.Text);
+  D2 := TreeDriveLetter(Node2.Text);
+  if (D1 <> #0) and (D2 <> #0) then
+    Result := Ord(D1) - Ord(D2)
+  else if D1 <> #0 then
+    Result := -1
+  else if D2 <> #0 then
+    Result := 1
+  else
+    Result := CompareText(Node1.Text, Node2.Text);
+end;
+
+procedure TFreePDF64_Form.LMDShellTreeExpanded(Sender: TObject; Node: TTreeNode);
+begin
+  if FActualNames and Assigned(Node) then
+    Node.CustomSort(@CompareActualTreeNodes, 0);
 end;
 
 procedure TFreePDF64_Form.LMDShellTree1Change(Sender: TObject; Node: TTreeNode);
@@ -7988,32 +9419,20 @@ end;
 
 procedure TFreePDF64_Form.LMDShellTree1FilterItem(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
 begin
-  Accept := not ShellItem.DisplayName.Contains('\\');
-end;
-
-procedure TFreePDF64_Form.LMDShellTree1MouseDown(Sender: TObject;
-  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-begin
-  if not UPD.Checked then
-    F2Pressed := False
-  else
-  if UPD.Checked then
-    F2Pressed := True;
+  Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
+  if Accept and not SystemFilesEnabled and
+     ShellItemHasSystemAttribute(Sender, ShellItem) then
+    Accept := False;
+  if Accept then ApplyActualName(ShellItem);
 end;
 
 procedure TFreePDF64_Form.LMDShellTree2FilterItem(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
 begin
-  Accept := not ShellItem.DisplayName.Contains('\\');
-end;
-
-procedure TFreePDF64_Form.LMDShellTree2MouseDown(Sender: TObject;
-  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-begin
-  if not UPD.Checked then
-    F2Pressed := False
-  else
-  if UPD.Checked then
-    F2Pressed := True;
+  Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
+  if Accept and not SystemFilesEnabled and
+     ShellItemHasSystemAttribute(Sender, ShellItem) then
+    Accept := False;
+  if Accept then ApplyActualName(ShellItem);
 end;
 
 procedure TFreePDF64_Form.Loeschen1Click(Sender: TObject);
@@ -8336,7 +9755,18 @@ begin
 end;
 
 procedure TFreePDF64_Form.MemoBtnClick(Sender: TObject);
+var
+  PreviewSource, InfoSource: TLMDShellList;
+  InfoName: string;
+  I: Integer;
+  Item: TListItem;
 begin
+  PreviewSource := FTextPreviewSource;
+  FTextPreviewSource := nil;
+  InfoSource := FInfoPreviewSource;
+  InfoName := FInfoPreviewName;
+  FInfoPreviewSource := nil;
+  FInfoPreviewName := '';
   // Dieser Handler wird durch die Bericht-Schaltfläche manuell ausgelöst.
   PDFReportActive := False;
   if IsIconic(Suche_Form.Handle) then
@@ -8352,6 +9782,32 @@ begin
     PDF_Erstellung.Visible := True;
     FormatBtn.Visible := True;
     PanelBottom.Visible := True;
+
+    // Tastaturfokus nach der Textvorschau an die ursprüngliche Liste zurückgeben.
+    if Assigned(PreviewSource) and PreviewSource.CanFocus then
+      PreviewSource.SetFocus;
+
+    // F9 und PDF-Schriftarten: Auswahl und Fokus nach dem Schließen wiederherstellen.
+    if Assigned(InfoSource) and InfoSource.CanFocus then
+    begin
+      InfoSource.SetFocus;
+      for I := 0 to InfoSource.Items.Count - 1 do
+      begin
+        Item := InfoSource.Items[I];
+        if SameText(Item.Caption, InfoName) then
+        begin
+          if InfoSource.Selected <> Item then
+          begin
+            InfoSource.Selected := nil;
+            InfoSource.Selected := Item;
+          end;
+          Item.Selected := True;
+          Item.Focused := True;
+          Item.MakeVisible(False);
+          Break;
+        end;
+      end;
+    end;
   end;
 
   StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
@@ -8364,11 +9820,11 @@ procedure TFreePDF64_Form.Memo1KeyDown(Sender: TObject; var Key: Word;
 begin
   if Key = VK_ESCAPE then
   begin
+    Key := 0;
     if IsIconic(Suche_Form.Handle) then
       Suche_Form.WindowState := wsNormal;
+    MemoBtn.Click;
   end;
-
-  MemoBtn.Click;
 end;
 
 procedure TFreePDF64_Form.MergeClick(Sender: TObject);
@@ -8828,10 +10284,10 @@ begin
   ShowNetworkShares.Checked := Not ShowNetworkShares.Checked;
   if ShowNetworkShares.Checked then
   begin
-    LMDShellTree1.Filtered := False;
-    LMDShellTree2.Filtered := False;
-    LMDShellList1.Filtered := False;
-    LMDShellList2.Filtered := False;
+    LMDShellTree1.Filtered := FActualNames or not SystemFilesEnabled;
+    LMDShellTree2.Filtered := FActualNames or not SystemFilesEnabled;
+    LMDShellList1.Filtered := FActualNames or not SystemFilesEnabled;
+    LMDShellList2.Filtered := FActualNames or not SystemFilesEnabled;
     LMDShellFolder1.Filtered := False;
     LMDShellFolder2.Filtered := False;
   end else
@@ -8964,13 +10420,182 @@ begin
   FreePDF64_Notify.OkBitBtn.Click;
 end;
 
+procedure TFreePDF64_Form.EnsureListSubclass(AList: TLMDShellList);
+var
+  Side: Integer;
+  OldHandle: HWND;
+begin
+  if (AList = nil) or not AList.HandleAllocated then
+    Exit;
+
+  if AList = LMDShellList1 then
+  begin
+    Side := 1;
+    OldHandle := FListSubclassHandle1;
+  end
+  else if AList = LMDShellList2 then
+  begin
+    Side := 2;
+    OldHandle := FListSubclassHandle2;
+  end
+  else
+    Exit;
+
+  // LMD kann das native ListView-Fenster bei internen Aktualisierungen
+  // neu erzeugen. In diesem Fall muss die native Nachrichtenkontrolle
+  // am neuen HWND erneut installiert werden.
+  if OldHandle = AList.Handle then
+    Exit;
+
+  if (OldHandle <> 0) and IsWindow(OldHandle) then
+    if Side = 1 then
+      FPRemoveWindowSubclass(OldHandle, FreePDF64ListSubclass, $F64001)
+    else
+      FPRemoveWindowSubclass(OldHandle, FreePDF64ListSubclass, $F64002);
+
+  if Side = 1 then
+    FListSubclassHandle1 := AList.Handle
+  else
+    FListSubclassHandle2 := AList.Handle;
+
+  if Side = 1 then
+    FPSetWindowSubclass(AList.Handle, FreePDF64ListSubclass,
+      $F64001, NativeUInt(Self))
+  else
+    FPSetWindowSubclass(AList.Handle, FreePDF64ListSubclass,
+      $F64002, NativeUInt(Self));
+
+  // Sollbreiten beim ersten Kontakt mit dem aktuellen nativen Fenster
+  // erfassen. Die Anpassung erfolgt erst nach Abschluss eines
+  // laufenden Verzeichniswechsels.
+  if FormLoaded and not (FFolderChangeActive1 or FFolderChangeActive2) then
+    FitShellListColumns(AList);
+end;
+
+procedure TFreePDF64_Form.WMDirectorySizeReady(var Msg: TMessage);
+var
+  UpdateData: TDirectorySizeResult;
+begin
+  UpdateData := TDirectorySizeResult(Pointer(Msg.WParam));
+  if not Assigned(UpdateData) then Exit;
+  try
+    if DirectorySizeClosing or not Assigned(FDirectorySizes) then Exit;
+    if not FDirectorySizes.ContainsKey(UpdateData.CacheKey) then Exit;
+    FDirectorySizes.AddOrSetValue(UpdateData.CacheKey, UpdateData.Display);
+    LMDShellList1.Invalidate;
+    LMDShellList2.Invalidate;
+  finally
+    UpdateData.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.WMUpdateFolderStatus(var Msg: TMessage);
+var
+  Sides: Integer;
+  Pending: TMsg;
+begin
+  while PeekMessage(Pending, Handle, WM_APP + 175, WM_APP + 175, PM_REMOVE) do ;
+  Sides := FStatusUpdateSides;
+  FStatusUpdateSides := 0;
+  FStatusUpdatePending := False;
+  if (Sides and 1) <> 0 then SB_Left;
+  if (Sides and 2) <> 0 then SB_Right;
+end;
+
+procedure TFreePDF64_Form.TrackReturnFolder(Side: Integer;
+  AFolder: TLMDShellFolder);
+var
+  NewPath, OldPath: string;
+begin
+  if not Assigned(AFolder.ActiveFolder) then Exit;
+  NewPath := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
+  OldPath := FSelectionFolder[Side];
+  if Suche_ItemAnzeigen then
+  begin
+    FReturnChild[Side] := '';
+    FReturnDisplay[Side] := '';
+  end
+  else if not SameText(NewPath, OldPath) then
+  begin
+    FReturnChild[Side] := '';
+    FReturnDisplay[Side] := '';
+    if (OldPath <> '') and (NewPath <> '') and
+       SameText(ExcludeTrailingPathDelimiter(ExtractFileDir(OldPath)), NewPath) then
+    begin
+      FReturnChild[Side] := ExtractFileName(OldPath);
+      FReturnDisplay[Side] := FSelectionDisplay[Side];
+    end;
+  end;
+  FSelectionFolder[Side] := NewPath;
+  FSelectionDisplay[Side] := AFolder.ActiveFolder.DisplayName;
+end;
+
+procedure TFreePDF64_Form.RestoreReturnFolder(Side: Integer);
+var
+  AList: TLMDShellList;
+  I: Integer;
+  Item: TListItem;
+begin
+  if FReturnChild[Side] = '' then Exit;
+  if Side = 1 then AList := LMDShellList1 else AList := LMDShellList2;
+  for I := 0 to AList.Items.Count - 1 do
+  begin
+    Item := AList.Items[I];
+    if (Item.Caption <> '..') and
+       (SameText(Item.Caption, FReturnChild[Side]) or
+        SameText(Item.Caption, FReturnDisplay[Side])) then
+    begin
+      FReturnChild[Side] := '';
+      FReturnDisplay[Side] := '';
+      AList.ItemIndex := I;
+      AList.Selected := Item;
+      Item.Selected := True;
+      Item.Focused := True;
+      Item.MakeVisible(False);
+      Break;
+    end;
+  end;
+  FReturnChild[Side] := '';
+  FReturnDisplay[Side] := '';
+end;
+
+procedure TFreePDF64_Form.ColumnQuietTimerTick(Sender: TObject);
+var
+  I: Integer;
+  Ready: Boolean;
+begin
+  Ready := False;
+  if FFolderChangeActive1 or FFolderChangeActive2 then Exit;
+  for I := 1 to 2 do
+    if (FColumnQuietUntil[I] <> 0) and
+       (GetTickCount64 >= FColumnQuietUntil[I]) then
+    begin
+      FColumnQuietUntil[I] := 0;
+      Ready := True;
+    end;
+  if Ready then
+    Perform(WM_APP + 173, 0, 0);
+  FColumnQuietTimer.Enabled := (FColumnQuietUntil[1] <> 0) or
+    (FColumnQuietUntil[2] <> 0);
+end;
+
 procedure TFreePDF64_Form.WMFitShellListColumns(var Msg: TMessage);
 var
   Pending: TMsg;
+  I: Integer;
+  AList: TLMDShellList;
+  HeaderHandle: HWND;
 begin
+  // Layoutanpassungen waehrend eines Verzeichniswechsels zurueckstellen.
+  // ProcessMessages darf keine Zwischenbreiten sichtbar anwenden.
+  if FFolderChangeActive1 or FFolderChangeActive2 then
+    Exit;
+
   // Viele Resize-Ereignisse zu einer einzigen Anpassung zusammenfassen.
   while PeekMessage(Pending, Handle, WM_APP + 173, WM_APP + 173, PM_REMOVE) do
     ;
+  AList := FParentNavigationList;
+  try
   if not FormLoaded then
     Exit;
   // Nach Abschluss des VCL-Alignments (auch Maximieren) zentrieren.
@@ -8981,15 +10606,102 @@ begin
     else
       PanelR.Width := (PanelL.Width + PanelR.Width) div 2;
   end;
-  FitShellListColumns(LMDShellList1);
-  FitShellListColumns(LMDShellList2);
+  if Assigned(AList) and AList.HandleAllocated then
+    for I := 1 to 3 do
+    begin
+      if AList.Column[I].Width <> FParentColumnWidths[I] then
+        AList.Column[I].Width := FParentColumnWidths[I];
+      if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FParentColumnWidths[I] then
+        SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I, FParentColumnWidths[I]);
+    end;
+  if FColumnQuietUntil[1] = 0 then
+  begin
+    if FFolderRedrawLocked[1] then RestoreStableInfoColumns(LMDShellList1);
+    FitShellListColumns(LMDShellList1);
+    RestoreReturnFolder(1);
+  end;
+  if FColumnQuietUntil[2] = 0 then
+  begin
+    if FFolderRedrawLocked[2] then RestoreStableInfoColumns(LMDShellList2);
+    FitShellListColumns(LMDShellList2);
+    RestoreReturnFolder(2);
+  end;
+  finally
+    for I := 1 to 2 do
+      if FFolderRedrawLocked[I] and (FColumnQuietUntil[I] = 0) then
+      begin
+        FFolderRedrawLocked[I] := False;
+        if I = 1 then AList := LMDShellList1 else AList := LMDShellList2;
+        if AList.HandleAllocated then
+        begin
+          HeaderHandle := SendMessage(AList.Handle, LVM_GETHEADER, 0, 0);
+          if HeaderHandle <> 0 then
+            SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
+          SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
+          RedrawWindow(AList.Handle, nil, 0,
+            RDW_INVALIDATE or RDW_ALLCHILDREN or RDW_UPDATENOW);
+        end;
+      end;
+    AList := FParentNavigationList;
+    if Assigned(AList) then
+    begin
+      FParentNavigationList := nil;
+      if AList.HandleAllocated then
+      begin
+        HeaderHandle := SendMessage(AList.Handle, LVM_GETHEADER, 0, 0);
+        if HeaderHandle <> 0 then
+          SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
+        SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
+        RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+      end;
+    end;
+  end;
+end;
+
+procedure TFreePDF64_Form.RestoreStableInfoColumns(AList: TLMDShellList);
+var
+  Side, I: Integer;
+begin
+  if (AList = nil) or not AList.HandleAllocated then
+    Exit;
+
+  if AList = LMDShellList1 then
+    Side := 1
+  else if AList = LMDShellList2 then
+    Side := 2
+  else
+    Exit;
+
+  EnsureListSubclass(AList);
+  FFitColumns := True;
+  try
+    for I := 1 to 3 do
+      if FStableWidths[Side, I] > 0 then
+      begin
+        if AList.Column[I].Width <> FStableWidths[Side, I] then
+          AList.Column[I].Width := FStableWidths[Side, I];
+        if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <>
+          FStableWidths[Side, I] then
+          SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I,
+            FStableWidths[Side, I]);
+      end;
+  finally
+    FFitColumns := False;
+  end;
 end;
 
 procedure TFreePDF64_Form.FitShellListColumns(AList: TLMDShellList);
 var
   Available, OtherTotal, I, NameWidth, ActualNameWidth: Integer;
   HeaderHandle: HWND;
+  ClientRect: TRect;
+  ScrollInfo: TScrollInfo;
+  Side: Integer;
+  RedrawLocked, WidthsChanged: Boolean;
 begin
+  if FFolderChangeActive1 or FFolderChangeActive2 then
+    Exit;
+
   if (AList = nil) or not AList.HandleAllocated or (AList.ClientWidth <= 0) then
     Exit;
 
@@ -8998,28 +10710,64 @@ begin
      (SendMessage(HeaderHandle, HDM_GETITEMCOUNT, 0, 0) < 4) then
     Exit;
 
-  // Entscheidend: Die von LMD gemeldeten Column[].Width-Werte koennen
-  // von den tatsaechlichen Win32-ListView-Spaltenbreiten abweichen.
-  // Deshalb ausschliesslich die real angezeigten Breiten summieren.
+  if AList = LMDShellList1 then Side := 1 else Side := 2;
+  if FColumnQuietUntil[Side] <> 0 then Exit;
+  FFitColumns := True;
+  RedrawLocked := False;
+  WidthsChanged := False;
+  try
   OtherTotal := 0;
   for I := 1 to 3 do
-    Inc(OtherTotal, SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0));
-
-  Available := AList.ClientWidth;
+  begin
+    if FStableWidths[Side, I] <= 0 then
+      FStableWidths[Side, I] := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0);
+    Inc(OtherTotal, FStableWidths[Side, I]);
+    if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FStableWidths[Side, I] then
+      WidthsChanged := True;
+  end;
+  // Die native Scrollbar erscheint ausschliesslich bei echtem Scrollbedarf.
+  // Ohne Scrollbedarf reservieren wir denselben Platz und zeichnen dort
+  // nur eine leere Rinne ohne Thumb und ohne Pfeile.
+  ZeroMemory(@ScrollInfo, SizeOf(ScrollInfo));
+  ScrollInfo.cbSize := SizeOf(ScrollInfo);
+  ScrollInfo.fMask := SIF_RANGE or SIF_PAGE or SIF_POS;
+  if not Winapi.Windows.GetClientRect(AList.Handle, ClientRect) then Exit;
+  Available := ClientRect.Right - ClientRect.Left;
+  if not (GetScrollInfo(AList.Handle, SB_VERT, ScrollInfo) and
+    (ScrollInfo.nPage > 0) and
+    ((ScrollInfo.nMax - ScrollInfo.nMin + 1) > Integer(ScrollInfo.nPage))) then
+    Dec(Available, GetSystemMetricsForDpi(SM_CXVSCROLL, AList.CurrentPPI));
   NameWidth := Available - OtherTotal;
   if NameWidth < 40 then
     NameWidth := 40;
 
+  FStableWidths[Side, 0] := NameWidth;
   ActualNameWidth := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, 0, 0);
-  if ActualNameWidth <> NameWidth then
+  if ActualNameWidth <> NameWidth then WidthsChanged := True;
+  if WidthsChanged then
   begin
-    if AList.Column[0].Width <> NameWidth then
-      AList.Column[0].Width := NameWidth;
-    if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, 0, 0) <> NameWidth then
+    // Bei einer Elternnavigation bleibt die äußere Redraw-Sperre aktiv.
+    if (FParentNavigationList <> AList) and not FFolderRedrawLocked[Side] then
+    begin
+      SendMessage(AList.Handle, WM_SETREDRAW, 0, 0);
+      if HeaderHandle <> 0 then SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
+      RedrawLocked := True;
+    end;
+    for I := 1 to 3 do
+      if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FStableWidths[Side, I] then
+        SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I, FStableWidths[Side, I]);
+    if ActualNameWidth <> NameWidth then
       SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, 0, NameWidth);
   end;
-
-
+  finally
+    if RedrawLocked then
+    begin
+      if HeaderHandle <> 0 then SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
+      SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
+      RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+    end;
+    FFitColumns := False;
+  end;
 end;
 
 procedure TFreePDF64_Form.PanelLResize(Sender: TObject);
@@ -9041,20 +10789,12 @@ end;
 
 procedure TFreePDF64_Form.ParentFolderLClick(Sender: TObject);
 begin
-  FavClose;
-  LMDShellFolder1.LevelUp;
-  if LMDShellList1.Selected = NIL then
-    LMDShellList1.ItemIndex := 0;
-  LMDShellList1.SetFocus;
+  ParentNavigate(LMDShellList1);
 end;
 
 procedure TFreePDF64_Form.ParentFolderRClick(Sender: TObject);
 begin
-  FavClose;
-  LMDShellFolder2.LevelUp;
-  if LMDShellList2.Selected = NIL then
-    LMDShellList2.ItemIndex := 0;
-  LMDShellList2.SetFocus;
+  ParentNavigate(LMDShellList2);
 end;
 
 procedure TFreePDF64_Form.FreePDF64inibearbeiten1Click(Sender: TObject);

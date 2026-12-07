@@ -160,6 +160,7 @@ type
       procedure ListBox1Data(Control: TWinControl; Index: Integer; var Data: string);
       function ListBox1DataFind(Control: TWinControl; FindString: string): Integer;
       procedure DeleteSelectedResults;
+      procedure TransferSelectedResults(AMove: Boolean);
       procedure ShowSearchWait;
       procedure HideSearchWait;
       procedure CenterSearchWait;
@@ -183,7 +184,7 @@ implementation
 
 {$R *.dfm}
 
-uses FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
+uses uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
 
 // Gemeinsamer Verlauf fuer alle drei Such-ComboBoxen.
 // Der zuletzt verwendete Wert steht oben; gleiche Werte erscheinen nur einmal.
@@ -795,15 +796,15 @@ begin // ExeFileName = caption or cmd path
 end;
 
 // Button: F3 Anzeigen
-// Alle markierten PDFs in einem Aufruf an den portablen Viewer uebergeben.
+// Alle markierten PDF- und Bilddateien gemeinsam an den portablen Viewer übergeben.
 procedure TSuche_Form.Btn_8Click(Sender: TObject);
 var
   I: Integer;
-  S: string;
-  PDFs: TStringList;
+  S, Ext: string;
+  Dateien: TStringList;
 begin
   if ListBox1.SelCount = 0 then Exit;
-  PDFs := TStringList.Create;
+  Dateien := TStringList.Create;
   try
     for I := 0 to ListBox1.Count - 1 do
     begin
@@ -812,15 +813,18 @@ begin
       if (Length(S) > 0) and (S[1] = '[') then Delete(S, 1, 1);
       if (Length(S) > 0) and (S[Length(S)] = ']') then
         Delete(S, Length(S), 1);
-      if SameText(ExtractFileExt(S), '.pdf') and FileExists(S) then
-        PDFs.Add(ExpandFileName(S));
+      Ext := LowerCase(ExtractFileExt(S));
+      if ((Ext = '.pdf') or (Ext = '.bmp') or (Ext = '.jpg') or
+          (Ext = '.jpeg') or (Ext = '.png') or (Ext = '.tif') or
+          (Ext = '.tiff')) and FileExists(S) then
+        Dateien.Add(ExpandFileName(S));
     end;
-    if PDFs.Count = 0 then
-      ShowMessage('Es wurden keine PDF-Dateien ausgewaehlt!')
+    if Dateien.Count = 0 then
+      ShowMessage('Es wurden keine unterstützten PDF- oder Bilddateien ausgewählt!')
     else
-      OpenPDFsPortable(PDFs);
+      OpenPDFsPortable(Dateien);
   finally
-    PDFs.Free;
+    Dateien.Free;
   end;
 end;
 
@@ -1695,6 +1699,8 @@ begin
     '- Doppelklick mit der Maus geht direkt im Hauptfenster zur markierten Datei/Verzeichnis.' + #13 +
     '  Handelt es sich um eine PDF-Datei, wird diese im FreePDF64-Viewer angezeigt. Mit F10' + #13 +
     '  geht man auch bei PDF-Dateien im Hauptfenster zur markierten Datei.' + #13 +
+    '- F3 zeigt markierte PDF- und Bilddateien (BMP, JPG, JPEG, PNG, TIF, TIFF) im FreePDF64-' + #13 +
+    '  Viewer an.' + #13 +
     '- Strg+A markiert alle Dateien des Suchergebnisses.';
 
   // Gesamten Text in das RichEdit schreiben.
@@ -2002,53 +2008,75 @@ begin
   StatusBar1.Panels[0].Width := ListBox1.Width - (Canvas.TextWidth(StatusBar1.Panels[1].Text) + 36);
 end;
 
+// Gemeinsame Fehlerbehandlung für Kopieren und Bewegen.
+procedure TSuche_Form.TransferSelectedResults(AMove: Boolean);
+var
+  I, ErrorCode, Choice, DoneCount, FailedCount, Total: Integer;
+  S, Dest, Target, Base, Ext, ActionName, Summary: string;
+  N, ConflictCount: Integer;
+  SourceAttr, TargetAttr: DWORD;
+  SkipConflicts, ReplaceAll, ReplaceOne, CanReplace: Boolean;
+  SkipAll, Aborted, Cancelled: Boolean;
+  Moved: TArray<Boolean>;
+begin
+  if ListBox1.SelCount = 0 then Exit;
+  if AMove then
+    ActionName := 'Bewegen'
+  else
+    ActionName := 'Kopieren';
+  LMDShellSysBrowseDialog1.SelectedPath := '';
+  if AMove then
+    LMDShellSysBrowseDialog1.Caption := 'In welches Verzeichnis soll verschoben werden?'
+  else
+    LMDShellSysBrowseDialog1.Caption := 'In welches Verzeichnis soll kopiert werden?';
+  LMDShellSysBrowseDialog1.InstructionText := 'Bitte das gewünschte Verzeichnis auswählen:';
+  if not LMDShellSysBrowseDialog1.Execute then Exit;
+  Dest := IncludeTrailingBackslash(LMDShellSysBrowseDialog1.SelectedPath);
+  Total := ListBox1.SelCount;
+  SetLength(Moved, ListBox1.Count);
+  SkipAll := False;
+  SkipConflicts := False;
+  ReplaceAll := False;
+  ConflictCount := 0;
+  Cancelled := False;
+  DoneCount := 0;
+  FailedCount := 0;
+  StatusBar1.Panels[1].Text := '';
+  StatusBar1.Panels[0].Text := ActionName + ' wird durchgeführt...';
+  for I := 0 to ListBox1.Count - 1 do
+  begin
+    if not ListBox1.Selected[I] then Continue;
+    S := FSearchResults[I];
+    if (Length(S) >= 2) and (S[1] = '[') and (S[Length(S)] = ']') then
+      S := Copy(S, 2, Length(S) - 2);
+    TransferOne(Self, S, Dest, ActionName, AMove, UmbenennenCB.Checked,
+      SkipAll, SkipConflicts, ReplaceAll, Cancelled, DoneCount, ConflictCount,
+      FailedCount, Moved[I]);
+    if Cancelled then Break;
+  end;
+  if AMove then
+  begin
+    for I := High(Moved) downto 0 do
+      if Moved[I] then FSearchResults.Delete(I);
+    RebuildSearchLowerCache;
+    ResetResultSearchCache;
+    ListBox1.Count := FSearchResults.Count;
+    ListBox1.Invalidate;
+  end;
+  ListBox1.ClearSelection;
+  if ListBox1.Count > 0 then ListBox1.Selected[0] := True;
+  Summary := Format('%s: %d erfolgreich, %d bereits vorhanden, %d mit Fehler übersprungen.',
+    [ActionName, DoneCount, ConflictCount, FailedCount]);
+  if Cancelled then
+    Summary := Summary + sLineBreak + Format('Abgebrochen; %d weitere Einträge nicht abgeschlossen.',
+      [Total - DoneCount - FailedCount - ConflictCount]);
+  StatusBar1.Panels[0].Text := Summary;
+end;
+
 // Markierte Datei(en)/Verzeichnis(se) kopieren
 procedure TSuche_Form.Btn_2Click(Sender: TObject);
-var
-  i: Integer;
-  s, s1: String;
 begin
-  if ListBox1.SelCount = 0 then
-    Exit;
-
-  StatusBar1.Panels[0].Text := '';
-  StatusBar1.Panels[1].Text := '';
-
-  LMDShellSysBrowseDialog1.SelectedPath := '';
-  LMDShellSysBrowseDialog1.Caption := 'In welches Verzeichnis soll kopiert werden?';
-  LMDShellSysBrowseDialog1.InstructionText := 'Bitte das gewünschte Verzeichnis auswählen:';
-
-  if LMDShellSysBrowseDialog1.Execute then
-    s1 := LMDShellSysBrowseDialog1.SelectedPath
-  else
-    Exit;
-
-  for i := 0 to ListBox1.Count - 1 do
-    if ListBox1.Selected[i] then
-    begin
-      s := FSearchResults[i];
-      // Prüfe, ob das erste Zeichen ein [ ist - und entfernen
-      if Pos('[', s) <> 0 then
-        Delete(s, 1, 1);
-      // Prüfe, ob das letzte Zeichen ein ] ist - und entfernen
-      if s[Length(s)] = ']' then
-        Delete(s, Length(s), 1);
-
-      if DirectoryExists(s) then
-        if UmbenennenCB.Checked then
-          CopyFileEx(s, IncludeTrailingBackslash(s1) + ExtractFileName(s), True)
-        else
-          CopyFileEx(s, IncludeTrailingBackslash(s1) + ExtractFileName(s), False)
-      else if UmbenennenCB.Checked then
-        CopyFileEx(pchar(s), pchar(IncludeTrailingBackslash(s1) + ExtractFileName(s)), True)
-      else
-        CopyFileEx(pchar(s), pchar(IncludeTrailingBackslash(s1) + ExtractFileName(s)), False);
-      StatusBar1.Panels[0].Text := 'Kopiervorgang wird durchgeführt...'
-    end;
-  ListBox1.ClearSelection;
-  if ListBox1.Count > 0 then
-    ListBox1.Selected[0] := True;
-  StatusBar1.Panels[0].Text := 'Kopiervorgang ist fertig!'
+  TransferSelectedResults(False);
 end;
 
 // Erstes und letztes Zeichen entfernen
@@ -2234,60 +2262,8 @@ end;
 
 // Markierte Datei(en)/Verzeichnis(se) verschieben
 procedure TSuche_Form.Btn_3Click(Sender: TObject);
-var
-  i: Integer;
-  s, s1: String;
 begin
-  if ListBox1.SelCount = 0 then
-    Exit;
-
-  StatusBar1.Panels[0].Text := '';
-  StatusBar1.Panels[1].Text := '';
-
-  LMDShellSysBrowseDialog1.SelectedPath := '';
-  LMDShellSysBrowseDialog1.Caption := 'In welches Verzeichnis soll verschoben werden?';
-  LMDShellSysBrowseDialog1.InstructionText := 'Bitte das gewünschte Verzeichnis auswählen:';
-
-  if LMDShellSysBrowseDialog1.Execute then
-    s1 := LMDShellSysBrowseDialog1.SelectedPath
-  else
-    Exit;
-
-  for i := 0 to ListBox1.Count - 1 do
-    if ListBox1.Selected[i] then
-    begin
-      s := FSearchResults[i];
-      // Prüfe, ob das erste Zeichen ein [ ist - und entfernen
-      if Pos('[', s) <> 0 then
-        Delete(s, 1, 1);
-      // Prüfe, ob das letzte Zeichen ein ] ist - und entfernen
-      if s[Length(s)] = ']' then
-        Delete(s, Length(s), 1);
-
-      if DirectoryExists(s) then
-      begin
-        if UmbenennenCB.Checked then
-          MoveFileEx(s, IncludeTrailingBackslash(s1) + ExtractFileName(s), True)
-        else
-          MoveFileEx(s, IncludeTrailingBackslash(s1) + ExtractFileName(s), False);
-        DeleteSelectedResults;
-        ListBox1.ClearSelection;
-        if ListBox1.Count > 0 then
-          ListBox1.Selected[0] := True;
-        Exit;
-      end
-      else if UmbenennenCB.Checked then
-        MoveFileEx(pchar(s), pchar(IncludeTrailingBackslash(s1) + ExtractFileName(s)), True)
-      else
-        MoveFileEx(pchar(s), pchar(IncludeTrailingBackslash(s1) + ExtractFileName(s)), False);
-      StatusBar1.Panels[0].Text := 'Bewegenvorgang durchgeführt...';
-    end;
-
-  DeleteSelectedResults;
-  ListBox1.ClearSelection;
-  if ListBox1.Count > 0 then
-    ListBox1.Selected[0] := True;
-  StatusBar1.Panels[0].Text := 'Bewegenvorgang ist fertig!';
+  TransferSelectedResults(True);
 end;
 
 procedure TSuche_Form.Timer1Timer(Sender: TObject);

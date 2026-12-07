@@ -26,6 +26,7 @@ uses
   Dateianlage_Unit in 'Dateianlage_Unit.pas' {Dateianlage_Form},
   Status_Unit in 'Status_Unit.pas' {Status_Form},
   Auswahl_Unit in 'Auswahl_Unit.pas' {Auswahl_Form},
+  uFreePDFFileConflict in 'uFreePDFFileConflict.pas',
   Suchen in 'Suchen.pas' {Suche_Form},
   Anleitung_Unit in 'Anleitung_Unit.pas' {Anleitung_Form},
   Suche_Info_Unit in 'Suche_Info_Unit.pas' {Suche_Info},
