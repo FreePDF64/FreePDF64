@@ -1,19 +1,19 @@
 ﻿object FreePDF64_Form: TFreePDF64_Form
   Left = 0
   Top = 0
-  Margins.Left = 2
-  Margins.Top = 2
-  Margins.Right = 2
-  Margins.Bottom = 2
+  Margins.Left = 5
+  Margins.Top = 5
+  Margins.Right = 5
+  Margins.Bottom = 5
   Caption = 'FreePDF64 - Die PDF-Toolsammlung'
-  ClientHeight = 556
-  ClientWidth = 1026
+  ClientHeight = 1390
+  ClientWidth = 2565
   Color = clBtnFace
-  Constraints.MinHeight = 360
-  Constraints.MinWidth = 300
+  Constraints.MinHeight = 900
+  Constraints.MinWidth = 750
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -11
+  Font.Height = -28
   Font.Name = 'Tahoma'
   Font.Style = []
   KeyPreview = True
@@ -27,49 +27,69 @@
   OnDestroy = FormDestroy
   OnResize = FormResize
   OnShow = FormShow
-  TextHeight = 13
+  PixelsPerInch = 240
+  TextHeight = 34
   object Splitter1: TSplitter
-    Left = 224
-    Top = 38
-    Width = 2
-    Height = 363
-    MinSize = 24
+    Left = 560
+    Top = 95
+    Width = 5
+    Height = 908
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
+    MinSize = 60
   end
   object Splitter2: TSplitter
-    Left = 501
-    Top = 38
-    Width = 5
-    Height = 363
+    Left = 1253
+    Top = 95
+    Width = 12
+    Height = 908
     Hint = 'Doppelklick f'#252'r 50/50-Anzeige'
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alRight
-    MinSize = 24
+    MinSize = 60
   end
   object Splitter3: TSplitter
     Left = 0
-    Top = 429
-    Width = 1026
-    Height = 5
+    Top = 1073
+    Width = 2565
+    Height = 12
     Cursor = crVSplit
     Hint = 'Doppelklick f'#252'r gespeicherte Position'
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alBottom
-    MinSize = 24
+    MinSize = 60
   end
   object TopPanel: TPanel
     Left = 0
     Top = 0
-    Width = 1026
-    Height = 38
+    Width = 2565
+    Height = 95
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alTop
     TabOrder = 0
-    ExplicitWidth = 1024
     object ToolBar1: TToolBar
       Left = 1
       Top = 1
-      Width = 774
-      Height = 36
+      Width = 1938
+      Height = 93
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alClient
-      ButtonHeight = 30
-      ButtonWidth = 32
+      ButtonHeight = 75
+      ButtonWidth = 80
       Caption = 'ToolBar1'
       Images = VirtualImageList1
       List = True
@@ -77,33 +97,40 @@
       AllowTextButtons = True
       ShowHint = True
       TabOrder = 0
-      ExplicitWidth = 772
       object FolderBtn: TToolButton
         Left = 0
         Top = 0
         Hint = 'Baumansichten wechseln'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'Baumansichten'
         ImageIndex = 82
         ImageName = 'Item86'
         OnClick = FolderBtnClick
       end
       object ToolButton1: TToolButton
-        Left = 32
+        Left = 68
         Top = 0
-        Width = 4
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Width = 10
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'ToolButton1'
         ImageIndex = 75
         ImageName = 'Item79'
         Style = tbsSeparator
       end
       object RefreshBt: TToolButton
-        Left = 36
+        Left = 78
         Top = 0
         Hint = 'Aktualisieren'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'RefreshBt'
         ImageIndex = 77
         ImageName = 'Item82'
@@ -111,9 +138,13 @@
         OnClick = RefreshBtClick
       end
       object BackBtn: TToolButton
-        Left = 68
+        Left = 146
         Top = 0
         Hint = 'Zur'#252'ck'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'BackBtn'
         ImageIndex = 68
         ImageName = 'Item72'
@@ -122,9 +153,13 @@
         OnClick = BackBtnClick
       end
       object FwdBtn: TToolButton
-        Left = 100
+        Left = 214
         Top = 0
         Hint = 'Vorw'#228'rts'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'FwdBtn'
         ImageIndex = 69
         ImageName = 'Item73'
@@ -133,36 +168,52 @@
         OnClick = FwdBtnClick
       end
       object ToolButton3: TToolButton
-        Left = 132
+        Left = 282
         Top = 0
-        Width = 4
+        Width = 10
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'ToolButton3'
         ImageIndex = 4
         ImageName = 'Item5'
         Style = tbsSeparator
       end
       object TauschenTB: TToolButton
-        Left = 136
+        Left = 292
         Top = 0
         Hint = 'Fenster tauschen'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'TauschenTB'
         ImageIndex = 61
         ImageName = 'Item65'
         OnClick = TauschenTBClick
       end
       object AngleichenTB: TToolButton
-        Left = 168
+        Left = 360
         Top = 0
         Hint = 'Fenster angleichen'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'AngleichenTB'
         ImageIndex = 62
         ImageName = 'Item66'
         OnClick = AngleichenTBClick
       end
       object PropertiesBtn: TToolButton
-        Left = 200
+        Left = 428
         Top = 0
         Hint = 'Eigenschaften anzeigen [LEERTASTE]'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'Eigenschaften anzeigen'
         ImageIndex = 72
         ImageName = 'Item76'
@@ -171,219 +222,247 @@
         OnClick = PropertiesBtnClick
       end
       object MailBtn: TToolButton
-        Left = 232
+        Left = 496
         Top = 0
         Hint = 'Markierte Datei(en) versenden (Senden an > E-Mail-Empf'#228'nger)'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'MailBtn'
         ImageIndex = 81
         ImageName = 'Item85'
         OnClick = Sendenan1Click
       end
       object ToolButton4: TToolButton
-        Left = 264
+        Left = 564
         Top = 0
-        Width = 4
+        Width = 10
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'ToolButton4'
         ImageIndex = 25
         ImageName = 'Item26'
         Style = tbsSeparator
       end
       object VerbindenBt: TToolButton
-        Left = 268
+        Left = 574
         Top = 0
         Hint = 'PS/PDF zusammenf'#252'gen'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'Verbinden'
         ImageIndex = 41
         ImageName = 'Item43'
         OnClick = VerbindenBtClick
       end
       object WZSTTB: TToolButton
-        Left = 300
+        Left = 642
         Top = 0
         Hint = 'PDF Wasserzeichen/Stempel einf'#252'gen'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'PDF Wasserzeichen/Stempel'
         ImageIndex = 78
         ImageName = 'Item83'
         OnClick = WZSTTBClick
       end
       object ToolButton2: TToolButton
-        Left = 332
+        Left = 710
         Top = 0
-        Width = 4
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Width = 10
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'ToolButton2'
         ImageIndex = 100
         ImageName = '1976057_config_configuration_settings_icon'
         Style = tbsSeparator
       end
       object PDFAttachment: TToolButton
-        Left = 336
+        Left = 720
         Top = 0
         Hint = 'PDF Anlage(n) anzeigen und extrahieren'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDFAttachment'
         ImageIndex = 104
         ImageName = '11230182_document_download_save_folder_icon'
         OnClick = PDFAttachmentClick
       end
       object ExtractBtn: TToolButton
-        Left = 368
+        Left = 788
         Top = 0
         Hint = 'PDF Bilder extrahieren'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'Bilder extrahieren'
         ImageIndex = 80
         ImageName = 'Item84'
         OnClick = ExtractBtnClick
       end
       object HTMLBtn: TToolButton
-        Left = 400
+        Left = 856
         Top = 0
         Hint = 'PDF zu HTML'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDF zu HTML'
         ImageIndex = 44
         ImageName = 'Item47'
         OnClick = HTMLBtnClick
       end
       object PDFdecrypt: TToolButton
-        Left = 432
+        Left = 924
         Top = 0
         Hint = 'PDF Passwortschutz entfernen'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDF entschl'#252'sseln'
         ImageIndex = 101
         ImageName = '9051666_warning_danger_attention_exclamation_error_icon'
         OnClick = PDFdecryptClick
       end
       object PDF_Kompress: TToolButton
-        Left = 464
+        Left = 992
         Top = 0
         Hint = 'PDF komprimieren'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDF_Kompress'
         ImageIndex = 99
         ImageName = '4835103_feedback_like_ok_thumb_thumb up_icon'
         OnClick = PDF_KompressClick
       end
       object PDFFontsBtn: TToolButton
-        Left = 496
+        Left = 1060
         Top = 0
         Hint = 'PDF Schriftarten auflisten'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDFFonts'
         ImageIndex = 6
         ImageName = 'Item7'
         OnClick = PDFFontsBtnClick
       end
       object ToolButtonPDFViewer: TToolButton
-        Left = 528
+        Left = 1128
         Top = 0
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDF'
         ImageIndex = 105
         ImageName = 'FreePDF64Viewer'
         OnMouseDown = ToolButtonPDFViewerMouseDown
       end
       object ToolButton5: TToolButton
-        Left = 560
+        Left = 1196
         Top = 0
-        Width = 4
+        Width = 10
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'ToolButton5'
         ImageIndex = 32
         ImageName = 'Item33'
         Style = tbsSeparator
       end
       object SearchBtn: TToolButton
-        Left = 564
+        Left = 1206
         Top = 0
         Hint = 'Suchen...'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'SearchBtn'
         ImageIndex = 10
         ImageName = 'Item11'
         OnClick = SearchBtnClick
       end
       object PDFInfoBtn: TToolButton
-        Left = 596
+        Left = 1274
         Top = 0
         Hint = 
           'Umfangreiche Datei/Ordnerinformationen (Metadaten) anzeigen:'#13#10'RM' +
           'B im unteren Anzeigefenster zeigt die Metadaten im'#13#10'externen Edi' +
           'tor an'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         ImageIndex = 59
         ImageName = 'Item63'
         OnClick = PDFInfoBtnClick
       end
       object PrüfBtn: TToolButton
-        Left = 628
+        Left = 1342
         Top = 0
         Hint = 'PDF-Pr'#252'fbericht: PDF pr'#252'fen...'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'PDF-Pr'#252'fbericht'
         ImageIndex = 102
         ImageName = 'Bericht'
         OnClick = PrüfBtnClick
       end
       object ToolButton7: TToolButton
-        Left = 660
+        Left = 1410
         Top = 0
-        Width = 4
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Width = 10
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         Caption = 'ToolButton7'
         ImageIndex = 75
         ImageName = 'Item79'
         Style = tbsSeparator
       end
       object LogBt: TToolButton
-        Left = 664
+        Left = 1420
         Top = 0
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Caption = 'LogBt'
         ImageIndex = 74
         ImageName = 'Item78'
         OnMouseDown = LogBtMouseDown
       end
       object MemoBtn: TToolButton
-        Left = 696
+        Left = 1488
         Top = 0
         Hint = 'Unteres Anzeigefenster schlie'#223'en [ESC]'
-        Margins.Left = 2
-        Margins.Top = 2
-        Margins.Right = 2
-        Margins.Bottom = 2
+        Margins.Left = 5
+        Margins.Top = 5
+        Margins.Right = 5
+        Margins.Bottom = 5
         ImageIndex = 73
         ImageName = 'Item77'
         Visible = False
@@ -391,21 +470,25 @@
       end
     end
     object ConfigBtn: TButton
-      Left = 881
+      Left = 2204
       Top = 1
-      Width = 144
-      Height = 36
+      Width = 360
+      Height = 93
       Cursor = crHandPoint
       Hint = 
         #214'ffnet das Einstellungsfenster f'#252'r'#13#10#220'berwachung und manuelle Ers' +
         'tellung'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alRight
       BiDiMode = bdLeftToRight
       Caption = 'Einstellungen'
       DoubleBuffered = False
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI Semibold'
       Font.Style = [fsBold]
       ImageIndex = 100
@@ -417,19 +500,22 @@
       TabOrder = 1
       TabStop = False
       OnClick = ConfigBtnClick
-      ExplicitLeft = 879
     end
     object MonitorBtn: TBitBtn
-      Left = 809
+      Left = 2024
       Top = 1
-      Width = 72
-      Height = 36
+      Width = 180
+      Height = 93
       Hint = #220'berwachungseinstellungen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alRight
       Caption = #220'berwachung'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI Semibold'
       Font.Style = [fsBold]
       Images = VirtualImageList1
@@ -442,18 +528,21 @@
       OnClick = MonitorBtnClick
       OnMouseDown = MonitorBtnMouseDown
       OnMouseEnter = MonitorBtnMouseEnter
-      ExplicitLeft = 807
     end
     object StatusBitBtn: TBitBtn
-      Left = 775
+      Left = 1939
       Top = 1
-      Width = 34
-      Height = 36
+      Width = 85
+      Height = 93
       Hint = 'Alle wichtigen Statusinformationen anzeigen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alRight
       Font.Charset = ANSI_CHARSET
       Font.Color = clBlack
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = [fsBold]
       ImageIndex = 0
@@ -466,14 +555,17 @@
       TabOrder = 3
       TabStop = False
       OnClick = StatusBitBtnClick
-      ExplicitLeft = 773
     end
   end
   object PanelBottom: TPanel
     Left = 0
-    Top = 401
-    Width = 1026
-    Height = 28
+    Top = 1003
+    Width = 2565
+    Height = 70
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alBottom
     BevelOuter = bvLowered
     DoubleBuffered = False
@@ -481,23 +573,25 @@
     ParentShowHint = False
     ShowHint = True
     TabOrder = 1
-    ExplicitTop = 393
-    ExplicitWidth = 1024
     object Btn_View: TSpeedButton
-      Left = 121
+      Left = 301
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
       Hint = 
         '- PDF-Dateien werden mit dem FreePDF64-Viewer angezeigt'#13#10'- PS-Da' +
         'teien werden mit Ghostscript angezeigt'#13#10'- Bilder werden im jewei' +
         'ls gegen'#252'berliegenden Fenster angezeigt'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F3 Anzeigen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -507,61 +601,82 @@
       OnClick = Btn_ViewClick
       OnMouseDown = Btn_ViewMouseDown
       OnMouseUp = Btn_ViewMouseUp
+      ExplicitLeft = 303
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object Btn_NewFolder: TSpeedButton
-      Left = 601
+      Left = 1501
       Top = 1
-      Width = 120
-      Height = 26
-      Action = LMDShellFolderCreateFolder1
+      Width = 300
+      Height = 68
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F7 Neuer Ordner'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       ParentShowHint = False
       ParentBiDiMode = False
       ShowHint = True
+      OnClick = Btn_NewFolderClick
       OnMouseDown = Btn_NewFolderMouseDown
       OnMouseUp = Btn_NewFolderMouseUp
+      ExplicitLeft = 1503
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object Btn_Move: TSpeedButton
-      Left = 481
+      Left = 1201
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
       Hint = 
         'LMB: Verschieben in das andere Fenster'#13#10'RMB: Verschieben mit Dia' +
         'log'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F6 Bewegen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       ParentShowHint = False
       ParentBiDiMode = False
       ShowHint = True
-      OnMouseDown = Btn_MoveMouseDown
+      OnMouseUp = Btn_MoveMouseUp
+      ExplicitLeft = 1203
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object Btn_Delete: TSpeedButton
-      Left = 721
+      Left = 1801
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F8 L'#246'schen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -571,18 +686,25 @@
       OnClick = Btn_DeleteClick
       OnMouseDown = Btn_DeleteMouseDown
       OnMouseUp = Btn_DeleteMouseUp
+      ExplicitLeft = 1803
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object Btn_Rename: TSpeedButton
       Left = 1
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F2 Umbenennen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -593,39 +715,53 @@
       OnMouseDown = Btn_RenameMouseDown
       OnMouseEnter = Btn_RenameMouseEnter
       OnMouseUp = Btn_RenameMouseUp
+      ExplicitLeft = 3
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object Btn_Copy: TSpeedButton
-      Left = 361
+      Left = 901
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
       Hint = 'LMB: Kopieren in das andere Fenster'#13#10'RMB: Kopieren mit Dialog'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F5 Kopieren'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       ParentShowHint = False
       ParentBiDiMode = False
       ShowHint = True
-      OnMouseDown = Btn_CopyMouseDown
+      OnMouseUp = Btn_CopyMouseUp
+      ExplicitLeft = 903
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
     object BtnEditor: TSpeedButton
-      Left = 241
+      Left = 601
       Top = 1
-      Width = 120
-      Height = 26
+      Width = 300
+      Height = 68
       Hint = 'Markierte Datei(en) im Editor '#246'ffnen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F4 Im Editor '#246'ffnen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -635,45 +771,57 @@
       OnClick = BtnEditorClick
       OnMouseDown = BtnEditorMouseDown
       OnMouseUp = BtnEditorMouseUp
+      ExplicitLeft = 603
+      ExplicitTop = 3
+      ExplicitHeight = 65
     end
   end
   object PDFPanel: TPanel
     Left = 0
-    Top = 434
-    Width = 1026
-    Height = 122
+    Top = 1085
+    Width = 2565
+    Height = 305
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alBottom
     BevelOuter = bvNone
     TabOrder = 2
-    ExplicitTop = 426
-    ExplicitWidth = 1024
     object StatusBar1: TStatusBar
       Left = 0
-      Top = 104
-      Width = 1026
-      Height = 18
+      Top = 260
+      Width = 2565
+      Height = 45
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Panels = <
         item
-          Width = 50
+          Width = 125
         end
         item
-          Width = 40
+          Width = 100
         end>
       ParentShowHint = False
       ShowHint = False
-      ExplicitWidth = 1024
     end
     object Memo1: TMemo
       Left = 0
-      Top = 35
-      Width = 1026
-      Height = 69
+      Top = 88
+      Width = 2565
+      Height = 172
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       TabStop = False
       Align = alClient
       Color = 16777214
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -14
+      Font.Height = -35
       Font.Name = 'Consolas'
       Font.Style = []
       Lines.Strings = (
@@ -691,21 +839,28 @@
     object BottomPanel: TPanel
       Left = 0
       Top = 0
-      Width = 1026
-      Height = 35
+      Width = 2565
+      Height = 88
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alTop
       BevelOuter = bvLowered
       ParentShowHint = False
       ShowHint = True
       TabOrder = 2
-      ExplicitWidth = 1024
       object FormatBtn: TSpeedButton
         Left = 1
         Top = 1
-        Width = 336
-        Height = 33
+        Width = 840
+        Height = 86
         Cursor = crHandPoint
         Hint = #214'ffnet das Einstellungsfenster'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alLeft
         Caption = 'Format'
         ImageIndex = 90
@@ -713,28 +868,35 @@
         Images = VirtualImageList1
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = [fsBold]
         ParentFont = False
         OnClick = FormatBtnClick
         OnMouseDown = FormatBtnMouseDown
         OnMouseUp = FormatBtnMouseUp
+        ExplicitLeft = 3
+        ExplicitTop = 3
+        ExplicitHeight = 82
       end
       object PDF_Erstellung: TButton
-        Left = 705
+        Left = 1764
         Top = 1
-        Width = 320
-        Height = 33
+        Width = 800
+        Height = 86
         Cursor = crHandPoint
         Hint = 
           'Auf geht'#39's - Mit Klick wird die Erstellung ins gew'#252'nschte Format' +
           ' gestartet!'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alRight
         Caption = 'Erstellung starten!'
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -14
+        Font.Height = -35
         Font.Name = 'Segoe UI'
         Font.Style = [fsBold]
         ImageIndex = 17
@@ -747,26 +909,32 @@
         TabStop = False
         OnClick = PDF_ErstellungClick
         OnMouseLeave = PDF_ErstellungMouseLeave
-        ExplicitLeft = 703
       end
       object ProgressBar1: TProgressBar
-        Left = 337
+        Left = 841
         Top = 1
-        Width = 184
-        Height = 33
+        Width = 463
+        Height = 86
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alClient
         ParentShowHint = False
         ShowHint = False
         TabOrder = 1
-        ExplicitWidth = 182
       end
       object AbbrechenPn: TPanel
-        Left = 521
+        Left = 1304
         Top = 1
-        Width = 184
-        Height = 33
+        Width = 460
+        Height = 86
         Cursor = crHandPoint
         Hint = 'Erstellung abbrechen!'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alRight
         BevelKind = bkTile
         BevelWidth = 2
@@ -774,7 +942,7 @@
         Ctl3D = True
         Font.Charset = ANSI_CHARSET
         Font.Color = clRed
-        Font.Height = -16
+        Font.Height = -40
         Font.Name = 'Segoe UI'
         Font.Style = [fsBold]
         ParentBackground = False
@@ -783,67 +951,86 @@
         TabOrder = 2
         Visible = False
         OnClick = AbbrechenPnClick
-        ExplicitLeft = 519
       end
       object PaneloverPrgB: TPanel
-        Left = 337
+        Left = 841
         Top = 1
-        Width = 184
-        Height = 33
+        Width = 463
+        Height = 86
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alClient
         Caption = 'PaneloverPrgB'
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         ParentFont = False
         TabOrder = 3
         Visible = False
-        ExplicitWidth = 182
       end
     end
   end
   object PanelR: TPanel
-    Left = 506
-    Top = 38
-    Width = 520
-    Height = 363
+    Left = 1265
+    Top = 95
+    Width = 1300
+    Height = 908
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alRight
     BevelOuter = bvLowered
     TabOrder = 3
     OnResize = PanelRResize
-    ExplicitLeft = 504
-    ExplicitHeight = 355
     object Splitter4: TSplitter
-      Left = 225
+      Left = 561
       Top = 1
-      Height = 361
+      Width = 7
+      Height = 906
       Hint = 'Doppelklick f'#252'r 50/50'
-      MinSize = 24
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
+      MinSize = 60
       Visible = False
+      ExplicitLeft = 563
+      ExplicitTop = 3
+      ExplicitHeight = 902
     end
     object Panel_Right: TPanel
       Left = 1
       Top = 1
-      Width = 224
-      Height = 361
+      Width = 560
+      Height = 906
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BevelOuter = bvLowered
       Caption = 'Zielverzeichnis'
       TabOrder = 0
-      ExplicitHeight = 353
       object Panel3: TPanel
         Left = 1
         Top = 1
-        Width = 222
-        Height = 22
+        Width = 558
+        Height = 55
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alTop
         BevelOuter = bvLowered
         Caption = 'Ziel ausw'#228'hlen ->'
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI Semibold'
         Font.Style = [fsBold]
         ParentFont = False
@@ -851,20 +1038,24 @@
       end
       object LMDShellTree2: TLMDShellTree
         Left = 1
-        Top = 23
-        Width = 222
-        Height = 337
+        Top = 56
+        Width = 558
+        Height = 849
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alClient
         AutoExpand = True
         ChangeDelay = 50
         Color = 16777214
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         HideSelection = False
-        Indent = 23
+        Indent = 58
         ParentColor = False
         ParentFont = False
         ShowRoot = False
@@ -873,58 +1064,70 @@
         OnChange = LMDShellTree2Change
         OnClick = LMDShellTree2Click
         OnEditing = LMDShellTree2Editing
-        OnMouseDown = LMDShellTree2MouseDown
         Folder = LMDShellFolder2
         CompressedColor = clBlue
         Filtered = True
-        Options = [toShowHidden, toShowFolders, toAllowRename, toExpandTopNode, toExtendedMenu, toShellMenu]
+        Options = [toShowHidden, toShowFolders, toExpandTopNode, toExtendedMenu, toShellMenu]
         ShowCheckBoxes = False
         OnFilterItem = LMDShellTree2FilterItem
         ShowNonFolders = False
         AutoContextMenus = False
-        AutoSortSupport = False
-        ExplicitHeight = 329
+        AutoSortSupport = True
       end
     end
     object PanelLMDShellList2: TPanel
-      Left = 228
+      Left = 568
       Top = 1
-      Width = 291
-      Height = 361
+      Width = 731
+      Height = 906
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alClient
       BevelOuter = bvLowered
       TabOrder = 1
       DesignSize = (
-        291
-        361)
+        731
+        906)
       object Image1: TImage
         Left = 1
-        Top = 25
-        Width = 289
-        Height = 316
+        Top = 61
+        Width = 729
+        Height = 797
         Hint = 
           '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
           ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
           'hl m'#246'glich'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alClient
         Proportional = True
         Visible = False
         OnClick = Image1Click
         OnContextPopup = Image1ContextPopup
-        ExplicitHeight = 317
+        ExplicitLeft = 3
+        ExplicitTop = 63
+        ExplicitWidth = 722
+        ExplicitHeight = 790
       end
       object LMDShellList2: TLMDShellList
         Left = 1
-        Top = 25
-        Width = 289
-        Height = 316
-        Margins.Bottom = 8
+        Top = 61
+        Width = 729
+        Height = 797
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 20
         ParentThemeMode = False
         ThemeMode = ttmNone
         FileFilter = '*.*'
         Filtered = True
         Folder = LMDShellFolder2
-        Options = [loShowFolders, loShowNonFolders, loAllowRename, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu]
+        Options = [loShowFolders, loShowNonFolders, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
         ShowCheckBoxes = False
         SortDirection = sdAscending
         ViewStyle = vsReport
@@ -964,7 +1167,7 @@
         Color = 16777214
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         HideSelection = False
@@ -976,6 +1179,7 @@
         OnChange = LMDShellList2Change
         OnClick = LMDShellList2Click
         OnColumnClick = LMDShellList2ColumnClick
+        OnEditing = ShellListEditing
         OnEnter = LMDShellList2Enter
         OnKeyDown = LMDShellList2KeyDown
         OnMouseDown = LMDShellList2MouseDown
@@ -984,26 +1188,34 @@
         OnSelectItem = LMDShellList2SelectItem
       end
       object ListBoxR: TListBox
-        Left = 114
-        Top = 214
-        Width = 140
-        Height = 114
+        Left = 285
+        Top = 535
+        Width = 350
+        Height = 285
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
-        ItemHeight = 15
+        ItemHeight = 41
         ParentFont = False
         Sorted = True
         TabOrder = 1
         Visible = False
       end
       object FavLbR: TListBox
-        Left = 134
-        Top = 807
-        Width = 140
-        Height = 32
+        Left = 337
+        Top = 2025
+        Width = 350
+        Height = 80
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         TabStop = False
         Style = lbOwnerDrawVariable
         Anchors = []
@@ -1012,10 +1224,10 @@
         Color = clMenuBar
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
-        ItemHeight = 15
+        ItemHeight = 38
         ParentFont = False
         PopupMenu = FavPopUp
         Sorted = True
@@ -1027,46 +1239,57 @@
       end
       object StatusBar_Right: TStatusBar
         Left = 1
-        Top = 341
-        Width = 289
-        Height = 19
+        Top = 858
+        Width = 729
+        Height = 47
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         ParentCustomHint = False
         Panels = <
           item
-            Width = 50
+            Width = 125
           end>
         ParentShowHint = False
         ShowHint = False
         SimplePanel = True
         SizeGrip = False
-        ExplicitTop = 333
       end
       object Panel4: TPanel
         Left = 1
         Top = 1
-        Width = 289
-        Height = 24
+        Width = 729
+        Height = 60
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alTop
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         ParentFont = False
         TabOrder = 4
         object RootR: TSpeedButton
-          Left = 21
+          Left = 51
           Top = 1
-          Width = 20
-          Height = 22
+          Width = 50
+          Height = 58
           Hint = 'Sprung zu Root'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           ParentCustomHint = False
           Align = alLeft
           Caption = '\'
           Flat = True
           Font.Charset = ANSI_CHARSET
           Font.Color = clWindowText
-          Font.Height = -12
+          Font.Height = -30
           Font.Name = 'Segoe UI'
           Font.Style = []
           Layout = blGlyphBottom
@@ -1074,33 +1297,47 @@
           ParentShowHint = False
           ShowHint = True
           OnClick = RootRClick
+          ExplicitLeft = 53
+          ExplicitTop = 3
+          ExplicitHeight = 55
         end
         object ParentFolderR: TSpeedButton
-          Left = 41
+          Left = 101
           Top = 1
-          Width = 20
-          Height = 22
+          Width = 50
+          Height = 58
           Hint = 'Eine Ebene h'#246'her'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           ParentCustomHint = False
           Align = alLeft
           Caption = '..'
           Flat = True
           Font.Charset = ANSI_CHARSET
           Font.Color = clWindowText
-          Font.Height = -12
+          Font.Height = -30
           Font.Name = 'Segoe UI'
           Font.Style = []
           ParentFont = False
           ParentShowHint = False
           ShowHint = True
           OnClick = ParentFolderRClick
+          ExplicitLeft = 103
+          ExplicitTop = 3
+          ExplicitHeight = 55
         end
         object FavSpR: TSpeedButton
-          Left = 235
+          Left = 596
           Top = 1
-          Width = 16
-          Height = 22
+          Width = 40
+          Height = 58
           Hint = 'Hinzuf'#252'gen zu Favoriten'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           Align = alRight
           ImageIndex = 97
           ImageName = '172525_plus_icon'
@@ -1108,7 +1345,7 @@
           Flat = True
           Font.Charset = DEFAULT_CHARSET
           Font.Color = clWindowText
-          Font.Height = -11
+          Font.Height = -28
           Font.Name = 'MS Sans Serif'
           Font.Style = [fsBold]
           Layout = blGlyphTop
@@ -1116,14 +1353,20 @@
           ParentShowHint = False
           ShowHint = True
           OnClick = FavSpRClick
-          ExplicitLeft = 236
+          ExplicitLeft = 588
+          ExplicitTop = 3
+          ExplicitHeight = 55
         end
         object FavRechts: TSpeedButton
-          Left = 251
+          Left = 636
           Top = 1
-          Width = 18
-          Height = 22
+          Width = 45
+          Height = 58
           Hint = 'Favoriten'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           Align = alRight
           ImageIndex = 57
           ImageName = 'Item61'
@@ -1131,7 +1374,7 @@
           Flat = True
           Font.Charset = DEFAULT_CHARSET
           Font.Color = clWindowText
-          Font.Height = -11
+          Font.Height = -28
           Font.Name = 'MS Sans Serif'
           Font.Style = [fsBold]
           Layout = blGlyphRight
@@ -1140,14 +1383,20 @@
           ParentShowHint = False
           ShowHint = True
           OnClick = FavRechtsClick
-          ExplicitLeft = 252
+          ExplicitLeft = 628
+          ExplicitTop = 3
+          ExplicitHeight = 55
         end
         object ZielBtn: TSpeedButton
           Left = 1
           Top = 1
-          Width = 20
-          Height = 22
+          Width = 50
+          Height = 58
           Hint = 'Schneller Sprung ins gespeicherte Zielverzeichnis'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           ParentCustomHint = False
           Align = alLeft
           ImageIndex = 92
@@ -1155,7 +1404,7 @@
           Images = VirtualImageList1
           Font.Charset = DEFAULT_CHARSET
           Font.Color = clWindowText
-          Font.Height = -11
+          Font.Height = -28
           Font.Name = 'MS Sans Serif'
           Font.Style = [fsBold]
           Layout = blGlyphRight
@@ -1164,13 +1413,20 @@
           ShowHint = True
           OnClick = ZielBtnClick
           OnMouseEnter = ZielBtnMouseEnter
+          ExplicitLeft = 3
+          ExplicitTop = 3
+          ExplicitHeight = 55
         end
         object ComboBoxR: TComboBox
-          Left = 269
+          Left = 681
           Top = 1
-          Width = 19
-          Height = 23
+          Width = 47
+          Height = 49
           Hint = 'Verzeichnis-History'
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           Align = alRight
           AutoDropDown = True
           AutoDropDownWidth = True
@@ -1187,17 +1443,21 @@
           OnDropDown = ComboBoxRDropDown
         end
         object Ziellabel: TPanel
-          Left = 61
+          Left = 151
           Top = 1
-          Width = 174
-          Height = 22
+          Width = 445
+          Height = 58
           Cursor = crHandPoint
+          Margins.Left = 8
+          Margins.Top = 8
+          Margins.Right = 8
+          Margins.Bottom = 8
           Align = alClient
           BevelOuter = bvNone
           Caption = 'Ziel'
           Font.Charset = ANSI_CHARSET
           Font.Color = clWindowText
-          Font.Height = -12
+          Font.Height = -30
           Font.Name = 'Segoe UI Semibold'
           Font.Style = [fsBold]
           ParentBackground = False
@@ -1211,30 +1471,37 @@
   end
   object Panel_Left: TPanel
     Left = 0
-    Top = 38
-    Width = 224
-    Height = 363
+    Top = 95
+    Width = 560
+    Height = 908
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alLeft
     BevelOuter = bvLowered
     Caption = 'Quellverzeichnis'
     TabOrder = 4
-    ExplicitHeight = 355
     object LMDShellTree1: TLMDShellTree
       Left = 1
-      Top = 23
-      Width = 222
-      Height = 339
+      Top = 56
+      Width = 558
+      Height = 851
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alClient
       AutoExpand = True
       ChangeDelay = 50
       Color = 16777214
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       HideSelection = False
-      Indent = 23
+      Indent = 58
       ParentColor = False
       ParentFont = False
       ShowRoot = False
@@ -1243,29 +1510,31 @@
       OnChange = LMDShellTree1Change
       OnClick = LMDShellTree1Click
       OnEditing = LMDShellTree1Editing
-      OnMouseDown = LMDShellTree1MouseDown
       Folder = LMDShellFolder1
       CompressedColor = clBlue
       Filtered = True
-      Options = [toShowHidden, toShowFolders, toAllowRename, toExpandTopNode, toExtendedMenu, toShellMenu]
+      Options = [toShowHidden, toShowFolders, toExpandTopNode, toExtendedMenu, toShellMenu]
       ShowCheckBoxes = False
       OnFilterItem = LMDShellTree1FilterItem
       ShowNonFolders = False
       AutoContextMenus = False
-      AutoSortSupport = False
-      ExplicitHeight = 331
+      AutoSortSupport = True
     end
     object ListBoxL: TListBox
-      Left = 14
-      Top = 282
-      Width = 140
-      Height = 107
+      Left = 35
+      Top = 705
+      Width = 350
+      Height = 268
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
-      ItemHeight = 15
+      ItemHeight = 41
       ParentFont = False
       Sorted = True
       TabOrder = 1
@@ -1274,14 +1543,18 @@
     object Panel2: TPanel
       Left = 1
       Top = 1
-      Width = 222
-      Height = 22
+      Width = 558
+      Height = 55
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alTop
       BevelOuter = bvLowered
       Caption = 'Quelle ausw'#228'hlen ->'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI Semibold'
       Font.Style = [fsBold]
       ParentFont = False
@@ -1289,37 +1562,49 @@
     end
   end
   object PanelL: TPanel
-    Left = 226
-    Top = 38
-    Width = 275
-    Height = 363
+    Left = 565
+    Top = 95
+    Width = 688
+    Height = 908
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alClient
     BevelOuter = bvLowered
     TabOrder = 5
     OnResize = PanelLResize
     DesignSize = (
-      275
-      363)
+      688
+      908)
     object Image2: TImage
       Left = 1
-      Top = 25
-      Width = 273
-      Height = 318
+      Top = 61
+      Width = 686
+      Height = 799
       Hint = 
         '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
         ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
         'hl m'#246'glich'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alClient
       Proportional = True
       Visible = False
       OnClick = Image2Click
       OnContextPopup = Image2ContextPopup
+      ExplicitLeft = 3
+      ExplicitTop = 63
+      ExplicitWidth = 682
+      ExplicitHeight = 795
     end
     object LMDShellList1: TLMDShellList
       Left = 1
-      Top = 25
-      Width = 273
-      Height = 318
+      Top = 61
+      Width = 686
+      Height = 799
       Margins.Left = 0
       Margins.Top = 0
       Margins.Right = 0
@@ -1329,7 +1614,7 @@
       FileFilter = '*.*'
       Filtered = True
       Folder = LMDShellFolder1
-      Options = [loShowFolders, loShowNonFolders, loAllowRename, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu]
+      Options = [loShowFolders, loShowNonFolders, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
       ShowCheckBoxes = False
       SortDirection = sdAscending
       ViewStyle = vsReport
@@ -1369,7 +1654,7 @@
       Color = 16777214
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       HideSelection = False
@@ -1382,6 +1667,7 @@
       OnClick = LMDShellList1Click
       OnColumnClick = LMDShellList1ColumnClick
       OnDblClick = LMDShellList1DblClick
+      OnEditing = ShellListEditing
       OnEnter = LMDShellList1Enter
       OnKeyDown = LMDShellList1KeyDown
       OnMouseDown = LMDShellList1MouseDown
@@ -1390,10 +1676,14 @@
       OnSelectItem = LMDShellList1SelectItem
     end
     object FavLbL: TListBox
-      Left = 1124
-      Top = 812
-      Width = 140
-      Height = 32
+      Left = 2810
+      Top = 2030
+      Width = 350
+      Height = 80
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       TabStop = False
       Style = lbOwnerDrawVariable
       Anchors = []
@@ -1402,10 +1692,10 @@
       Color = clMenuBar
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
-      ItemHeight = 15
+      ItemHeight = 38
       ParentFont = False
       PopupMenu = FavPopUp
       Sorted = True
@@ -1417,47 +1707,57 @@
     end
     object StatusBar_Left: TStatusBar
       Left = 1
-      Top = 343
-      Width = 273
-      Height = 19
+      Top = 860
+      Width = 686
+      Height = 47
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       ParentCustomHint = False
       Panels = <
         item
-          Width = 50
+          Width = 125
         end>
       ParentShowHint = False
       ShowHint = False
       SimplePanel = True
       SizeGrip = False
-      ExplicitTop = 335
-      ExplicitWidth = 271
     end
     object Panel1: TPanel
       Left = 1
       Top = 1
-      Width = 273
-      Height = 24
+      Width = 686
+      Height = 60
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alTop
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       TabOrder = 3
       object RootL: TSpeedButton
-        Left = 21
+        Left = 51
         Top = 1
-        Width = 20
-        Height = 22
+        Width = 50
+        Height = 58
         Hint = 'Sprung zu Root'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         ParentCustomHint = False
         Align = alLeft
         Caption = '\'
         Flat = True
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         Layout = blGlyphBottom
@@ -1465,33 +1765,47 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = RootLClick
+        ExplicitLeft = 53
+        ExplicitTop = 3
+        ExplicitHeight = 55
       end
       object ParentFolderL: TSpeedButton
-        Left = 41
+        Left = 101
         Top = 1
-        Width = 20
-        Height = 22
+        Width = 50
+        Height = 58
         Hint = 'Eine Ebene h'#246'her'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         ParentCustomHint = False
         Align = alLeft
         Caption = '..'
         Flat = True
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI'
         Font.Style = []
         ParentFont = False
         ParentShowHint = False
         ShowHint = True
         OnClick = ParentFolderLClick
+        ExplicitLeft = 103
+        ExplicitTop = 3
+        ExplicitHeight = 55
       end
       object QuellBtn: TSpeedButton
         Left = 1
         Top = 1
-        Width = 20
-        Height = 22
+        Width = 50
+        Height = 58
         Hint = 'Schneller Sprung ins gespeicherte Quellverzeichnis'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         ParentCustomHint = False
         Align = alLeft
         ImageIndex = 95
@@ -1499,7 +1813,7 @@
         Images = VirtualImageList1
         Font.Charset = DEFAULT_CHARSET
         Font.Color = clWindowText
-        Font.Height = -11
+        Font.Height = -28
         Font.Name = 'MS Sans Serif'
         Font.Style = [fsBold]
         Layout = blGlyphRight
@@ -1508,13 +1822,20 @@
         ShowHint = True
         OnClick = QuellBtnClick
         OnMouseEnter = QuellBtnMouseEnter
+        ExplicitLeft = 3
+        ExplicitTop = 3
+        ExplicitHeight = 55
       end
       object FavSpL: TSpeedButton
-        Left = 219
+        Left = 553
         Top = 1
-        Width = 16
-        Height = 22
+        Width = 40
+        Height = 58
         Hint = 'Hinzuf'#252'gen zu Favoriten'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alRight
         ImageIndex = 97
         ImageName = '172525_plus_icon'
@@ -1522,7 +1843,7 @@
         Flat = True
         Font.Charset = DEFAULT_CHARSET
         Font.Color = clWindowText
-        Font.Height = -11
+        Font.Height = -28
         Font.Name = 'MS Sans Serif'
         Font.Style = [fsBold]
         Layout = blGlyphTop
@@ -1530,13 +1851,20 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = FavSpLClick
+        ExplicitLeft = 548
+        ExplicitTop = 3
+        ExplicitHeight = 55
       end
       object FavLinks: TSpeedButton
-        Left = 235
+        Left = 593
         Top = 1
-        Width = 19
-        Height = 22
+        Width = 47
+        Height = 58
         Hint = 'Favoriten'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alRight
         ImageIndex = 57
         ImageName = 'Item61'
@@ -1544,7 +1872,7 @@
         Flat = True
         Font.Charset = DEFAULT_CHARSET
         Font.Color = clWindowText
-        Font.Height = -11
+        Font.Height = -28
         Font.Name = 'MS Sans Serif'
         Font.Style = [fsBold]
         Layout = blGlyphRight
@@ -1553,13 +1881,20 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = FavLinksClick
+        ExplicitLeft = 588
+        ExplicitTop = 3
+        ExplicitHeight = 55
       end
       object ComboBoxL: TComboBox
-        Left = 254
+        Left = 640
         Top = 1
-        Width = 18
-        Height = 23
+        Width = 45
+        Height = 49
         Hint = 'Verzeichnis-History'
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alRight
         AutoDropDown = True
         AutoDropDownWidth = True
@@ -1576,18 +1911,22 @@
         OnDropDown = ComboBoxLDropDown
       end
       object Quelllabel: TPanel
-        Left = 61
+        Left = 151
         Top = 1
-        Width = 158
-        Height = 22
+        Width = 402
+        Height = 58
         Cursor = crHandPoint
+        Margins.Left = 8
+        Margins.Top = 8
+        Margins.Right = 8
+        Margins.Bottom = 8
         Align = alClient
         BevelOuter = bvNone
         Caption = 'Quelle'
         Color = clGradientActiveCaption
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -12
+        Font.Height = -30
         Font.Name = 'Segoe UI Semibold'
         Font.Style = [fsBold]
         ParentBackground = False
@@ -1595,7 +1934,6 @@
         TabOrder = 1
         OnClick = QuelllabelClick
         OnMouseEnter = QuelllabelMouseEnter
-        ExplicitWidth = 156
       end
     end
   end
@@ -1607,10 +1945,6 @@
       Caption = '<'
       Hint = 'Backward'
       ImageIndex = 0
-    end
-    object LMDShellFolderCreateFolder1: TLMDShellFolderCreateFolder
-      Category = 'LMDShellFolder'
-      Caption = 'Create Folder'
     end
     object LMDShellFolderForward1: TLMDShellFolderForward
       Category = 'LMDShellFolder'
@@ -1913,6 +2247,10 @@
         Checked = True
         OnClick = VersteckteDateienanzeigen1Click
       end
+      object TatsaechlicheNamen1: TMenuItem
+        Caption = 'Tats'#228'chliche Datei- und Verzeichnisnamen anzeigen'
+        OnClick = TatsaechlicheNamen1Click
+      end
       object N4: TMenuItem
         Caption = '-'
       end
@@ -2021,10 +2359,6 @@
       end
       object Oberflche1: TMenuItem
         Caption = 'Oberfl'#228'che'
-        object UPD: TMenuItem
-          Caption = 'Umbenennen per Doppelklick erlauben'
-          OnClick = UPDClick
-        end
         object Splash1: TMenuItem
           Caption = 'Splashscreen beim Start anzeigen'
           OnClick = Splash1Click
@@ -71125,8 +71459,8 @@
         Name = 'FreePDF64Viewer'
       end>
     ImageCollection = ImageCollection1
-    Width = 24
-    Height = 24
+    Width = 60
+    Height = 60
     Left = 129
     Top = 899
   end
@@ -75482,8 +75816,8 @@
         Name = 'FreePDF64Viewer'
       end>
     ImageCollection = ImageCollection1
-    Width = 15
-    Height = 15
+    Width = 38
+    Height = 38
     Left = 693
     Top = 274
   end

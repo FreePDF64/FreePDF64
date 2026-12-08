@@ -1,18 +1,18 @@
 object Suche_Form: TSuche_Form
   Left = 0
   Top = 0
-  Margins.Left = 2
-  Margins.Top = 2
-  Margins.Right = 2
-  Margins.Bottom = 2
+  Margins.Left = 5
+  Margins.Top = 5
+  Margins.Right = 5
+  Margins.Bottom = 5
   Anchors = [akLeft, akTop, akRight]
   Caption = 'Suchen nach Datei(en)/Verzeichnis(se)'
-  ClientHeight = 540
-  ClientWidth = 862
+  ClientHeight = 1350
+  ClientWidth = 2155
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -12
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
   KeyPreview = True
@@ -23,52 +23,72 @@ object Suche_Form: TSuche_Form
   OnKeyPress = FormKeyPress
   OnResize = FormResize
   OnShow = FormShow
-  TextHeight = 15
+  PixelsPerInch = 240
+  TextHeight = 41
   object Panel_oben: TPanel
     Left = 0
     Top = 0
-    Width = 862
-    Height = 193
+    Width = 2155
+    Height = 483
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alTop
     TabOrder = 0
     OnEnter = Panel_obenEnter
-    ExplicitWidth = 860
     DesignSize = (
-      862
-      193)
+      2155
+      483)
     object Label1: TLabel
-      Left = 11
-      Top = 15
-      Width = 71
-      Height = 15
+      Left = 28
+      Top = 38
+      Width = 175
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Suchen nach:'
     end
     object Label2: TLabel
-      Left = 11
-      Top = 42
-      Width = 55
-      Height = 15
+      Left = 28
+      Top = 105
+      Width = 136
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Suchen in:'
     end
     object Label4: TLabel
-      Left = 205
-      Top = 138
-      Width = 21
-      Height = 15
+      Left = 513
+      Top = 345
+      Width = 52
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'und'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
     end
     object Clear: TSpeedButton
-      Left = 310
-      Top = 162
-      Width = 24
-      Height = 22
+      Left = 775
+      Top = 405
+      Width = 60
+      Height = 55
       Hint = 'Auswahl Dateigr'#246#223'e zur'#252'cksetzen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       ImageIndex = 88
       ImageName = 'trashcan'
       Images = FreePDF64_Form.VirtualImageList1
@@ -78,51 +98,71 @@ object Suche_Form: TSuche_Form
       OnClick = ClearClick
     end
     object LabelTextCB: TLabel
-      Left = 84
-      Top = 97
-      Width = 241
-      Height = 16
+      Left = 210
+      Top = 243
+      Width = 603
+      Height = 40
       Hint = 
         'Textsuche geht nur bei "Zeige nur Dateien" und ohne "Datumssuche' +
         '"'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AutoSize = False
       Caption = 'Label'
       ParentShowHint = False
       ShowHint = True
     end
     object DateigroesseLabel: TLabel
-      Left = 86
-      Top = 148
-      Width = 35
-      Height = 22
+      Left = 215
+      Top = 370
+      Width = 88
+      Height = 55
       Hint = 
         'Suche nach bestimmter Dateigr'#246#223'e geht nur bei "Zeige nur Dateien' +
         '"'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AutoSize = False
       ParentShowHint = False
       ShowHint = True
     end
     object TextLb: TLabel
-      Left = 11
-      Top = 92
-      Width = 65
-      Height = 15
+      Left = 28
+      Top = 230
+      Width = 162
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Text suchen:'
     end
     object DirCheckbox: TCheckBox
-      Left = 314
-      Top = 70
-      Width = 141
-      Height = 16
+      Left = 785
+      Top = 175
+      Width = 353
+      Height = 40
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Inkl. Unterverzeichnisse'
       TabOrder = 6
     end
     object ButtonHoch: TButton
-      Left = 667
-      Top = 40
-      Width = 22
-      Height = 22
+      Left = 1668
+      Top = 100
+      Width = 55
+      Height = 55
       Hint = 'Eine Ebene h'#246'her'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = '..'
       ImageAlignment = iaCenter
@@ -131,14 +171,17 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 3
       OnClick = ButtonHochClick
-      ExplicitLeft = 665
     end
     object Browse: TButton
-      Left = 692
-      Top = 40
-      Width = 32
-      Height = 22
+      Left = 1730
+      Top = 100
+      Width = 80
+      Height = 55
       Hint = 'Laufwerk/Verzeichnis ausw'#228'hlen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       ImageAlignment = iaCenter
       ImageIndex = 8
@@ -148,20 +191,23 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 4
       OnClick = BrowseClick
-      ExplicitLeft = 690
     end
     object FileField: TComboBox
-      Left = 84
-      Top = 13
-      Width = 639
-      Height = 23
+      Left = 210
+      Top = 33
+      Width = 1598
+      Height = 49
       Hint = 'F'#252'r Hilfe bitte das Fragezeichen anklicken'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AutoDropDownWidth = True
       Anchors = [akLeft, akTop, akRight]
       DropDownCount = 20
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -172,17 +218,21 @@ object Suche_Form: TSuche_Form
       OnDropDown = FileFieldDropDown
     end
     object SearchField: TComboBox
-      Left = 84
-      Top = 40
-      Width = 554
-      Height = 23
+      Left = 210
+      Top = 100
+      Width = 1385
+      Height = 49
       Hint = 'Hier nur einen Anfangspfad f'#252'r die Suche angeben'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AutoDropDownWidth = True
       Anchors = [akLeft, akTop, akRight]
       DropDownCount = 20
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -192,15 +242,19 @@ object Suche_Form: TSuche_Form
       OnDropDown = SearchFieldDropDown
     end
     object StopSearchButton: TBitBtn
-      Left = 730
-      Top = 40
-      Width = 124
-      Height = 28
+      Left = 1825
+      Top = 100
+      Width = 310
+      Height = 70
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = 'Abbrechen'
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       Glyph.Data = {
@@ -306,19 +360,22 @@ object Suche_Form: TSuche_Form
       ParentFont = False
       TabOrder = 20
       OnClick = StopSearchButtonClick
-      ExplicitLeft = 728
     end
     object StartSearchButton: TBitBtn
-      Left = 730
-      Top = 10
-      Width = 124
-      Height = 28
+      Left = 1825
+      Top = 25
+      Width = 310
+      Height = 70
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = 'Suche starten'
       Default = True
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       Glyph.Data = {
@@ -424,13 +481,16 @@ object Suche_Form: TSuche_Form
       ParentFont = False
       TabOrder = 19
       OnClick = StartSearchButtonClick
-      ExplicitLeft = 728
     end
     object HiddenCheckbox: TCheckBox
-      Left = 462
-      Top = 70
-      Width = 116
-      Height = 16
+      Left = 1155
+      Top = 175
+      Width = 290
+      Height = 40
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AllowGrayed = True
       Caption = 'Versteckt+System'
       Checked = True
@@ -440,52 +500,68 @@ object Suche_Form: TSuche_Form
       TabOrder = 7
     end
     object SearchMaxDate: TDateTimePicker
-      Left = 229
-      Top = 135
-      Width = 78
-      Height = 23
+      Left = 573
+      Top = 338
+      Width = 195
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Date = 38156.00000000000000000
       Time = 0.99998842592322040
       Enabled = False
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       TabOrder = 12
     end
     object SearchMinDate: TDateTimePicker
-      Left = 122
-      Top = 135
-      Width = 79
-      Height = 23
+      Left = 305
+      Top = 338
+      Width = 198
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Date = 45705.00000000000000000
       Time = 0.00001157407677965
       Enabled = False
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
       TabOrder = 11
     end
     object DatumCheckBox: TCheckBox
-      Left = 11
-      Top = 138
-      Width = 110
-      Height = 16
+      Left = 28
+      Top = 345
+      Width = 275
+      Height = 40
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Datum zwischen:'
       TabOrder = 10
       OnClick = DatumCheckBoxClick
     end
     object ButtonRoot: TButton
-      Left = 642
-      Top = 40
-      Width = 22
-      Height = 22
+      Left = 1605
+      Top = 100
+      Width = 55
+      Height = 55
       Hint = 'Sprung zu Root'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = '\'
       ImageAlignment = iaCenter
@@ -494,13 +570,16 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 2
       OnClick = ButtonRootClick
-      ExplicitLeft = 640
     end
     object FilesFoldersCB: TComboBox
-      Left = 84
-      Top = 67
-      Width = 223
-      Height = 23
+      Left = 210
+      Top = 168
+      Width = 558
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Style = csDropDownList
       DoubleBuffered = False
       ItemIndex = 1
@@ -514,14 +593,18 @@ object Suche_Form: TSuche_Form
         'Zeige nur Verzeichnisse')
     end
     object FileSizeCombo: TComboBox
-      Left = 122
-      Top = 162
-      Width = 32
-      Height = 23
+      Left = 305
+      Top = 405
+      Width = 80
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Style = csDropDownList
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ItemIndex = 1
@@ -534,14 +617,18 @@ object Suche_Form: TSuche_Form
         '<')
     end
     object SizeAuswahl: TComboBox
-      Left = 259
-      Top = 162
-      Width = 48
-      Height = 23
+      Left = 648
+      Top = 405
+      Width = 120
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Style = csDropDownList
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ItemIndex = 1
@@ -555,30 +642,38 @@ object Suche_Form: TSuche_Form
         'GB')
     end
     object UmbenennenCB: TCheckBox
-      Left = 314
-      Top = 102
-      Width = 252
-      Height = 16
+      Left = 785
+      Top = 255
+      Width = 630
+      Height = 40
       Hint = 
         'Beim Kopieren/Bewegen wird nicht nachgefragt, bevor eine Datei a' +
         'utomatisch umbenannt wird'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Bei Kopieren/Bewegen autom. umbenennen'
       ParentShowHint = False
       ShowHint = True
       TabOrder = 9
     end
     object SuchergebnisBtn: TBitBtn
-      Left = 730
-      Top = 163
-      Width = 124
-      Height = 21
+      Left = 1825
+      Top = 408
+      Width = 310
+      Height = 52
       Hint = 'Suchergebnis speichern und anzeigen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = 'Suchergebnis'
       Default = True
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ModalResult = 1
@@ -588,18 +683,21 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 22
       OnClick = SuchergebnisBtnClick
-      ExplicitLeft = 728
     end
     object TextCB: TComboBox
-      Left = 84
-      Top = 98
-      Width = 223
-      Height = 23
+      Left = 210
+      Top = 245
+      Width = 558
+      Height = 49
       Hint = 'Suche geht nur bei "Zeige nur Dateien" und ohne "Datumssuche"'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       AutoDropDownWidth = True
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -609,11 +707,15 @@ object Suche_Form: TSuche_Form
       OnDropDown = TextCBDropDown
     end
     object Info: TButton
-      Left = 797
-      Top = 70
-      Width = 57
-      Height = 26
+      Left = 1993
+      Top = 175
+      Width = 142
+      Height = 65
       Hint = 'Hilfe zum Suchefenster'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       BiDiMode = bdLeftToRight
       ImageAlignment = iaCenter
@@ -625,27 +727,34 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 21
       OnClick = InfoClick
-      ExplicitLeft = 795
     end
     object AlterCB: TCheckBox
-      Left = 314
-      Top = 138
-      Width = 95
-      Height = 16
+      Left = 785
+      Top = 345
+      Width = 238
+      Height = 40
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Nicht '#228'lter als:'
       TabOrder = 13
       OnClick = AlterCBClick
     end
     object AgeAuswahl: TComboBox
-      Left = 458
-      Top = 135
-      Width = 75
-      Height = 23
+      Left = 1145
+      Top = 338
+      Width = 188
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Style = csDropDownList
       Enabled = False
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ItemIndex = 1
@@ -660,10 +769,14 @@ object Suche_Form: TSuche_Form
         'Jahr(e)')
     end
     object AgeSizeEdit: TSpinEdit
-      Left = 411
-      Top = 134
-      Width = 41
-      Height = 24
+      Left = 1028
+      Top = 335
+      Width = 102
+      Height = 52
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Enabled = False
       MaxValue = 365
       MinValue = 0
@@ -671,10 +784,14 @@ object Suche_Form: TSuche_Form
       Value = 1
     end
     object FileSize: TSpinEdit
-      Left = 161
-      Top = 162
-      Width = 93
-      Height = 24
+      Left = 403
+      Top = 405
+      Width = 232
+      Height = 52
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       MaxValue = 2147483647
       MinValue = 0
       TabOrder = 17
@@ -684,10 +801,14 @@ object Suche_Form: TSuche_Form
       OnKeyPress = FileSizeKeyPress
     end
     object DTP: TDateTimePicker
-      Left = 602
-      Top = 118
-      Width = 138
-      Height = 23
+      Left = 1505
+      Top = 295
+      Width = 345
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Date = 45704.00000000000000000
       Time = 0.60402040509507060
       Kind = dtkDateTime
@@ -696,33 +817,44 @@ object Suche_Form: TSuche_Form
       Visible = False
     end
     object DateiCheckBox: TCheckBox
-      Left = 11
-      Top = 165
-      Width = 97
-      Height = 17
+      Left = 28
+      Top = 413
+      Width = 242
+      Height = 42
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Dateigr'#246#223'e:'
       TabOrder = 24
       OnClick = DateiCheckBoxClick
     end
     object SuchergebnisCB: TCheckBox
-      Left = 558
-      Top = 165
-      Width = 163
-      Height = 17
+      Left = 1395
+      Top = 413
+      Width = 408
+      Height = 42
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       Caption = 'Suche im Suchergebnis [F2]'
       ParentShowHint = False
       ShowHint = False
       TabOrder = 25
       OnClick = SuchergebnisCBClick
-      ExplicitLeft = 556
     end
     object PDFCB: TCheckBox
-      Left = 11
-      Top = 109
-      Width = 68
-      Height = 17
+      Left = 28
+      Top = 273
+      Width = 170
+      Height = 42
       Hint = 'Auch PDF-Dateien durchsuchen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'inkl. PDF'
       ParentShowHint = False
       ShowHint = True
@@ -731,35 +863,48 @@ object Suche_Form: TSuche_Form
   end
   object Suchpanel: TPanel
     Left = 0
-    Top = 193
-    Width = 862
-    Height = 306
+    Top = 483
+    Width = 2155
+    Height = 765
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alClient
     TabOrder = 1
     OnResize = SuchpanelResize
-    ExplicitWidth = 860
-    ExplicitHeight = 298
     object Splitter1: TSplitter
       Left = 1
       Top = 1
-      Width = 2
-      Height = 304
-      MinSize = 24
-      ExplicitHeight = 305
+      Width = 5
+      Height = 763
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
+      MinSize = 60
+      ExplicitLeft = 3
+      ExplicitTop = 3
+      ExplicitHeight = 760
     end
     object ListBox1: TListBox
-      Left = 3
+      Left = 6
       Top = 1
-      Width = 858
-      Height = 304
+      Width = 2148
+      Height = 763
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Style = lbOwnerDrawFixed
       Align = alClient
       DoubleBuffered = False
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
+      ItemHeight = 40
       MultiSelect = True
       ParentDoubleBuffered = False
       ParentFont = False
@@ -772,10 +917,14 @@ object Suche_Form: TSuche_Form
       OnMouseDown = ListBox1MouseDown
     end
     object SucheEdit: TEdit
-      Left = 618
-      Top = 278
-      Width = 157
-      Height = 23
+      Left = 1545
+      Top = 695
+      Width = 393
+      Height = 49
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       TabStop = False
       BevelKind = bkTile
       BevelOuter = bvRaised
@@ -784,11 +933,15 @@ object Suche_Form: TSuche_Form
       OnChange = SucheEditChange
     end
     object AnzeigenPanel: TPanel
-      Left = 775
-      Top = 279
-      Width = 84
-      Height = 21
+      Left = 1938
+      Top = 698
+      Width = 210
+      Height = 52
       Hint = 'Gefundene Eintr'#228'ge ganz oben im Suchergebnis anzeigen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       ParentCustomHint = False
       BevelKind = bkFlat
       BiDiMode = bdLeftToRight
@@ -797,7 +950,7 @@ object Suche_Form: TSuche_Form
       DoubleBuffered = False
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI Semibold'
       Font.Style = [fsBold]
       ParentBiDiMode = False
@@ -814,26 +967,32 @@ object Suche_Form: TSuche_Form
   end
   object StatusBar1: TStatusBar
     Left = 0
-    Top = 522
-    Width = 862
-    Height = 18
+    Top = 1305
+    Width = 2155
+    Height = 45
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Panels = <
       item
-        Width = 80
+        Width = 200
       end
       item
-        Width = 80
+        Width = 200
       end>
     ParentShowHint = False
     ShowHint = False
-    ExplicitTop = 514
-    ExplicitWidth = 860
   end
   object PanelBottom: TPanel
     Left = 0
-    Top = 499
-    Width = 862
-    Height = 23
+    Top = 1248
+    Width = 2155
+    Height = 57
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alBottom
     BevelOuter = bvLowered
     DoubleBuffered = False
@@ -841,20 +1000,22 @@ object Suche_Form: TSuche_Form
     ParentShowHint = False
     ShowHint = True
     TabOrder = 3
-    ExplicitTop = 491
-    ExplicitWidth = 860
     object Btn_2: TSpeedButton
-      Left = 193
+      Left = 481
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 'Kopieren mit Dialog'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F5 Kopieren'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -862,19 +1023,26 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_2Click
+      ExplicitLeft = 483
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_6: TSpeedButton
-      Left = 577
+      Left = 1441
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 'Gehe zur Datei/zum Verzeichnis (auch per Doppelklick m'#246'glich)'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F10 Gehe zu'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -882,19 +1050,26 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = ListBox1DblClick
+      ExplicitLeft = 1443
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_1: TSpeedButton
-      Left = 97
+      Left = 241
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 'Datei(en) im Editor '#246'ffnen'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F4 Editor'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -902,22 +1077,29 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_1Click
+      ExplicitLeft = 243
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_5: TSpeedButton
-      Left = 673
+      Left = 1681
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 
         'Datei(en) ins '#220'berwachungs-Quellverzeichnis kopieren:'#13#10'Wenn auto' +
         'matische '#220'berwachung aktiv ist, startet die  '#13#10'sofortige Erstell' +
         'ung in PDF-Datei(en)'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'Copy -> Quell'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -925,19 +1107,26 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = DateiinsQuellverzeichniskopieren1Click
+      ExplicitLeft = 1683
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_4: TSpeedButton
-      Left = 385
+      Left = 961
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 'L'#246'schen von Datei(en)/Verzeichnis(se)'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F8 L'#246'schen'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -945,19 +1134,26 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_4Click
+      ExplicitLeft = 963
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_3: TSpeedButton
-      Left = 289
+      Left = 721
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 'Verschieben mit Dialog'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F6 Bewegen'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -965,22 +1161,29 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_3Click
+      ExplicitLeft = 723
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_0: TSpeedButton
-      Left = 481
+      Left = 1201
       Top = 1
-      Width = 96
-      Height = 21
+      Width = 240
+      Height = 55
       Hint = 
         'Umfangreiche Datei-Informationen (Metadaten) anzeigen:'#13#10'RMB im u' +
         'nteren Anzeigefenster der Hauptform zeigt'#13#10'die Metadaten im exte' +
         'rnen Editor an'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F9 Datei-Info'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -988,19 +1191,26 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_0Click
+      ExplicitLeft = 1203
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
     object Btn_8: TSpeedButton
       Left = 1
       Top = 1
-      Width = 96
-      Height = 21
-      Hint = 'PDF-Dateien anzeigen im FreePDF64-Viewer'
+      Width = 240
+      Height = 55
+      Hint = 'PDF/Bilder anzeigen im FreePDF64-Viewer'
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
-      Caption = 'F3 PDF anzeigen'
+      Caption = 'F3 PDF/Bild anz.'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
-      Font.Height = -12
+      Font.Height = -30
       Font.Name = 'Segoe UI'
       Font.Style = []
       ParentFont = False
@@ -1008,6 +1218,9 @@ object Suche_Form: TSuche_Form
       ParentBiDiMode = False
       ShowHint = True
       OnClick = Btn_8Click
+      ExplicitLeft = 3
+      ExplicitTop = 3
+      ExplicitHeight = 52
     end
   end
   object LMDShellSysBrowseDialog1: TLMDShellSysBrowseDialog

@@ -160,6 +160,7 @@ type
       procedure ListBox1Data(Control: TWinControl; Index: Integer; var Data: string);
       function ListBox1DataFind(Control: TWinControl; FindString: string): Integer;
       procedure DeleteSelectedResults;
+      procedure DeleteResults(APermanent: Boolean);
       procedure TransferSelectedResults(AMove: Boolean);
       procedure ShowSearchWait;
       procedure HideSearchWait;
@@ -275,6 +276,19 @@ end;
 
 function TSuche_Form.IsShortCut(var Message: TWMKey): Boolean;
 begin
+  if ListBox1.Focused and (Message.CharCode = VK_DELETE) and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssShift]) then
+  begin
+    DeleteResults(True);
+    Exit(True);
+  end;
+  if ListBox1.Focused and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
+    case Message.CharCode of
+      VK_F5: begin Btn_2.Click; Exit(True); end;
+      VK_F6: begin Btn_3.Click; Exit(True); end;
+      VK_F8, VK_DELETE: begin Btn_4.Click; Exit(True); end;
+    end;
   if Message.CharCode = VK_F2 then
   begin
     SuchergebnisCB.Checked := not SuchergebnisCB.Checked;
@@ -490,6 +504,7 @@ begin
   // Nachfolgender Abschnitt wird leider für Constraints benötigt
   Suche_Form.Constraints.MaxHeight := 0;
   Suche_Form.Visible  := False;
+  EndSearchShellGuard;
   PanelBottom.Visible := True;
   StatusBar1.Visible  := True;
   Suche_Form.Constraints.MinHeight := Suche_Form.Height - Suchpanel.Height + PanelBottom.Height + StatusBar1.Height;
@@ -630,17 +645,25 @@ begin
 end;
 
 // MessageDlg zentriert
-function MessageDlgCenter(const Msg: string; DlgType: TMsgDlgType; Buttons: TMsgDlgButtons): Integer;
+function MessageDlgCenter(const Msg: string; DlgType: TMsgDlgType; Buttons: TMsgDlgButtons; ADefault: TMsgDlgBtn = mbOK): Integer;
 var
   R: TRect;
+  D: TForm;
 begin
   if not Assigned(Screen.ActiveForm) then
   begin
-    Result := MessageDlg(Msg, DlgType, Buttons, 0);
+    if ADefault in Buttons then
+      Result := MessageDlg(Msg, DlgType, Buttons, 0, ADefault)
+    else
+      Result := MessageDlg(Msg, DlgType, Buttons, 0);
   end
   else
   begin
-    with CreateMessageDialog(Msg, DlgType, Buttons) do
+    if ADefault in Buttons then
+      D := CreateMessageDialog(Msg, DlgType, Buttons, ADefault)
+    else
+      D := CreateMessageDialog(Msg, DlgType, Buttons);
+    with D do
       try
         GetWindowRect(Screen.ActiveForm.Handle, R);
         Left := R.Left + ((R.Right - R.Left) div 2) - (Width div 2);
@@ -653,7 +676,7 @@ begin
 end;
 
 // Dateien/Verzeichnisse löschen
-function DeleteFiles(const AFile: string): Boolean;
+function DeleteFiles(const AFile: string; APermanent: Boolean): Boolean;
 var
   sh: SHFileOpStruct;
 begin
@@ -663,13 +686,19 @@ begin
     Wnd := Application.Handle;
     wFunc := FO_DELETE;
     pFrom := pchar(AFile + #0);
-    fFlags := FOF_NOCONFIRMATION or FOF_ALLOWUNDO;
+    fFlags := FOF_NOCONFIRMATION;
+    if not APermanent then fFlags := fFlags or FOF_ALLOWUNDO;
   end;
-  Result := SHFileOperation(sh) = 0;
+  Result := (SHFileOperation(sh) = 0) and not sh.fAnyOperationsAborted;
 end;
 
 // Löschen (mit F8)
 procedure TSuche_Form.Btn_4Click(Sender: TObject);
+begin
+  DeleteResults(False);
+end;
+
+procedure TSuche_Form.DeleteResults(APermanent: Boolean);
 var
   i: Integer;
   s, Msg: String;
@@ -748,11 +777,17 @@ begin
   end;
 
   // Sicherheitsabfrage
-  if MessageDlgCenter(
+  if APermanent then
+  begin
+    if MessageDlg(Msg + sLineBreak + sLineBreak +
+      'Endgültiges Löschen: Die Einträge werden nicht in den Papierkorb verschoben.',
+      mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
+  end
+  else if MessageDlgCenter(
        Msg,
        mtWarning,
-       [mbYes, mbNo]
-     ) = mrNo then
+       [mbYes, mbNo], mbYes
+     ) <> mrYes then
     Exit;
 
   // Von hinten nach vorne löschen.
@@ -772,7 +807,8 @@ begin
         Delete(s, Length(s), 1);
       end;
 
-      DeleteFiles(s);
+      if not DeleteFiles(s, APermanent) then
+        ListBox1.Selected[i] := False;
     end;
   end;
 
@@ -1498,6 +1534,18 @@ end;
 procedure TSuche_Form.FormKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
+  if ListBox1.Focused and (Key = VK_DELETE) and (Shift = [ssShift]) then
+  begin
+    Key := 0;
+    DeleteResults(True);
+    Exit;
+  end;
+  if ListBox1.Focused and (Shift = []) then
+    case Key of
+      VK_F5: begin Key := 0; Btn_2.Click; Exit; end;
+      VK_F6: begin Key := 0; Btn_3.Click; Exit; end;
+      VK_F8, VK_DELETE: begin Key := 0; Btn_4.Click; Exit; end;
+    end;
   if Key = VK_ESCAPE then
     StopSearchButton.Click;
 end;
@@ -2017,7 +2065,11 @@ var
   SourceAttr, TargetAttr: DWORD;
   SkipConflicts, ReplaceAll, ReplaceOne, CanReplace: Boolean;
   SkipAll, Aborted, Cancelled: Boolean;
-  Moved: TArray<Boolean>;
+  Moved, BatchMoved: TArray<Boolean>;
+  Paths: TStringList;
+  Indices: TArray<Integer>;
+  J: Integer;
+  SavedTransferClick: TNotifyEvent;
 begin
   if ListBox1.SelCount = 0 then Exit;
   if AMove then
@@ -2043,17 +2095,33 @@ begin
   FailedCount := 0;
   StatusBar1.Panels[1].Text := '';
   StatusBar1.Panels[0].Text := ActionName + ' wird durchgeführt...';
-  for I := 0 to ListBox1.Count - 1 do
-  begin
-    if not ListBox1.Selected[I] then Continue;
-    S := FSearchResults[I];
-    if (Length(S) >= 2) and (S[1] = '[') and (S[Length(S)] = ']') then
-      S := Copy(S, 2, Length(S) - 2);
-    TransferOne(Self, S, Dest, ActionName, AMove, UmbenennenCB.Checked,
-      SkipAll, SkipConflicts, ReplaceAll, Cancelled, DoneCount, ConflictCount,
-      FailedCount, Moved[I]);
-    if Cancelled then Break;
-  end;
+  BeginSearchShellGuard;
+  BeginTransferDiagnosis;
+  try
+  TransferDiagnosisMark('Suche: Vorbereitung BEGIN');
+  Paths := TStringList.Create;
+  try
+    SetLength(Indices, Total);
+    for I := 0 to ListBox1.Count - 1 do
+    begin
+      if not ListBox1.Selected[I] then Continue;
+      S := FSearchResults[I];
+      if (Length(S) >= 2) and (S[1] = '[') and (S[Length(S)] = ']') then
+        S := Copy(S, 2, Length(S) - 2);
+      Indices[Paths.Count] := I;
+      Paths.Add(S);
+    end;
+    TransferDiagnosisMark('Suche: TransferBatch BEGIN');
+    TransferBatch(Self, Paths, Dest, ActionName, AMove, UmbenennenCB.Checked,
+      BatchMoved, DoneCount, ConflictCount, FailedCount, Cancelled);
+    TransferDiagnosisMark('Suche: TransferBatch END');
+    // Erst den Schutz aufheben, dann die neue Shell-Benachrichtigung senden.
+    EndSearchShellGuard;
+    for J := 0 to High(BatchMoved) do Moved[Indices[J]] := BatchMoved[J];
+    // Nur bei moeglichen Aenderungen die sichtbaren betroffenen Listen einlesen.
+    if (DoneCount > 0) or (FailedCount > 0) or Cancelled then
+      FreePDF64_Form.RefreshSearchTransfer(Dest, Paths, AMove);
+  finally Paths.Free; end;
   if AMove then
   begin
     for I := High(Moved) downto 0 do
@@ -2063,14 +2131,40 @@ begin
     ListBox1.Count := FSearchResults.Count;
     ListBox1.Invalidate;
   end;
-  ListBox1.ClearSelection;
-  if ListBox1.Count > 0 then ListBox1.Selected[0] := True;
+  // Auswahl nach dem Transfer ohne Einzelereignisse zuruecksetzen.
+  TransferDiagnosisMark('Suche: Auswahl BEGIN');
+  SavedTransferClick := ListBox1.OnClick;
+  ListBox1.OnClick := nil;
+  ListBox1.Perform(WM_SETREDRAW, 0, 0);
+  try
+    if AMove then
+    begin
+      ListBox1.Perform(LB_SETSEL, 0, -1);
+      if ListBox1.Count > 0 then ListBox1.Perform(LB_SETSEL, 1, 0);
+    end
+    else
+      for I := 0 to High(Moved) do
+        if Moved[I] then ListBox1.Perform(LB_SETSEL, 0, I);
+  finally
+    ListBox1.Perform(WM_SETREDRAW, 1, 0);
+    ListBox1.OnClick := SavedTransferClick;
+    ListBox1.Invalidate;
+  end;
+  TransferDiagnosisMark('Suche: Auswahl END');
+  if ListBox1.SelCount > 0 then
+    StatusBar1.Panels[1].Text := 'Markiert: ' + IntToStr(ListBox1.SelCount)
+  else StatusBar1.Panels[1].Text := '';
   Summary := Format('%s: %d erfolgreich, %d bereits vorhanden, %d mit Fehler übersprungen.',
     [ActionName, DoneCount, ConflictCount, FailedCount]);
   if Cancelled then
     Summary := Summary + sLineBreak + Format('Abgebrochen; %d weitere Einträge nicht abgeschlossen.',
       [Total - DoneCount - FailedCount - ConflictCount]);
   StatusBar1.Panels[0].Text := Summary;
+  TransferDiagnosisMark('Suche: Status END');
+  finally
+    EndSearchShellGuard;
+    EndTransferDiagnosis;
+  end;
 end;
 
 // Markierte Datei(en)/Verzeichnis(se) kopieren
@@ -2175,12 +2269,13 @@ end;
 
 procedure TSuche_Form.ListBox1Click(Sender: TObject);
 var
-  i: Integer;
+  i, SelectedCount: Integer;
   s: String;
   d: TDateTime;
   at: String;
   fa: TFileAttributes;
 begin
+  if TransferUIActive then Exit;
   SucheEdit.Visible      := False;
   AnzeigenPanel.Visible  := False;
   SuchergebnisCB.Checked := False;
@@ -2188,8 +2283,17 @@ begin
   if ListBox1.Count = 0 then
     Exit;
 
-  if ListBox1.SelCount > 0 then
-    StatusBar1.Panels[1].Text := 'Markiert: ' + IntToStr(ListBox1.SelCount);
+  SelectedCount := ListBox1.SelCount;
+  if SelectedCount > 0 then
+    StatusBar1.Panels[1].Text := 'Markiert: ' + IntToStr(SelectedCount)
+  else
+    StatusBar1.Panels[1].Text := '';
+  // Dateidetails nur bei Einzelauswahl: keine tausend synchronen Dateizugriffe.
+  if SelectedCount <> 1 then
+  begin
+    StatusBar1.Panels[0].Text := '';
+    Exit;
+  end;
 
   for i := 0 to ListBox1.Count - 1 do
     if ListBox1.Selected[i] then
@@ -2257,6 +2361,7 @@ begin
           StatusBar1.Panels[0].Text :=
             FormatDateTime('dd.mm.yyyy hh:mm:ss', d);
       end;
+      Break;
     end;
 end;
 

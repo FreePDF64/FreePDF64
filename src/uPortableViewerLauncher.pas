@@ -19,16 +19,29 @@ begin
     'FreePDF64ViewerPortable.exe';
 end;
 
+procedure LaunchPortable(const AArgument: string); forward;
+
 // PDFs wie beim Explorer ausschliesslich ueber die Windows-Dateizuordnung oeffnen.
 // Dem zugeordneten Viewer die Vordergrundaktivierung erlauben, ohne
 // eine bestimmte Viewer-EXE zu erzwingen oder TOPMOST zu setzen.
 procedure OpenPDFPortable(const AFileName: string);
 var
-  PDF: string;
+  PDF, Ext: string;
   ExecInfo: TShellExecuteInfo;
 begin
   PDF := ExpandFileName(AFileName);
-  if not SameText(ExtractFileExt(PDF), '.pdf') or not FileExists(PDF) then
+  if not FileExists(PDF) then
+    Exit;
+
+  Ext := LowerCase(ExtractFileExt(PDF));
+  // Bilder direkt im portablen Viewer öffnen, unabhängig von der Dateizuordnung.
+  if (Ext = '.bmp') or (Ext = '.jpg') or (Ext = '.jpeg') or
+     (Ext = '.png') or (Ext = '.tif') or (Ext = '.tiff') then
+  begin
+    LaunchPortable('"' + PDF + '"');
+    Exit;
+  end;
+  if Ext <> '.pdf' then
     Exit;
 
   ZeroMemory(@ExecInfo, SizeOf(ExecInfo));
@@ -52,8 +65,7 @@ var
   I: Integer;
 begin
   if AFiles = nil then Exit;
-  // Wie bei mehreren Explorer-Dateien: jede Datei einzeln per 'open'.
-  // Die Einzelinstanz-Logik des Viewers sammelt weitere PDFs selbst ein.
+  // PDFs und Bilder einzeln übergeben.
   for I := 0 to AFiles.Count - 1 do
     OpenPDFPortable(AFiles[I]);
 end;
@@ -77,6 +89,7 @@ begin
   ExecInfo.lpParameters := PChar(AArgument);
   ExecInfo.lpDirectory := PChar(ExtractFilePath(Exe));
   ExecInfo.nShow := SW_SHOWNORMAL;
+  AllowSetForegroundWindow(DWORD(-1));
   if not ShellExecuteEx(@ExecInfo) then
     MessageDlg('Der portable PDF-Viewer konnte nicht gestartet werden: ' + Exe,
       mtError, [mbOK], 0);
