@@ -9,9 +9,12 @@ procedure BeginSearchShellGuard;
 procedure EndSearchShellGuard;
 function SearchShellGuardActive: Boolean;
 function DeferSearchShellMessage(AMessage: Cardinal): Boolean;
+type TTransferPrepare = reference to function(const Source: string): string;
+function TransferPreparationCancelled: Boolean;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
-  out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean);
+  out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
+  const Prepare: TTransferPrepare = nil);
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean);
@@ -209,6 +212,12 @@ begin
   if Assigned(PreviousOnMessage) then PreviousOnMessage(Msg, Handled);
 end;
 
+function TransferPreparationCancelled: Boolean;
+begin
+  Result := Assigned(ActiveProgress) and
+    (InterlockedCompareExchange(ActiveProgress.StopFlag, 0, 0) <> 0);
+end;
+
 procedure TTransferProgress.Tick(Sender: TObject);
 var I, P, NewPosition: Integer; F, NewCaption: string; IsDir: Boolean;
 begin
@@ -294,18 +303,95 @@ begin
   Result := 0;
 end;
 
+// Vorhandene Zieldateien erst nach erfolgreicher Kopie ersetzen.
+function CopyReplacingSafely(const ASource, ADest: string): Integer;
+var
+  TempName: string;
+  ID: TGUID;
+  Attr, CleanAttr, TempAttr: DWORD;
+  OK, ChangedAttr, Committed, OwnTemp: Boolean;
+  function Stopped: Boolean;
+  begin
+    Result := False;
+    if ActiveProgress <> nil then
+      Result := InterlockedCompareExchange(ActiveProgress.StopFlag, 0, 0) <> 0;
+  end;
+begin
+  if Stopped then Exit(ERROR_CANCELLED);
+  if CreateGUID(ID) <> 0 then Exit(ERROR_GEN_FAILURE);
+  TempName := IncludeTrailingPathDelimiter(ExtractFilePath(ADest)) +
+    '.FreePDF64-' + GUIDToString(ID) + '.tmp';
+  Committed := False;
+  OwnTemp := False;
+  try
+    if ActiveProgress <> nil then
+      OK := CopyFileEx(PChar(ASource), PChar(TempName), @TransferCallback,
+        ActiveProgress, nil, COPY_FILE_FAIL_IF_EXISTS)
+    else
+      OK := CopyFile(PChar(ASource), PChar(TempName), True);
+    if not OK then
+    begin
+      Result := GetLastError;
+      OwnTemp := (Result <> ERROR_FILE_EXISTS) and (Result <> ERROR_ALREADY_EXISTS);
+      Exit;
+    end;
+    OwnTemp := True;
+    if Stopped then Exit(ERROR_CANCELLED);
+    Attr := GetFileAttributes(PChar(ADest));
+    if Attr <> INVALID_FILE_ATTRIBUTES then
+      if (Attr and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT)) <> 0 then
+        Exit(ERROR_NOT_SUPPORTED);
+    // Kein COPY_ALLOWED: die temporaere Datei liegt im selben Verzeichnis.
+    if MoveFileEx(PChar(TempName), PChar(ADest), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
+    begin
+      Committed := True;
+      Exit(0);
+    end;
+    Result := GetLastError;
+    if (Result <> ERROR_ACCESS_DENIED) or Stopped then Exit;
+    Attr := GetFileAttributes(PChar(ADest));
+    if Attr = INVALID_FILE_ATTRIBUTES then Exit;
+    if (Attr and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT)) <> 0 then Exit;
+    if (Attr and (FILE_ATTRIBUTE_READONLY or FILE_ATTRIBUTE_HIDDEN)) = 0 then Exit;
+    CleanAttr := Attr and (FILE_ATTRIBUTE_ARCHIVE or FILE_ATTRIBUTE_SYSTEM or
+      FILE_ATTRIBUTE_TEMPORARY or FILE_ATTRIBUTE_OFFLINE or FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+    if CleanAttr = 0 then CleanAttr := FILE_ATTRIBUTE_NORMAL;
+    ChangedAttr := SetFileAttributes(PChar(ADest), CleanAttr);
+    if not ChangedAttr then Exit(GetLastError);
+    try
+      if Stopped then Exit(ERROR_CANCELLED);
+      if not MoveFileEx(PChar(TempName), PChar(ADest),
+        MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then Exit(GetLastError);
+      Committed := True;
+      Result := 0;
+    finally
+      if not Committed then
+        SetFileAttributes(PChar(ADest), (CleanAttr and not FILE_ATTRIBUTE_NORMAL) or
+          (Attr and (FILE_ATTRIBUTE_READONLY or FILE_ATTRIBUTE_HIDDEN)));
+    end;
+  finally
+    if OwnTemp and not Committed then
+    begin
+      TempAttr := GetFileAttributes(PChar(TempName));
+      if TempAttr <> INVALID_FILE_ATTRIBUTES then
+      begin
+        if (TempAttr and FILE_ATTRIBUTE_READONLY) <> 0 then
+          SetFileAttributes(PChar(TempName), FILE_ATTRIBUTE_NORMAL);
+        Winapi.Windows.DeleteFile(PChar(TempName));
+      end;
+    end;
+  end;
+end;
+
 function TransferSearchItem(AOwner: HWND; const ASource, ADest: string;
   AMove, AReplace: Boolean; out AAborted: Boolean): Integer;
 var
   Op: TSHFileOpStruct;
   SourceList, DestList: string;
-  Attr, Flags: DWORD;
+  Attr, Flags, DestAttr, CleanAttr: DWORD;
+  ErrorCode: Integer;
   OK: BOOL;
-begin
-  AAborted := False;
-  Attr := Winapi.Windows.GetFileAttributes(PChar(ASource));
-  if Attr = INVALID_FILE_ATTRIBUTES then Exit(GetLastError);
-  if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+  function ExecuteFileTransfer: Integer;
   begin
     if AMove then
     begin
@@ -325,6 +411,46 @@ begin
     else OK := CopyFile(PChar(ASource), PChar(ADest), not AReplace);
     if OK then Exit(0);
     Exit(GetLastError);
+  end;
+begin
+  AAborted := False;
+  Attr := Winapi.Windows.GetFileAttributes(PChar(ASource));
+  if Attr = INVALID_FILE_ATTRIBUTES then Exit(GetLastError);
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+  begin
+    if AReplace and not AMove then
+      Exit(CopyReplacingSafely(ASource, ADest));
+    ErrorCode := ExecuteFileTransfer;
+    // Nur bei ausdruecklicher Freigabe und Zugriff verweigert erneut versuchen.
+    if AReplace and (ErrorCode = ERROR_ACCESS_DENIED) and
+      not SameText(ExpandFileName(ASource), ExpandFileName(ADest)) then
+    begin
+      DestAttr := Winapi.Windows.GetFileAttributes(PChar(ADest));
+      if (DestAttr <> INVALID_FILE_ATTRIBUTES) and
+        ((DestAttr and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT)) = 0) and
+        ((DestAttr and (FILE_ATTRIBUTE_READONLY or FILE_ATTRIBUTE_HIDDEN)) <> 0) and
+        ((ActiveProgress = nil) or
+          (InterlockedCompareExchange(ActiveProgress.StopFlag, 0, 0) = 0)) then
+      begin
+        // Nur die mit SetFileAttributes aenderbaren Attribute uebergeben.
+        CleanAttr := DestAttr and (FILE_ATTRIBUTE_ARCHIVE or FILE_ATTRIBUTE_SYSTEM or
+          FILE_ATTRIBUTE_TEMPORARY or FILE_ATTRIBUTE_OFFLINE or FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+        if CleanAttr = 0 then CleanAttr := FILE_ATTRIBUTE_NORMAL;
+        if Winapi.Windows.SetFileAttributes(PChar(ADest), CleanAttr) then
+        begin
+          try
+            ErrorCode := ExecuteFileTransfer;
+          finally
+            if ErrorCode <> 0 then
+              Winapi.Windows.SetFileAttributes(PChar(ADest),
+                (CleanAttr and not FILE_ATTRIBUTE_NORMAL) or
+                (DestAttr and (FILE_ATTRIBUTE_READONLY or FILE_ATTRIBUTE_HIDDEN)));
+          end;
+        end
+        else ErrorCode := GetLastError;
+      end;
+    end;
+    Exit(ErrorCode);
   end;
   // Verzeichnisse nicht mit vorhandenen Zielverzeichnissen zusammenführen.
   if Winapi.Windows.GetFileAttributes(PChar(ADest)) <> INVALID_FILE_ATTRIBUTES then
@@ -412,7 +538,7 @@ begin
   finally D.Free; end;
 end;
 
-function SearchTransferError(AOwner: TForm; const APath, AAction: string;
+function SearchTransferError(AOwner: TForm; const APath, ADest, AAction: string;
   AError: Integer): Integer;
 var
   D: TTaskDialog;
@@ -423,10 +549,11 @@ begin
     D.Caption := 'FreePDF64';
     D.Title := 'Fehler beim ' + AAction;
     if (AError = ERROR_CANCELLED) or (AError = $75) then
-      D.Text := APath + sLineBreak + sLineBreak +
+      D.Text := 'Quelle: ' + APath + sLineBreak + 'Ziel: ' + ADest + sLineBreak + sLineBreak +
         'Windows hat den Vorgang nicht abgeschlossen.'
     else
-      D.Text := APath + sLineBreak + sLineBreak +
+      D.Text := 'Quelle: ' + APath + sLineBreak + 'Ziel: ' + ADest + sLineBreak + sLineBreak +
+        'Fehlerursache: ' + SysErrorMessage(AError) + sLineBreak +
         Format('Fehlercode: 0x%.8x', [AError]);
     D.MainIcon := tdiWarning;
     D.CommonButtons := [tcbCancel];
@@ -554,13 +681,13 @@ begin
         if ActiveProgress <> nil then
           begin
           DialogProc := procedure begin
-            Choice := SearchTransferError(Progress, S, ActionName, ErrorCode);
+            Choice := SearchTransferError(Progress, S, Target, ActionName, ErrorCode);
           end;
           Trace(Progress.WorkerLog, 'Dialog Synchronize BEGIN: ' + S);
           TThread.Synchronize(Progress.Worker, DialogProc);
           Trace(Progress.WorkerLog, 'Dialog Synchronize END: ' + IntToStr(Choice));
           end
-        else Choice := SearchTransferError(AOwner, S, ActionName, ErrorCode);
+        else Choice := SearchTransferError(AOwner, S, Target, ActionName, ErrorCode);
       if Choice = mrRetry then Continue;
       if Choice = mrAll then SkipAll := True;
       if Choice in [mrIgnore, mrAll] then
@@ -572,7 +699,8 @@ begin
 end;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
-  out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean);
+  out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
+  const Prepare: TTransferPrepare);
 var
   D: TTransferProgress;
   B: TButton;
@@ -612,7 +740,7 @@ begin
     D.OnCloseQuery := D.CheckClose;
     D.Timer := TTimer.Create(D); D.Timer.Interval := 150; D.Timer.OnTimer := D.Tick;
     D.Worker := TThread.CreateAnonymousThread(procedure
-      var I, BeforeDone: Integer; SA, SC, RA, M: Boolean;
+      var I, BeforeDone: Integer; SA, SC, RA, M: Boolean; Source: string;
       begin
         ActiveProgress := D;
         SA := False; SC := False; RA := False;
@@ -624,8 +752,20 @@ begin
               if (I mod 50 = 0) then Trace(D.WorkerLog, 'Index=' + IntToStr(I) + ' ' + Snapshot[I]);
               D.SetCurrent(Snapshot[I], False);
               InterlockedExchange(D.ItemIndex, I);
+              Source := Snapshot[I];
+              if Assigned(Prepare) then
+              begin
+                D.SetCurrent('ZIP: ' + ExtractFileName(Source), True);
+                try
+                  Source := Prepare(Source);
+                except
+                  on E: EAbort do begin C := True; Break; end;
+                end;
+                if TransferPreparationCancelled then begin C := True; Break; end;
+                D.SetCurrent(Source, False);
+              end;
               BeforeDone := DC;
-              TransferOne(D, Snapshot[I], Destination, Action, AMove, AutoRename,
+              TransferOne(D, Source, Destination, Action, AMove, AutoRename,
                 SA, SC, RA, C, DC, CC, FC, M);
               if AMove then Results[I] := M
               else Results[I] := DC > BeforeDone;

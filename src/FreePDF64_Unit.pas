@@ -795,7 +795,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -2830,7 +2830,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '08.12.2026';
+  Datum := '09.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -5896,6 +5896,169 @@ begin
 end;
 
 // PS/PDF-Dateien anschauen mit Ghostscript oder...
+// ZIP-Pfade nur akzeptieren, wenn das Archiv physisch existiert.
+function SplitZipPath(const P: string; out Archive, Entry: string): Boolean;
+var I: Integer; N: string;
+begin
+  Result := False;
+  Archive := ''; Entry := '';
+  N := StringReplace(P, '/', '\', [rfReplaceAll]);
+  for I := 1 to Length(N)-4 do
+    if SameText(Copy(N,I,5), '.zip\') and FileExists(Copy(N,1,I+3)) then
+    begin
+      Archive := Copy(N,1,I+3);
+      Entry := Copy(N,I+5,MaxInt);
+      Result := Entry <> '';
+      Exit;
+    end;
+end;
+
+function ZipFolder(AList: TLMDShellList): Boolean;
+var P, A, E: string; F: TLMDShellFolder;
+begin
+  if AList = FreePDF64_Form.LMDShellList1 then F := FreePDF64_Form.LMDShellFolder1
+  else F := FreePDF64_Form.LMDShellFolder2;
+  Result := False;
+  if not Assigned(F.ActiveFolder) then Exit;
+  P := ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName);
+  Result := (SameText(ExtractFileExt(P), '.zip') and FileExists(P)) or SplitZipPath(P,A,E);
+end;
+
+function ZipTempRoot: string;
+var G: TGUID;
+begin
+  CreateGUID(G);
+  Result := TPath.Combine(TPath.GetTempPath, 'FreePDF64-ZIP-' + GUIDToString(G));
+  ForceDirectories(Result);
+end;
+
+function SafeZipName(const N: string): Boolean;
+var Part, Base: string; C: Char;
+begin
+  Result := False;
+  if (N = '') or (N[1] = '\') or (Pos(':',N)>0) then Exit;
+  for C in N do if (Ord(C)<32) or CharInSet(C, ['<','>','"','|']) then Exit;
+  for Part in N.Split(['\']) do
+  begin
+    if (Part = '') or (Part = '.') or (Part = '..') or
+       (Part[Length(Part)] = '.') or (Part[Length(Part)] = ' ') or
+       (Pos('*',Part)>0) or (Pos('?',Part)>0) then Exit;
+    Base := UpperCase(Part);
+    if Pos('.',Base)>0 then Base := Copy(Base,1,Pos('.',Base)-1);
+    if (Base='CON') or (Base='PRN') or (Base='AUX') or (Base='NUL') or
+       (Copy(Base,1,3)='COM') or (Copy(Base,1,3)='LPT') then Exit;
+  end;
+  Result := True;
+end;
+
+type
+  TZipSelectionReader = class
+  private
+    FZip: TZipFile;
+    FNames: TStringList;
+    FArchive: string;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Extract(const P, Root: string): string;
+  end;
+
+constructor TZipSelectionReader.Create;
+begin
+  inherited;
+  FZip := TZipFile.Create;
+  FNames := TStringList.Create;
+  FNames.CaseSensitive := False;
+  FNames.Duplicates := dupAccept;
+end;
+
+destructor TZipSelectionReader.Destroy;
+begin
+  FNames.Free;
+  FZip.Free;
+  inherited;
+end;
+
+function TZipSelectionReader.Extract(const P, Root: string): string;
+var A,E,N,Raw,OutName,Prefix: string; I,J,K: Integer; Found,IsDir: Boolean;
+  procedure ExtractEntry(Index: Integer);
+  begin
+    if TransferPreparationCancelled then Abort;
+    K := NativeInt(FNames.Objects[Index]);
+    Raw := StringReplace(FZip.FileNames[K], '/', '\', [rfReplaceAll]);
+    IsDir := (Raw <> '') and (Raw[Length(Raw)] = '\');
+    N := ExcludeTrailingPathDelimiter(Raw);
+    if not SafeZipName(N) then raise Exception.Create('Unsicherer ZIP-Pfad: '+N);
+    OutName := TPath.Combine(Root, ExtractFileName(E)+Copy(N,Length(E)+1,MaxInt));
+    if IsDir then ForceDirectories(OutName)
+    else
+    begin
+      ForceDirectories(ExtractFileDir(OutName));
+      if FileExists(OutName) then raise Exception.Create('Mehrdeutiger ZIP-Eintrag: '+N);
+      FZip.Extract(K, ExtractFileDir(OutName), False);
+      if not FileExists(OutName) then raise Exception.Create('ZIP-Entpacken fehlgeschlagen: '+N);
+    end;
+    Found := True;
+  end;
+begin
+  if not SplitZipPath(P,A,E) then
+    raise Exception.Create('ZIP-Eintrag kann nicht eindeutig aufgelöst werden: ' + P);
+  E := ExcludeTrailingPathDelimiter(E);
+  if not SafeZipName(E) then raise Exception.Create('Unsicherer ZIP-Pfad: '+E);
+  if not SameText(FArchive,A) then
+  begin
+    if FArchive <> '' then FZip.Close;
+    FArchive := '';
+    FNames.Sorted := False;
+    FNames.Clear;
+    FZip.Open(A,zmRead);
+    for I := 0 to FZip.FileCount-1 do
+    begin
+      if TransferPreparationCancelled then Abort;
+      N := ExcludeTrailingPathDelimiter(StringReplace(FZip.FileNames[I], '/', '\', [rfReplaceAll]));
+      FNames.AddObject(N,TObject(NativeInt(I)));
+    end;
+    FNames.Sorted := True;
+    FArchive := A;
+  end;
+  Result := TPath.Combine(Root, ExtractFileName(E));
+  Found := False;
+  if FNames.Find(E,J) then
+  begin
+    while (J > 0) and SameText(FNames[J-1],E) do Dec(J);
+    while (J < FNames.Count) and SameText(FNames[J],E) do
+    begin ExtractEntry(J); Inc(J); end;
+  end;
+  Prefix := E+'\';
+  FNames.Find(Prefix,J);
+  while (J > 0) and SameText(Copy(FNames[J-1],1,Length(Prefix)),Prefix) do Dec(J);
+  while (J < FNames.Count) and SameText(Copy(FNames[J],1,Length(Prefix)),Prefix) do
+  begin ExtractEntry(J); Inc(J); end;
+  if not Found then raise Exception.Create('ZIP-Eintrag nicht gefunden: '+E);
+end;
+
+function ExtractZipSelection(const P, Root: string): string;
+var Reader: TZipSelectionReader;
+begin
+  Reader := TZipSelectionReader.Create;
+  try Result := Reader.Extract(P,Root); finally Reader.Free; end;
+end;
+
+function ZipPreviewPath(const P: string): string;
+var A,E,R: string;
+begin
+  Result := P;
+  if not SplitZipPath(P,A,E) then Exit;
+  R := ZipTempRoot;
+  try
+    Result := ExtractZipSelection(P,R);
+    if not FileExists(Result) then raise Exception.Create('Bitte eine Datei auswählen.');
+  except
+    try TDirectory.Delete(R,True); except end;
+    raise;
+  end;
+end;
+
 procedure TFreePDF64_Form.Btn_ViewClick(Sender: TObject);
 var
   I: Integer;
@@ -5921,6 +6084,14 @@ begin
   end
   else
     Exit;
+
+  try
+    Auswahl := ZipPreviewPath(Auswahl);
+    if ZipFolder(PreviewSource) and not FileExists(Auswahl) then
+      raise Exception.Create('ZIP-Pfad nicht auflösbar: ' + Auswahl);
+  except
+    on E: Exception do begin MessageDlg(E.Message, mtError, [mbOK], 0); Exit; end;
+  end;
 
   // JPEG anzeigen
   if Image1.Visible then
@@ -5980,10 +6151,10 @@ begin
     try
       if LMDShellList1.Focused then
         for I := 0 to LMDShellList1.SelCount - 1 do
-          PDFSelection.Add(LMDShellList1.SelectedItems[I].PathName)
+          PDFSelection.Add(ZipPreviewPath(LMDShellList1.SelectedItems[I].PathName))
       else if LMDShellList2.Focused then
         for I := 0 to LMDShellList2.SelCount - 1 do
-          PDFSelection.Add(LMDShellList2.SelectedItems[I].PathName);
+          PDFSelection.Add(ZipPreviewPath(LMDShellList2.SelectedItems[I].PathName));
       if PDFSelection.Count = 0 then PDFSelection.Add(Auswahl);
       OpenPDFsPortable(PDFSelection);
     finally
@@ -6139,6 +6310,8 @@ begin
   if (Liste = nil) or (Liste.SelCount = 0) or
      (Liste.Selected = nil) then
     Exit;
+
+  if ZipFolder(Liste) then Exit;
 
   if not Assigned(FDeleteSelectionTimer) then
   begin
@@ -6552,7 +6725,7 @@ begin
   if LMDShellList1.Focused then Liste := LMDShellList1
   else if LMDShellList2.Focused then Liste := LMDShellList2
   else Exit;
-  if Liste.IsEditing or (Liste.SelCount = 0) then Exit;
+  if Liste.IsEditing or (Liste.SelCount = 0) or ZipFolder(Liste) then Exit;
   Paths := TStringList.Create;
   try
     if not CollectTransferPathsFast(Liste, Paths) then
@@ -6590,7 +6763,11 @@ procedure TransferMainSelection(AOwner: TForm; AList, ATargetList: TLMDShellList
   ADest: TLMDShellFolder; AMove: Boolean);
 var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
   SkipAll, SkipConflicts, ReplaceAll, Cancelled, Moved: Boolean;
-  Dest, ActionName: string;
+  Dest, ActionName, ZipRoot: string;
+  ZipSource: Boolean;
+  ZipReader: TZipSelectionReader;
+  Prepare: TTransferPrepare;
+  ZipIndex: Integer;
   MovedItems: TArray<Boolean>;
   SelectedRows: TArray<Integer>;
   RowNames: TArray<string>;
@@ -6600,6 +6777,15 @@ var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
 begin
   if not Assigned(ADest.ActiveFolder) then Exit;
   Dest := IncludeTrailingPathDelimiter(ADest.ActiveFolder.PathName);
+  ZipSource := ZipFolder(AList);
+  ZipRoot := '';
+  ZipReader := nil;
+  Prepare := nil;
+  ZipIndex := 0;
+  if ZipFolder(ATargetList) or not DirectoryExists(Dest) then
+  begin MessageDlg('Bitte ein normales Zielverzeichnis auswählen.', mtWarning, [mbOK], 0); Exit; end;
+  if ZipSource and AMove then
+  begin MessageDlg('ZIP-Archive werden nur gelesen.', mtInformation, [mbOK], 0); Exit; end;
   if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
   BeginTransferDiagnosis;
   BeginSearchShellGuard;
@@ -6636,8 +6822,18 @@ begin
         end;
       FastPaths := J = Paths.Count;
     end;
+    if ZipSource then
+    begin
+      ZipRoot := ZipTempRoot;
+      Prepare := function(const Source: string): string
+        begin
+          if ZipReader = nil then ZipReader := TZipSelectionReader.Create;
+          Result := ZipReader.Extract(Source, TPath.Combine(ZipRoot, IntToStr(ZipIndex)));
+          Inc(ZipIndex);
+        end;
+    end;
     TransferBatch(AOwner, Paths, Dest, ActionName, AMove, False,
-      MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled);
+      MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare);
     if not AMove and (DoneCount > 0) then
     begin
       Inc(FreePDF64_Form.FRefreshDepth);
@@ -6667,6 +6863,9 @@ begin
       FreePDF64_Form.RefreshSearchTransfer(Dest, Paths, AMove);
     end;
   finally
+    ZipReader.Free;
+    if ZipRoot <> '' then
+      try TDirectory.Delete(ZipRoot,True); except end;
     Paths.Free;
     EndSearchShellGuard;
     EndTransferDiagnosis;
@@ -6711,7 +6910,7 @@ begin
           Einstellungen_Form.Edit2.Text := 'notepad.exe';
         ShellExecute(Application.Handle, 'open',
           PChar(Einstellungen_Form.Edit2.Text),
-          PChar(' "' + LMDShellList1.SelectedItems[I].PathName + '"'), NIL, SW_SHOWNORMAL)
+          PChar(' "' + ZipPreviewPath(LMDShellList1.SelectedItems[I].PathName) + '"'), NIL, SW_SHOWNORMAL)
       end;
     end
     else if (LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True
@@ -6724,7 +6923,7 @@ begin
           Einstellungen_Form.Edit2.Text := 'notepad.exe';
         ShellExecute(Application.Handle, 'open',
           PChar(Einstellungen_Form.Edit2.Text),
-          PChar(' "' + LMDShellList2.SelectedItems[I].PathName + '"'), NIL, SW_SHOWNORMAL)
+          PChar(' "' + ZipPreviewPath(LMDShellList2.SelectedItems[I].PathName) + '"'), NIL, SW_SHOWNORMAL)
       end;
     end;
   except
@@ -9868,6 +10067,12 @@ procedure TFreePDF64_Form.LMDShellList1DblClick(Sender: TObject);
 begin
   if LMDShellList1.SelCount = 0 then
     Exit;
+
+  if ZipFolder(LMDShellList1) then
+  begin
+    LMDShellList1.SuppressDefaultAction := False;
+    Exit;
+  end;
 
   // ------------------------------------------------------------
   // Doppelklick auf ein Verzeichnis

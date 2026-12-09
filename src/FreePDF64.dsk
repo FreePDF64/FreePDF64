@@ -9,22 +9,22 @@ File_6=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
 File_7=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
-Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
-Module2=D:\Delphi\FreePDF64\Info_Unit.pas
+Module0=D:\Delphi\FreePDF64\Info_Unit.pas
+Module1=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
 Module3=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 Module4=D:\Delphi\FreePDF64\Suchen.pas
 Count=5
 EditWindowCount=1
+
+[D:\Delphi\FreePDF64\Info_Unit.pas]
+ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
 ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
 ModuleType=TBaseProject
-
-[D:\Delphi\FreePDF64\Info_Unit.pas]
-ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\uFreePDFFileConflict.pas]
 ModuleType=TSourceModule
@@ -34,7 +34,7 @@ ModuleType=TSourceModule
 
 [EditWindow0]
 ViewCount=5
-CurrentEditView=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+CurrentEditView=D:\Delphi\FreePDF64\Info_Unit.pas
 View0=0
 View1=1
 View2=2
@@ -76,9 +76,9 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 [View0]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-CursorX=1
-CursorY=711
-TopLine=693
+CursorX=15
+CursorY=2833
+TopLine=2814
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -89,7 +89,7 @@ CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 CursorX=1
 CursorY=39
-TopLine=21
+TopLine=41
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -255,7 +255,7 @@ TBDockHeight=8382
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
-SplitPos=111
+SplitPos=116
 
 [frmDesignPreview]
 PercentageSizes=1
