@@ -703,8 +703,11 @@ type
       FFolderOrder1, FFolderOrder2: TArray<string>;
       FFolderOrderPath1, FFolderOrderPath2: string;
       FDirectorySizes: TDictionary<string, string>;
+      FZipMeta: array[1..2] of TDictionary<string, string>;
+      FZipMetaPath: array[1..2] of string;
       FDirectorySizeGeneration1, FDirectorySizeGeneration2: UInt64;
       FDirectorySizePath1, FDirectorySizePath2: string;
+      procedure LoadZipMeta(AList: TLMDShellList);
       procedure NavigateRootL;
       procedure NavigateRootR;
       procedure InitDriveBars;
@@ -2433,6 +2436,8 @@ begin
   FreeAndNil(FColumnQuietTimer);
   DirectorySizeClosing := True;
   FreeAndNil(FDirectorySizes);
+  FreeAndNil(FZipMeta[1]);
+  FreeAndNil(FZipMeta[2]);
   if FParentDummy <> '' then RemoveDir(FParentDummy);
   // Native Subclass-Hooks vor dem Freigeben der Komponenten entfernen.
   if LMDShellList1.HandleAllocated then
@@ -5466,11 +5471,40 @@ begin
   if not Found then raise Exception.Create('ZIP-Eintrag nicht gefunden: '+E);
 end;
 
-function ExtractZipSelection(const P, Root: string): string;
-var Reader: TZipSelectionReader;
+// Einzeldateien fuer F3/F4 ohne sortierten Archivindex extrahieren.
+function ExtractZipPreviewFile(const P, Root: string): string;
+var
+  A, E, N: string;
+  Z: TZipFile;
+  Names: TArray<string>;
+  I, EntryIndex: Integer;
 begin
-  Reader := TZipSelectionReader.Create;
-  try Result := Reader.Extract(P,Root); finally Reader.Free; end;
+  if not SplitZipPath(P, A, E) then
+    raise Exception.Create('ZIP-Eintrag kann nicht eindeutig aufgelöst werden: ' + P);
+  if not SafeZipName(E) then
+    raise Exception.Create('Unsicherer ZIP-Pfad: ' + E);
+  Z := TZipFile.Create;
+  try
+    Z.Open(A, zmRead);
+    Names := Z.FileNames;
+    EntryIndex := -1;
+    for I := 0 to High(Names) do
+    begin
+      N := StringReplace(Names[I], '/', '\', [rfReplaceAll]);
+      if not SameText(N, E) then Continue;
+      if EntryIndex >= 0 then
+        raise Exception.Create('Mehrdeutiger ZIP-Eintrag: ' + E);
+      EntryIndex := I;
+    end;
+    if EntryIndex < 0 then
+      raise Exception.Create('ZIP-Datei nicht gefunden: ' + E);
+    Result := TPath.Combine(Root, ExtractFileName(E));
+    Z.Extract(EntryIndex, Root, False);
+    if not FileExists(Result) then
+      raise Exception.Create('ZIP-Entpacken fehlgeschlagen: ' + E);
+  finally
+    Z.Free;
+  end;
 end;
 
 function ZipPreviewPath(const P: string; out Root: string): string; overload;
@@ -5482,7 +5516,7 @@ begin
   R := ZipTempRoot;
   Root := R;
   try
-    Result := ExtractZipSelection(P,R);
+    Result := ExtractZipPreviewFile(P,R);
     if not FileExists(Result) then raise Exception.Create('Bitte eine Datei auswählen.');
   except
     DeleteZipRoot(R);
@@ -6946,12 +6980,67 @@ begin
   Worker.Start;
 end;
 
+// ZIP-Metadaten einmal pro angezeigtem Archiv einlesen, nicht pro Zelle.
+procedure TFreePDF64_Form.LoadZipMeta(AList: TLMDShellList);
+var
+  Side, I: Integer;
+  Folder: TLMDShellFolder;
+  P, A, E, N, D: string;
+  Z: TZipFile;
+  H: TZipHeader;
+  Names: TArray<string>;
+  IsDir: Boolean;
+begin
+  if AList = LMDShellList1 then
+  begin Side := 1; Folder := LMDShellFolder1; end
+  else begin Side := 2; Folder := LMDShellFolder2; end;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  P := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
+  if not SplitZipPath(P, A, E) then
+    if SameText(ExtractFileExt(P), '.zip') and FileExists(P) then A := P
+    else A := '';
+  if SameText(FZipMetaPath[Side], A) then Exit;
+  FZipMetaPath[Side] := A;
+  FreeAndNil(FZipMeta[Side]);
+  if A = '' then Exit;
+  FZipMeta[Side] := TDictionary<string, string>.Create;
+  Z := TZipFile.Create;
+  try
+    try
+      Z.Open(A, zmRead);
+      Names := Z.FileNames;
+      for I := 0 to High(Names) do
+      begin
+        N := StringReplace(Names[I], '/', '\', [rfReplaceAll]);
+        IsDir := (N <> '') and (N[Length(N)] = '\');
+        N := ExcludeTrailingPathDelimiter(N);
+        H := Z.FileInfo[I];
+        if not IsDir then
+          FZipMeta[Side].AddOrSetValue('S|' + N, DirectorySizeText(Int64(H.UncompressedSize64)));
+        if H.ModifiedDateTime <> 0 then
+        begin
+          try
+            D := DateTimeToStr(FileDateToDateTime(Integer(H.ModifiedDateTime)));
+            FZipMeta[Side].AddOrSetValue('D|' + N, D);
+          except
+            // Ungueltige oder fehlende Zeitstempel bleiben leer.
+          end;
+        end;
+      end;
+    except
+      FZipMeta[Side].Clear;
+    end;
+  finally
+    Z.Free;
+  end;
+end;
+
 procedure TFreePDF64_Form.DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
 var
   CD: PNMLVCustomDraw;
-  ItemIndex: Integer;
+  ItemIndex, Side, Sub: Integer;
   Bytes: Int64;
-  SizeText, ArchivePath: string;
+  SizeText, ArchivePath, P, A, E, Prefix: string;
   Folder: TLMDShellFolder;
   FileData: WIN32_FILE_ATTRIBUTE_DATA;
   R: TRect;
@@ -6972,10 +7061,29 @@ begin
   if PNMHDR(Msg.LParam)^.code <> NM_CUSTOMDRAW then Exit;
   CD := PNMLVCustomDraw(Msg.LParam);
   if CD^.nmcd.dwDrawStage <> (CDDS_ITEMPREPAINT or CDDS_SUBITEM) then Exit;
-  if CD^.iSubItem <> 1 then Exit;
+  Sub := CD^.iSubItem;
+  if (Sub <> 1) and (Sub <> 3) then Exit;
 
   ItemIndex := Integer(CD^.nmcd.dwItemSpec);
   if (ItemIndex < 0) or (ItemIndex >= AList.Items.Count) then Exit;
+  if AList = LMDShellList1 then
+  begin Side := 1; Folder := LMDShellFolder1; end
+  else begin Side := 2; Folder := LMDShellFolder2; end;
+  if Assigned(Folder.ActiveFolder) then
+    P := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName)
+  else P := '';
+  if Assigned(FZipMeta[Side]) and (FZipMetaPath[Side] <> '') and
+     (SameText(P, FZipMetaPath[Side]) or
+      (SplitZipPath(P, A, E) and SameText(A, FZipMetaPath[Side]))) then
+  begin
+    if SameText(P, FZipMetaPath[Side]) then E := '';
+    if E <> '' then E := IncludeTrailingPathDelimiter(E);
+    if Sub = 1 then Prefix := 'S|' else Prefix := 'D|';
+    if not FZipMeta[Side].TryGetValue(Prefix + E + AList.Items[ItemIndex].Caption, SizeText) then Exit;
+  end
+  else
+  begin
+  if Sub <> 1 then Exit;
   if not Assigned(FDirectorySizes) or (FDirectorySizes.Count = 0) or
      not FDirectorySizes.TryGetValue(DirectorySizeKey(AList,
        AList.Items[ItemIndex].Caption), SizeText) then
@@ -6998,9 +7106,11 @@ begin
     SizeText := DirectorySizeText(Bytes);
   end;
 
+  end;
+
   // Rechteck des Subitems vom nativen ListView abfragen.
   R.Left := LVIR_BOUNDS;
-  R.Top := 1;
+  R.Top := Sub;
   if SendMessage(AList.Handle, LVM_GETSUBITEMRECT, WPARAM(ItemIndex),
     LPARAM(@R)) = 0 then Exit;
 
@@ -7068,8 +7178,9 @@ begin
   end;
   OldBkMode := SetBkMode(CD^.nmcd.hdc, TRANSPARENT);
   InflateRect(R, -5, 0);
+  if Sub = 1 then State := DT_RIGHT else State := DT_LEFT;
   DrawText(CD^.nmcd.hdc, PChar(SizeText), Length(SizeText), R,
-    DT_RIGHT or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX or DT_END_ELLIPSIS);
+    Cardinal(State) or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX or DT_END_ELLIPSIS);
   SetBkMode(CD^.nmcd.hdc, OldBkMode);
   SetTextColor(CD^.nmcd.hdc, OldColor);
   // Nur diese Zelle ueberspringt das Standardzeichnen; andere bleiben LMD.
@@ -7310,6 +7421,9 @@ begin
   ParentPath := ExtractFileDir(Path);
   CanAddParent := (Length(Path) > 3) and DirectoryExists(Path) and
     (ParentPath <> '') and not SameText(Path, ParentPath) and DirectoryExists(ParentPath);
+  // ZIP-Ordner sind virtuelle Shell-Ordner und keine physischen Verzeichnisse.
+  // Auch am Archivanfang muss der Wechsel zum Elternordner moeglich sein.
+  CanAddParent := CanAddParent or ZipFolder(AList);
   Count := Integer(Msg.WParam);
   if Count < 0 then Exit;
   FParentBusy := True;
@@ -7535,6 +7649,7 @@ begin
       $00010000, $00010000); // LVS_EX_DOUBLEBUFFER
     ParentBeforeCount(LMDShellList1, LMDShellFolder1, Msg);
   end;
+  if Msg.Msg = WM_PAINT then LoadZipMeta(LMDShellList1);
   CaptureFolderOrder(LMDShellList1, LMDShellFolder1, Msg, FFolderOrder1, FFolderOrderPath1);
   if Assigned(FList1OldWndProc) then
   begin
@@ -7634,6 +7749,7 @@ begin
       $00010000, $00010000); // LVS_EX_DOUBLEBUFFER
     ParentBeforeCount(LMDShellList2, LMDShellFolder2, Msg);
   end;
+  if Msg.Msg = WM_PAINT then LoadZipMeta(LMDShellList2);
   CaptureFolderOrder(LMDShellList2, LMDShellFolder2, Msg, FFolderOrder2, FFolderOrderPath2);
   if Assigned(FList2OldWndProc) then
   begin

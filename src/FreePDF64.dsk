@@ -9,8 +9,8 @@ File_6=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
 Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-Module1=D:\Delphi\FreePDF64\Favoriten_Unit.pas
-Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module2=D:\Delphi\FreePDF64\Favoriten_Unit.pas
 Module3=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
 Module4=D:\Delphi\FreePDF64\Info_Unit.pas
 Module5=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
@@ -21,11 +21,11 @@ EditWindowCount=1
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\Favoriten_Unit.pas]
-ModuleType=TSourceModule
-
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
 ModuleType=TBaseProject
+
+[D:\Delphi\FreePDF64\Favoriten_Unit.pas]
+ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
 ModuleType=TSourceModule
@@ -86,8 +86,8 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 CursorX=1
-CursorY=6601
-TopLine=6599
+CursorY=711
+TopLine=703
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -282,16 +282,11 @@ ClientWidth=1896
 ClientHeight=2863
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
 SplitPos=111
-
-[PropInspDesignerSelection]
-ArrangeBy=Name
-SelectedItem=Caption,Action
-ExpandedItems=Anchors=0,Constraints=0,Images=0,LiveBindings=0
 
 [frmDesignPreview]
 PercentageSizes=1
@@ -673,7 +668,7 @@ ClientWidth=1997
 ClientHeight=4525
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
@@ -699,7 +694,7 @@ ClientWidth=1896
 ClientHeight=3456
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
@@ -725,7 +720,7 @@ ClientWidth=1997
 ClientHeight=1794
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
