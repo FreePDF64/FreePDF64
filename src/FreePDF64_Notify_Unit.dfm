@@ -1,109 +1,113 @@
 object FreePDF64_Notify: TFreePDF64_Notify
   Left = 206
   Top = 120
+  Margins.Left = 6
+  Margins.Top = 6
+  Margins.Right = 6
+  Margins.Bottom = 6
   BorderIcons = [biSystemMenu]
   BorderStyle = bsSingle
   Caption = #220'berwachung'
-  ClientHeight = 308
-  ClientWidth = 445
+  ClientHeight = 616
+  ClientWidth = 890
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -14
+  Font.Height = -28
   Font.Name = 'MS Sans Serif'
   Font.Style = []
   KeyPreview = True
   Position = poMainFormCenter
   OnKeyDown = FormKeyDown
   OnShow = FormShow
-  PixelsPerInch = 120
+  PixelsPerInch = 240
   DesignSize = (
-    445
-    308)
-  TextHeight = 16
+    890
+    616)
+  TextHeight = 32
   object lbObserved: TLabel
-    Left = 20
-    Top = 9
-    Width = 172
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 18
+    Width = 350
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = #220'berwachungsverzeichnis:'
     FocusControl = MonitoringFolder
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
   end
   object Wartezeit: TLabel
-    Left = 20
-    Top = 170
-    Width = 307
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 340
+    Width = 615
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Wartezeit bis zur Erstellung in sec. (300 max.):  '
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
   end
   object Label2: TLabel
-    Left = 20
-    Top = 71
-    Width = 284
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 142
+    Width = 569
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Aktuelles Zielverzeichnis bei '#220'berwachung:'
     FocusControl = ZielEdit
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
   end
   object Label1: TLabel
-    Left = 43
-    Top = 138
-    Width = 318
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 86
+    Top = 276
+    Width = 637
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Windows-Benachrichtigung nach dem Erstellen?'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
   end
   object MonitoringFolder: TEdit
-    Left = 20
-    Top = 35
-    Width = 351
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 70
+    Width = 702
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Anchors = [akLeft, akTop, akRight]
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -111,19 +115,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     TabOrder = 0
   end
   object btnStart: TButton
-    Left = 35
-    Top = 206
-    Width = 181
-    Height = 40
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 70
+    Top = 412
+    Width = 362
+    Height = 80
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'AN'
     Enabled = False
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ImageIndex = 57
@@ -132,19 +136,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = btnStartClick
   end
   object btnStop: TButton
-    Left = 242
-    Top = 206
-    Width = 181
-    Height = 40
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 484
+    Top = 412
+    Width = 362
+    Height = 80
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'AUS'
     Enabled = False
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ImageIndex = 58
@@ -153,19 +157,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = btnStopClick
   end
   object OkBitBtn: TBitBtn
-    Left = 84
-    Top = 256
-    Width = 132
-    Height = 43
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 168
+    Top = 512
+    Width = 264
+    Height = 86
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Speichern'
     Default = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Glyph.Data = {
@@ -273,19 +277,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = OkBitBtnClick
   end
   object MonitoringBtn: TButton
-    Left = 378
-    Top = 32
-    Width = 31
-    Height = 31
+    Left = 756
+    Top = 64
+    Width = 62
+    Height = 62
     Hint = #220'berwachungsverzeichnis ausw'#228'hlen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '>>'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -14
+    Font.Height = -28
     Font.Name = 'Tahoma'
     Font.Style = []
     ParentFont = False
@@ -295,18 +299,18 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = MonitoringBtnClick
   end
   object SpinEditSec: TSpinEdit
-    Left = 326
-    Top = 166
-    Width = 52
-    Height = 31
+    Left = 652
+    Top = 332
+    Width = 104
+    Height = 49
     Hint = 'Wartezeit bis zur Erstellung in Sekunden'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     MaxValue = 300
@@ -318,19 +322,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     Value = 5
   end
   object CancelBitBtn1: TBitBtn
-    Left = 242
-    Top = 256
-    Width = 132
-    Height = 43
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 484
+    Top = 512
+    Width = 264
+    Height = 86
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Cancel = True
     Caption = 'Abbrechen'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Glyph.Data = {
@@ -438,18 +442,18 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = CancelBitBtn1Click
   end
   object ZielEdit: TEdit
-    Left = 20
-    Top = 96
-    Width = 351
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 192
+    Width = 702
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Anchors = [akLeft, akTop, akRight]
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -457,19 +461,19 @@ object FreePDF64_Notify: TFreePDF64_Notify
     TabOrder = 2
   end
   object Ziel_FestCB: TCheckBox
-    Left = 378
-    Top = 95
-    Width = 56
-    Height = 26
+    Left = 756
+    Top = 190
+    Width = 112
+    Height = 52
     Hint = 'Aktuelles Zielverzeichnis als "Fest" (unver'#228'nderbar) einstellen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Fest'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -479,18 +483,18 @@ object FreePDF64_Notify: TFreePDF64_Notify
     OnClick = Ziel_FestCBClick
   end
   object BenachrichtigungCB: TCheckBox
-    Left = 20
-    Top = 136
-    Width = 21
-    Height = 26
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 40
+    Top = 272
+    Width = 42
+    Height = 52
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Checked = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False

@@ -6,7 +6,7 @@
   Margins.Right = 5
   Margins.Bottom = 5
   Caption = 'FreePDF64 - Die PDF-Toolsammlung'
-  ClientHeight = 1390
+  ClientHeight = 1373
   ClientWidth = 2565
   Color = clBtnFace
   Constraints.MinHeight = 900
@@ -33,18 +33,19 @@
     Left = 560
     Top = 95
     Width = 5
-    Height = 908
+    Height = 913
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
     Margins.Bottom = 8
     MinSize = 60
+    ExplicitHeight = 928
   end
   object Splitter2: TSplitter
-    Left = 1253
+    Left = 1260
     Top = 95
-    Width = 12
-    Height = 908
+    Width = 5
+    Height = 913
     Hint = 'Doppelklick f'#252'r 50/50-Anzeige'
     Margins.Left = 8
     Margins.Top = 8
@@ -52,12 +53,14 @@
     Margins.Bottom = 8
     Align = alRight
     MinSize = 60
+    ExplicitLeft = 1258
+    ExplicitHeight = 928
   end
   object Splitter3: TSplitter
     Left = 0
-    Top = 1073
+    Top = 1063
     Width = 2565
-    Height = 12
+    Height = 5
     Cursor = crVSplit
     Hint = 'Doppelklick f'#252'r gespeicherte Position'
     Margins.Left = 8
@@ -66,6 +69,7 @@
     Margins.Bottom = 8
     Align = alBottom
     MinSize = 60
+    ExplicitTop = 1078
   end
   object TopPanel: TPanel
     Left = 0
@@ -559,9 +563,9 @@
   end
   object PanelBottom: TPanel
     Left = 0
-    Top = 1003
+    Top = 1008
     Width = 2565
-    Height = 70
+    Height = 55
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -577,7 +581,7 @@
       Left = 301
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Hint = 
         '- PDF-Dateien werden mit dem FreePDF64-Viewer angezeigt'#13#10'- PS-Da' +
         'teien werden mit Ghostscript angezeigt'#13#10'- Bilder werden im jewei' +
@@ -609,7 +613,7 @@
       Left = 1501
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -637,7 +641,7 @@
       Left = 1201
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Hint = 
         'LMB: Verschieben in das andere Fenster'#13#10'RMB: Verschieben mit Dia' +
         'log'
@@ -666,7 +670,7 @@
       Left = 1801
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -694,7 +698,7 @@
       Left = 1
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -723,7 +727,7 @@
       Left = 901
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Hint = 'LMB: Kopieren in das andere Fenster'#13#10'RMB: Kopieren mit Dialog'
       Margins.Left = 8
       Margins.Top = 8
@@ -750,7 +754,7 @@
       Left = 601
       Top = 1
       Width = 300
-      Height = 68
+      Height = 53
       Hint = 'Markierte Datei(en) im Editor '#246'ffnen'
       Margins.Left = 8
       Margins.Top = 8
@@ -778,7 +782,7 @@
   end
   object PDFPanel: TPanel
     Left = 0
-    Top = 1085
+    Top = 1068
     Width = 2565
     Height = 305
     Margins.Left = 8
@@ -790,9 +794,9 @@
     TabOrder = 2
     object StatusBar1: TStatusBar
       Left = 0
-      Top = 260
+      Top = 263
       Width = 2565
-      Height = 45
+      Height = 42
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -811,7 +815,7 @@
       Left = 0
       Top = 88
       Width = 2565
-      Height = 172
+      Height = 175
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -978,7 +982,7 @@
     Left = 1265
     Top = 95
     Width = 1300
-    Height = 908
+    Height = 913
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -991,7 +995,7 @@
       Left = 561
       Top = 1
       Width = 7
-      Height = 906
+      Height = 911
       Hint = 'Doppelklick f'#252'r 50/50'
       Margins.Left = 8
       Margins.Top = 8
@@ -1007,7 +1011,7 @@
       Left = 1
       Top = 1
       Width = 560
-      Height = 906
+      Height = 911
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1020,7 +1024,7 @@
         Left = 1
         Top = 1
         Width = 558
-        Height = 55
+        Height = 45
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1038,9 +1042,9 @@
       end
       object LMDShellTree2: TLMDShellTree
         Left = 1
-        Top = 56
+        Top = 46
         Width = 558
-        Height = 849
+        Height = 864
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1079,7 +1083,7 @@
       Left = 568
       Top = 1
       Width = 731
-      Height = 906
+      Height = 911
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1089,12 +1093,12 @@
       TabOrder = 1
       DesignSize = (
         731
-        906)
+        911)
       object Image1: TImage
         Left = 1
-        Top = 61
+        Top = 46
         Width = 729
-        Height = 797
+        Height = 822
         Hint = 
           '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
           ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1115,9 +1119,9 @@
       end
       object LMDShellList2: TLMDShellList
         Left = 1
-        Top = 61
+        Top = 46
         Width = 729
-        Height = 797
+        Height = 822
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1209,7 +1213,7 @@
       end
       object FavLbR: TListBox
         Left = 337
-        Top = 2025
+        Top = 2036
         Width = 350
         Height = 80
         Margins.Left = 8
@@ -1239,9 +1243,9 @@
       end
       object StatusBar_Right: TStatusBar
         Left = 1
-        Top = 858
+        Top = 868
         Width = 729
-        Height = 47
+        Height = 42
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1260,7 +1264,7 @@
         Left = 1
         Top = 1
         Width = 729
-        Height = 60
+        Height = 45
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1273,66 +1277,11 @@
         Font.Style = []
         ParentFont = False
         TabOrder = 4
-        object RootR: TSpeedButton
-          Left = 51
-          Top = 1
-          Width = 50
-          Height = 58
-          Hint = 'Sprung zu Root'
-          Margins.Left = 8
-          Margins.Top = 8
-          Margins.Right = 8
-          Margins.Bottom = 8
-          ParentCustomHint = False
-          Align = alLeft
-          Caption = '\'
-          Flat = True
-          Font.Charset = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -30
-          Font.Name = 'Segoe UI'
-          Font.Style = []
-          Layout = blGlyphBottom
-          ParentFont = False
-          ParentShowHint = False
-          ShowHint = True
-          OnClick = RootRClick
-          ExplicitLeft = 53
-          ExplicitTop = 3
-          ExplicitHeight = 55
-        end
-        object ParentFolderR: TSpeedButton
-          Left = 101
-          Top = 1
-          Width = 50
-          Height = 58
-          Hint = 'Eine Ebene h'#246'her'
-          Margins.Left = 8
-          Margins.Top = 8
-          Margins.Right = 8
-          Margins.Bottom = 8
-          ParentCustomHint = False
-          Align = alLeft
-          Caption = '..'
-          Flat = True
-          Font.Charset = ANSI_CHARSET
-          Font.Color = clWindowText
-          Font.Height = -30
-          Font.Name = 'Segoe UI'
-          Font.Style = []
-          ParentFont = False
-          ParentShowHint = False
-          ShowHint = True
-          OnClick = ParentFolderRClick
-          ExplicitLeft = 103
-          ExplicitTop = 3
-          ExplicitHeight = 55
-        end
         object FavSpR: TSpeedButton
           Left = 596
           Top = 1
           Width = 40
-          Height = 58
+          Height = 43
           Hint = 'Hinzuf'#252'gen zu Favoriten'
           Margins.Left = 8
           Margins.Top = 8
@@ -1353,15 +1302,13 @@
           ParentShowHint = False
           ShowHint = True
           OnClick = FavSpRClick
-          ExplicitLeft = 588
-          ExplicitTop = 3
-          ExplicitHeight = 55
+          ExplicitHeight = 40
         end
         object FavRechts: TSpeedButton
           Left = 636
           Top = 1
           Width = 45
-          Height = 58
+          Height = 43
           Hint = 'Favoriten'
           Margins.Left = 8
           Margins.Top = 8
@@ -1383,15 +1330,13 @@
           ParentShowHint = False
           ShowHint = True
           OnClick = FavRechtsClick
-          ExplicitLeft = 628
-          ExplicitTop = 3
-          ExplicitHeight = 55
+          ExplicitHeight = 40
         end
         object ZielBtn: TSpeedButton
           Left = 1
           Top = 1
           Width = 50
-          Height = 58
+          Height = 43
           Hint = 'Schneller Sprung ins gespeicherte Zielverzeichnis'
           Margins.Left = 8
           Margins.Top = 8
@@ -1413,9 +1358,7 @@
           ShowHint = True
           OnClick = ZielBtnClick
           OnMouseEnter = ZielBtnMouseEnter
-          ExplicitLeft = 3
-          ExplicitTop = 3
-          ExplicitHeight = 55
+          ExplicitHeight = 40
         end
         object ComboBoxR: TComboBox
           Left = 681
@@ -1443,10 +1386,10 @@
           OnDropDown = ComboBoxRDropDown
         end
         object Ziellabel: TPanel
-          Left = 151
+          Left = 51
           Top = 1
-          Width = 445
-          Height = 58
+          Width = 545
+          Height = 43
           Cursor = crHandPoint
           Margins.Left = 8
           Margins.Top = 8
@@ -1473,7 +1416,7 @@
     Left = 0
     Top = 95
     Width = 560
-    Height = 908
+    Height = 913
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -1484,9 +1427,9 @@
     TabOrder = 4
     object LMDShellTree1: TLMDShellTree
       Left = 1
-      Top = 56
+      Top = 46
       Width = 558
-      Height = 851
+      Height = 866
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1544,7 +1487,7 @@
       Left = 1
       Top = 1
       Width = 558
-      Height = 55
+      Height = 45
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1564,8 +1507,8 @@
   object PanelL: TPanel
     Left = 565
     Top = 95
-    Width = 688
-    Height = 908
+    Width = 695
+    Height = 913
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -1575,13 +1518,13 @@
     TabOrder = 5
     OnResize = PanelLResize
     DesignSize = (
-      688
-      908)
+      695
+      913)
     object Image2: TImage
       Left = 1
-      Top = 61
-      Width = 686
-      Height = 799
+      Top = 46
+      Width = 693
+      Height = 824
       Hint = 
         '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
         ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1602,9 +1545,9 @@
     end
     object LMDShellList1: TLMDShellList
       Left = 1
-      Top = 61
-      Width = 686
-      Height = 799
+      Top = 46
+      Width = 693
+      Height = 824
       Margins.Left = 0
       Margins.Top = 0
       Margins.Right = 0
@@ -1676,8 +1619,8 @@
       OnSelectItem = LMDShellList1SelectItem
     end
     object FavLbL: TListBox
-      Left = 2810
-      Top = 2030
+      Left = 2840
+      Top = 2041
       Width = 350
       Height = 80
       Margins.Left = 8
@@ -1707,9 +1650,9 @@
     end
     object StatusBar_Left: TStatusBar
       Left = 1
-      Top = 860
-      Width = 686
-      Height = 47
+      Top = 870
+      Width = 693
+      Height = 42
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1727,8 +1670,8 @@
     object Panel1: TPanel
       Left = 1
       Top = 1
-      Width = 686
-      Height = 60
+      Width = 693
+      Height = 45
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1741,66 +1684,11 @@
       Font.Style = []
       ParentFont = False
       TabOrder = 3
-      object RootL: TSpeedButton
-        Left = 51
-        Top = 1
-        Width = 50
-        Height = 58
-        Hint = 'Sprung zu Root'
-        Margins.Left = 8
-        Margins.Top = 8
-        Margins.Right = 8
-        Margins.Bottom = 8
-        ParentCustomHint = False
-        Align = alLeft
-        Caption = '\'
-        Flat = True
-        Font.Charset = ANSI_CHARSET
-        Font.Color = clWindowText
-        Font.Height = -30
-        Font.Name = 'Segoe UI'
-        Font.Style = []
-        Layout = blGlyphBottom
-        ParentFont = False
-        ParentShowHint = False
-        ShowHint = True
-        OnClick = RootLClick
-        ExplicitLeft = 53
-        ExplicitTop = 3
-        ExplicitHeight = 55
-      end
-      object ParentFolderL: TSpeedButton
-        Left = 101
-        Top = 1
-        Width = 50
-        Height = 58
-        Hint = 'Eine Ebene h'#246'her'
-        Margins.Left = 8
-        Margins.Top = 8
-        Margins.Right = 8
-        Margins.Bottom = 8
-        ParentCustomHint = False
-        Align = alLeft
-        Caption = '..'
-        Flat = True
-        Font.Charset = ANSI_CHARSET
-        Font.Color = clWindowText
-        Font.Height = -30
-        Font.Name = 'Segoe UI'
-        Font.Style = []
-        ParentFont = False
-        ParentShowHint = False
-        ShowHint = True
-        OnClick = ParentFolderLClick
-        ExplicitLeft = 103
-        ExplicitTop = 3
-        ExplicitHeight = 55
-      end
       object QuellBtn: TSpeedButton
         Left = 1
         Top = 1
         Width = 50
-        Height = 58
+        Height = 43
         Hint = 'Schneller Sprung ins gespeicherte Quellverzeichnis'
         Margins.Left = 8
         Margins.Top = 8
@@ -1822,15 +1710,13 @@
         ShowHint = True
         OnClick = QuellBtnClick
         OnMouseEnter = QuellBtnMouseEnter
-        ExplicitLeft = 3
-        ExplicitTop = 3
-        ExplicitHeight = 55
+        ExplicitHeight = 40
       end
       object FavSpL: TSpeedButton
-        Left = 553
+        Left = 560
         Top = 1
         Width = 40
-        Height = 58
+        Height = 43
         Hint = 'Hinzuf'#252'gen zu Favoriten'
         Margins.Left = 8
         Margins.Top = 8
@@ -1851,15 +1737,14 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = FavSpLClick
-        ExplicitLeft = 548
-        ExplicitTop = 3
-        ExplicitHeight = 55
+        ExplicitLeft = 553
+        ExplicitHeight = 40
       end
       object FavLinks: TSpeedButton
-        Left = 593
+        Left = 600
         Top = 1
         Width = 47
-        Height = 58
+        Height = 43
         Hint = 'Favoriten'
         Margins.Left = 8
         Margins.Top = 8
@@ -1881,12 +1766,11 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = FavLinksClick
-        ExplicitLeft = 588
-        ExplicitTop = 3
-        ExplicitHeight = 55
+        ExplicitLeft = 593
+        ExplicitHeight = 40
       end
       object ComboBoxL: TComboBox
-        Left = 640
+        Left = 647
         Top = 1
         Width = 45
         Height = 49
@@ -1911,10 +1795,10 @@
         OnDropDown = ComboBoxLDropDown
       end
       object Quelllabel: TPanel
-        Left = 151
+        Left = 51
         Top = 1
-        Width = 402
-        Height = 58
+        Width = 509
+        Height = 43
         Cursor = crHandPoint
         Margins.Left = 8
         Margins.Top = 8
@@ -2074,8 +1958,8 @@
       Category = 'LMDShellFolder'
       Caption = 'Run'
       Hint = 'Run'
-      DlgCaption = 'Das ist ein Test'
-      DlgDescription = 'Noch mehr Test'
+      DlgCaption = 'Ausf'#252'hren'
+      DlgDescription = 'Programm oder Datei ausf'#252'hren'
       DlgOptions = [rfCalculateWorkPath]
       OwnerHandle = pwOwnerForm
     end
@@ -2442,7 +2326,6 @@
       end
       object Speichern1: TMenuItem
         Caption = 'Alle Einstellungen speichern'
-        Hint = 'Test'
         OnClick = Speichern1Click
       end
       object Favoritenspeichern1: TMenuItem

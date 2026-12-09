@@ -1,30 +1,37 @@
 ﻿[Closed Files]
-File_0=TSourceModule,'D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas',0,1,1,1,1,0,0,,
-File_1=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Unit.pas',0,1,992,1,994,0,0,,
-File_2=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Hilfe_Unit.pas',0,1,1,1,1,0,0,,
-File_3=TSourceModule,'D:\Delphi\FreePDF64\Zusatz_Unit.pas',0,1,35,1,37,0,0,,
-File_4=TSourceModule,'D:\Delphi\FreePDF64\Anleitung_Unit.pas',0,1,13,1,36,0,0,,
-File_5=TSourceModule,'D:\Delphi\FreePDF64\Suche_Info_Unit.pas',0,1,1,1,1,0,0,,
-File_6=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
-File_7=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
+File_0=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Unit.pas',0,1,992,1,994,0,0,,
+File_1=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Hilfe_Unit.pas',0,1,1,1,1,0,0,,
+File_2=TSourceModule,'D:\Delphi\FreePDF64\Zusatz_Unit.pas',0,1,35,1,37,0,0,,
+File_3=TSourceModule,'D:\Delphi\FreePDF64\Anleitung_Unit.pas',0,1,13,1,36,0,0,,
+File_4=TSourceModule,'D:\Delphi\FreePDF64\Suche_Info_Unit.pas',0,1,1,1,1,0,0,,
+File_5=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
+File_6=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
-Module0=D:\Delphi\FreePDF64\Info_Unit.pas
-Module1=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+Module1=D:\Delphi\FreePDF64\Favoriten_Unit.pas
 Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
-Module3=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
-Module4=D:\Delphi\FreePDF64\Suchen.pas
-Count=5
+Module3=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
+Module4=D:\Delphi\FreePDF64\Info_Unit.pas
+Module5=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
+Module6=D:\Delphi\FreePDF64\Suchen.pas
+Count=7
 EditWindowCount=1
-
-[D:\Delphi\FreePDF64\Info_Unit.pas]
-ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
 ModuleType=TSourceModule
 
+[D:\Delphi\FreePDF64\Favoriten_Unit.pas]
+ModuleType=TSourceModule
+
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
 ModuleType=TBaseProject
+
+[D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
+ModuleType=TSourceModule
+
+[D:\Delphi\FreePDF64\Info_Unit.pas]
+ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\uFreePDFFileConflict.pas]
 ModuleType=TSourceModule
@@ -33,13 +40,15 @@ ModuleType=TSourceModule
 ModuleType=TSourceModule
 
 [EditWindow0]
-ViewCount=5
-CurrentEditView=D:\Delphi\FreePDF64\Info_Unit.pas
+ViewCount=7
+CurrentEditView=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 View0=0
 View1=1
 View2=2
 View3=3
 View4=4
+View5=5
+View6=6
 PercentageSizes=1
 Create=1
 Visible=1
@@ -76,15 +85,37 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 [View0]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-CursorX=15
-CursorY=2833
-TopLine=2814
+CursorX=1
+CursorY=6601
+TopLine=6599
 LeftCol=1
 Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 
 [View1]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\Favoriten_Unit.pas
+CursorX=1
+CursorY=1
+TopLine=1
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=Borland.FormDesignerView
+
+[View2]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
+CursorX=1
+CursorY=1
+TopLine=1
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=Borland.FormDesignerView
+
+[View3]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 CursorX=1
@@ -95,7 +126,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 
-[View2]
+[View4]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Info_Unit.pas
 CursorX=15
@@ -106,7 +137,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\Info_Unit.pas
 
-[View3]
+[View5]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Suchen.pas
 CursorX=59
@@ -117,7 +148,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\Suchen.pas
 
-[View4]
+[View6]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64.dpr
 CursorX=30
@@ -255,7 +286,12 @@ TBDockHeight=8382
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
-SplitPos=116
+SplitPos=111
+
+[PropInspDesignerSelection]
+ArrangeBy=Name
+SelectedItem=Caption,Action
+ExpandedItems=Anchors=0,Constraints=0,Images=0,LiveBindings=0
 
 [frmDesignPreview]
 PercentageSizes=1

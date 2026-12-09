@@ -6,6 +6,7 @@ uses System.Classes;
 
 procedure OpenPDFPortable(const AFileName: string);
 procedure OpenPDFsPortable(const AFiles: TStrings);
+function OpenTemporaryPDFPortable(const AFileName: string): Boolean;
 procedure OpenPortableViewer;
 function PortableViewerExe: string;
 
@@ -91,6 +92,33 @@ begin
   ExecInfo.nShow := SW_SHOWNORMAL;
   AllowSetForegroundWindow(DWORD(-1));
   if not ShellExecuteEx(@ExecInfo) then
+    MessageDlg('Der portable PDF-Viewer konnte nicht gestartet werden: ' + Exe,
+      mtError, [mbOK], 0);
+end;
+
+// Nur ausdrücklich freigegebene ZIP-Vorschauen direkt an den eigenen Viewer.
+function OpenTemporaryPDFPortable(const AFileName: string): Boolean;
+var
+  Exe, Args: string;
+  Info: TShellExecuteInfo;
+begin
+  Result := False;
+  Exe := PortableViewerExe;
+  if not FileExists(Exe) then
+  begin
+    MessageDlg('Der portable PDF-Viewer fehlt: ' + Exe, mtError, [mbOK], 0);
+    Exit;
+  end;
+  Args := '"' + AFileName + '"';
+  ZeroMemory(@Info, SizeOf(Info));
+  Info.cbSize := SizeOf(Info);
+  Info.lpVerb := 'open';
+  Info.lpFile := PChar(Exe);
+  Info.lpParameters := PChar(Args);
+  Info.nShow := SW_SHOWNORMAL;
+  AllowSetForegroundWindow(DWORD(-1));
+  Result := ShellExecuteEx(@Info);
+  if not Result then
     MessageDlg('Der portable PDF-Viewer konnte nicht gestartet werden: ' + Exe,
       mtError, [mbOK], 0);
 end;

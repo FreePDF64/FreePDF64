@@ -355,7 +355,6 @@ procedure TFreePDF64_Notify.TimerPDFUeberwachungTimer(Sender: TObject);
 var
   DateiPfad: string;
   DateiName: string;
-  DateiEndung: string;
   MonPath: string;
   AktuelleGroesse: Int64;
   t: Integer;
