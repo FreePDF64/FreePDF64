@@ -1,4 +1,11 @@
-08.12.2026 V8.2.3
+10.12.2026 V8.3.0
+Neu -> ZIP-Archive lassen sich direkt im Dateimanager öffnen und wie normale Verzeichnisse verwenden.
+Neu -> ZIP-Archive erstellen und entpacken über Alt+F5, Alt+F9 und das Kontextmenü.
+Neu -> Dateien, Verzeichnisse und Dateiinhalte innerhalb von ZIP-Archiven durchsuchen, einschließlich Unterverzeichnissen, Suchfiltern und Funktionstasten.
+Neu -> Verbesserter Laufwerkswechsel im Hauptfenster mit Alt+F1 und Alt+F2 sowie Übernahme des Verzeichnisses der gegenüberliegenden Dateiliste.
+Fix -> Verbesserter Wechsel im Hauptfenster zwischen den Dateilisten mit TAB und dezenter gepunkteter Fokusrahmen für die inaktive Dateiliste.
+Fix -> Update QPDF und ExifTool auf neueste Version.
+09.12.2026 V8.2.3
 Neu -> "Tatsächliche Datei- und Verzeichnisnamen anzeigen" (z.B. "Users" anstatt "Benutzer") und "Systemdateien anzeigen".
 Fix -> "Kopieren" und "Bewegen" nun mit einem kleinen Dialog.
 Fix -> "Versteckte Dateien anzeigen" verbessert.
