@@ -11,8 +11,8 @@ File_6=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
 Module2=D:\Delphi\FreePDF64\Favoriten_Unit.pas
-Module3=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
-Module4=D:\Delphi\FreePDF64\Info_Unit.pas
+Module3=D:\Delphi\FreePDF64\Info_Unit.pas
+Module4=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
 Module5=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 Module6=D:\Delphi\FreePDF64\Suchen.pas
 Count=7
@@ -27,10 +27,10 @@ ModuleType=TBaseProject
 [D:\Delphi\FreePDF64\Favoriten_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
+[D:\Delphi\FreePDF64\Info_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\Info_Unit.pas]
+[D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
 ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\uFreePDFFileConflict.pas]
@@ -84,17 +84,6 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 
 [View0]
 CustomEditViewType=TEditView
-Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-CursorX=1
-CursorY=711
-TopLine=703
-LeftCol=1
-Elisions=
-Bookmarks=
-EditViewName=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-
-[View1]
-CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Favoriten_Unit.pas
 CursorX=1
 CursorY=1
@@ -103,6 +92,17 @@ LeftCol=1
 Elisions=
 Bookmarks=
 EditViewName=Borland.FormDesignerView
+
+[View1]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+CursorX=15
+CursorY=2967
+TopLine=2951
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 
 [View2]
 CustomEditViewType=TEditView
@@ -282,11 +282,11 @@ ClientWidth=1896
 ClientHeight=2863
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=9010
+TBDockHeight=8382
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
-SplitPos=111
+SplitPos=116
 
 [frmDesignPreview]
 PercentageSizes=1
@@ -668,7 +668,7 @@ ClientWidth=1997
 ClientHeight=4525
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=9010
+TBDockHeight=8382
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
@@ -694,7 +694,7 @@ ClientWidth=1896
 ClientHeight=3456
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=9010
+TBDockHeight=8382
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
@@ -720,7 +720,7 @@ ClientWidth=1997
 ClientHeight=1794
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=9010
+TBDockHeight=8382
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0

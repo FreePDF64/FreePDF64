@@ -145,6 +145,7 @@ type
       BrowseHook: HHOOK;
       FLastPersistent: string;
       FWaitForm: TForm;
+      FZipResults: Boolean;
       FSearchResults: TStringList;
       FSearchResultsLower: TStringList;
       FSearchEditBusy: Boolean;
@@ -185,7 +186,7 @@ implementation
 
 {$R *.dfm}
 
-uses uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
+uses System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
 
 // Gemeinsamer Verlauf fuer alle drei Such-ComboBoxen.
 // Der zuletzt verwendete Wert steht oben; gleiche Werte erscheinen nur einmal.
@@ -285,6 +286,9 @@ begin
   if ListBox1.Focused and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
     case Message.CharCode of
+      VK_F3: if FZipResults then begin Btn_8.Click; Exit(True); end;
+      VK_F4: if FZipResults then begin Btn_1.Click; Exit(True); end;
+      VK_F9: if FZipResults then begin Btn_0.Click; Exit(True); end;
       VK_F5: begin Btn_2.Click; Exit(True); end;
       VK_F6: begin Btn_3.Click; Exit(True); end;
       VK_F8, VK_DELETE: begin Btn_4.Click; Exit(True); end;
@@ -487,6 +491,12 @@ var
   IniFile: String;
   i: Integer;
 begin
+  if not StartSearchButton.Enabled then
+  begin
+    StopSuche := True;
+    Action := caNone;
+    Exit;
+  end;
   SucheEdit.Visible     := False;
   AnzeigenPanel.Visible := False;
   StopSuche             := True;
@@ -703,7 +713,28 @@ var
   i: Integer;
   s, Msg: String;
   FileCount, DirectoryCount: Integer;
+  Paths: TStringList;
 begin
+  if FZipResults then
+  begin
+    if ListBox1.SelCount = 0 then Exit;
+    if MessageDlg('Markierte ZIP-Einträge einschließlich Unterverzeichnissen endgültig löschen?', mtWarning, [mbYes,mbNo],0,mbNo) <> mrYes then Exit;
+    Paths := TStringList.Create;
+    try
+      for I := 0 to ListBox1.Count-1 do
+        if ListBox1.Selected[I] then
+        begin
+          S := FSearchResults[I];
+          if (S <> '') and (S[1]='[') then S := Copy(S,2,Length(S)-2);
+          Paths.Add(S);
+        end;
+      try
+        SearchZipRemove(Paths);
+        StartSearchButtonClick(nil);
+      except on E: Exception do MessageDlgCenter(E.Message,mtError,[mbOk]); end;
+    finally Paths.Free; end;
+    Exit;
+  end;
   // Nichts markiert
   if ListBox1.SelCount = 0 then
     Exit;
@@ -839,6 +870,7 @@ var
   S, Ext: string;
   Dateien: TStringList;
 begin
+
   if ListBox1.SelCount = 0 then Exit;
   Dateien := TStringList.Create;
   try
@@ -850,11 +882,25 @@ begin
       if (Length(S) > 0) and (S[Length(S)] = ']') then
         Delete(S, Length(S), 1);
       Ext := LowerCase(ExtractFileExt(S));
+      if FZipResults then
+      begin
+        if FSearchResults[I][1] = '[' then Continue;
+        try
+          if Ext = '.pdf' then SearchZipPDF(S)
+          else if (Ext = '.bmp') or (Ext = '.jpg') or (Ext = '.jpeg') or
+            (Ext = '.png') or (Ext = '.tif') or (Ext = '.tiff') then
+          begin
+            SearchZipImage(S);
+          end;
+        except on E: Exception do MessageDlgCenter(E.Message, mtError, [mbOk]); end;
+        Continue;
+      end;
       if ((Ext = '.pdf') or (Ext = '.bmp') or (Ext = '.jpg') or
           (Ext = '.jpeg') or (Ext = '.png') or (Ext = '.tif') or
           (Ext = '.tiff')) and FileExists(S) then
         Dateien.Add(ExpandFileName(S));
     end;
+    if FZipResults and (Dateien.Count = 0) then Exit;
     if Dateien.Count = 0 then
       ShowMessage('Es wurden keine unterstützten PDF- oder Bilddateien ausgewählt!')
     else
@@ -976,6 +1022,11 @@ var
   i: Integer;
   s: String;
 begin
+  if FZipResults then
+  begin
+    MessageDlgCenter('Bitte ZIP-Treffer zuerst im Dateifenster öffnen.', mtInformation, [mbOk]);
+    Exit;
+  end;
   if ListBox1.SelCount = 0 then
     Exit;
 
@@ -1542,6 +1593,9 @@ begin
   end;
   if ListBox1.Focused and (Shift = []) then
     case Key of
+      VK_F3: if FZipResults then begin Key := 0; Btn_8.Click; Exit; end;
+      VK_F4: if FZipResults then begin Key := 0; Btn_1.Click; Exit; end;
+      VK_F9: if FZipResults then begin Key := 0; Btn_0.Click; Exit; end;
       VK_F5: begin Key := 0; Btn_2.Click; Exit; end;
       VK_F6: begin Key := 0; Btn_3.Click; Exit; end;
       VK_F8, VK_DELETE: begin Key := 0; Btn_4.Click; Exit; end;
@@ -1873,8 +1927,11 @@ end;
 procedure TSuche_Form.Btn_0Click(Sender: TObject);
 var
   i: Integer;
-  Work, Befehlszeile, s: String;
+  Work, Befehlszeile, s, Root: String;
 begin
+  Root := '';
+  if FZipResults and (ListBox1.SelCount <> 1) then Exit;
+  try
   Info_Anzeigen := True;
 
   if ListBox1.Count = 0 then
@@ -1904,6 +1961,14 @@ begin
         Delete(s, Length(s), 1);
 
       Work := SearchField.Text;
+      if FZipResults then
+      begin
+        if FSearchResults[i][1] = '[' then Exit;
+        try
+          s := SearchZipPreview(s, Root);
+        except on E: Exception do begin MessageDlgCenter(E.Message, mtError, [mbOk]); Exit; end; end;
+        Work := ExtractFileDir(s);
+      end;
       FreePDF64_Form.PanelOverPrgB.Visible := True;
 
       if DirectoryExists(s) then
@@ -1943,7 +2008,10 @@ begin
   end;
 
   FreePDF64_Form.MemoBtn.Visible := True;
-  Info_Anzeigen := False;
+  finally
+    SearchZipCleanup(Root);
+    Info_Anzeigen := False;
+  end;
 end;
 
 // Im Editor öffnen
@@ -1952,6 +2020,7 @@ var
   i: Integer;
   s: String;
 begin
+
   if ListBox1.SelCount = 0 then
     Exit;
 
@@ -1968,6 +2037,12 @@ begin
         if s[Length(s)] = ']' then
           Delete(s, Length(s), 1);
 
+        if FZipResults then
+        begin
+          if FSearchResults[i][1] = '[' then Continue;
+          OpenSearchEditor(s);
+          Continue;
+        end;
         if DirectoryExists(s) then
         begin
           if Einstellungen_Form.SystemklangCB.Checked then
@@ -2068,7 +2143,10 @@ var
   Moved, BatchMoved: TArray<Boolean>;
   Paths: TStringList;
   Indices: TArray<Integer>;
-  J: Integer;
+  J, ZipIndex: Integer;
+  ZipRoot: string;
+  Prepare: TTransferPrepare;
+  G: TGUID;
   SavedTransferClick: TNotifyEvent;
 begin
   if ListBox1.SelCount = 0 then Exit;
@@ -2095,6 +2173,8 @@ begin
   FailedCount := 0;
   StatusBar1.Panels[1].Text := '';
   StatusBar1.Panels[0].Text := ActionName + ' wird durchgeführt...';
+  ZipRoot := '';
+  Prepare := nil;
   BeginSearchShellGuard;
   BeginTransferDiagnosis;
   try
@@ -2111,10 +2191,36 @@ begin
       Indices[Paths.Count] := I;
       Paths.Add(S);
     end;
+    if FZipResults then
+    begin
+      CreateGUID(G);
+      ZipRoot := TPath.Combine(TPath.GetTempPath, 'FreePDF64-ZIP-' + GUIDToString(G));
+      ForceDirectories(ZipRoot);
+      ZipIndex := 0;
+      Prepare := function(const Source: string): string
+        begin
+          Inc(ZipIndex);
+          Result := SearchZipExtract(Source, TPath.Combine(ZipRoot, IntToStr(ZipIndex)));
+        end;
+    end;
     TransferDiagnosisMark('Suche: TransferBatch BEGIN');
     TransferBatch(Self, Paths, Dest, ActionName, AMove, UmbenennenCB.Checked,
-      BatchMoved, DoneCount, ConflictCount, FailedCount, Cancelled);
+      BatchMoved, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare);
     TransferDiagnosisMark('Suche: TransferBatch END');
+    if FZipResults and AMove then
+    begin
+      EndSearchShellGuard;
+      if not Cancelled and (DoneCount = Paths.Count) and (FailedCount = 0) and (ConflictCount = 0) then
+      begin
+        try
+          SearchZipRemove(Paths);
+          FreePDF64_Form.RefreshSearchTransfer(Dest, Paths, True);
+          StartSearchButtonClick(nil);
+        except on E: Exception do MessageDlgCenter('Zieldateien kopiert; ZIP: '+E.Message, mtError,[mbOk]); end;
+      end
+      else MessageDlgCenter('ZIP unverändert. Bereits übertragene Zieldateien bleiben erhalten.',mtInformation,[mbOk]);
+      Exit;
+    end;
     // Erst den Schutz aufheben, dann die neue Shell-Benachrichtigung senden.
     EndSearchShellGuard;
     for J := 0 to High(BatchMoved) do Moved[Indices[J]] := BatchMoved[J];
@@ -2163,6 +2269,7 @@ begin
   TransferDiagnosisMark('Suche: Status END');
   finally
     EndSearchShellGuard;
+    SearchZipCleanup(ZipRoot);
     EndTransferDiagnosis;
   end;
 end;
@@ -2267,6 +2374,55 @@ begin
     raise Exception.CreateFmt('File not found: %s', [FileName]);
 end;
 
+function SearchZipPath(const P: string; out Archive, Prefix: string): Boolean; forward;
+
+function ZipSearchStatus(const Path: string): string;
+var
+  Archive, Prefix, Entry, Name: string;
+  Z: TZipFile;
+  H: TZipHeader;
+  I: Integer;
+  D: TDateTime;
+  IsDir: Boolean;
+begin
+  Result := '';
+  Entry := Path;
+  IsDir := (Entry <> '') and (Entry[1] = '[');
+  if IsDir then Entry := Copy(Entry, 2, Length(Entry)-2);
+  if not SearchZipPath(Entry, Archive, Prefix) then Exit;
+  Entry := ExcludeTrailingPathDelimiter(Prefix);
+  if IsDir then Result := 'Verzeichnis im ZIP-Archiv';
+  Z := TZipFile.Create;
+  try
+    try
+      Z.Open(Archive, zmRead);
+      for I := 0 to Z.FileCount - 1 do
+      begin
+        Name := StringReplace(Z.FileNames[I], '/', '\', [rfReplaceAll]);
+        if not SameText(ExcludeTrailingPathDelimiter(Name), Entry) then Continue;
+        if IsDir <> ((Name <> '') and (Name[Length(Name)] = '\')) then Continue;
+        H := Z.FileInfo[I];
+        if not IsDir then
+          Result := FloatToStrF(Int64(H.UncompressedSize64), ffNumber, 15, 0) + ' Bytes';
+        if H.ModifiedDateTime <> 0 then
+        begin
+          try
+            D := FileDateToDateTime(Integer(H.ModifiedDateTime));
+            Result := FormatDateTime('dd.mm.yyyy hh:mm:ss', D) + ', ' + Result;
+          except
+            // Ungültiges ZIP-Datum: vorhandene Größenangabe beibehalten.
+          end;
+        end;
+        Break;
+      end;
+    except
+      Result := 'ZIP-Dateiinformationen nicht verfügbar';
+    end;
+  finally
+    Z.Free;
+  end;
+end;
+
 procedure TSuche_Form.ListBox1Click(Sender: TObject);
 var
   i, SelectedCount: Integer;
@@ -2298,6 +2454,11 @@ begin
   for i := 0 to ListBox1.Count - 1 do
     if ListBox1.Selected[i] then
     begin
+      if FZipResults then
+      begin
+        StatusBar1.Panels[0].Text := ZipSearchStatus(FSearchResults[i]);
+        Break;
+      end;
       if FileExists(FSearchResults[i]) then
       begin
         d := GetFileLastWriteTime(FSearchResults[i]);
@@ -4272,9 +4433,186 @@ begin
 end;
 
 // Start der Suche durch Klick auf den Suche-Button1
+// ZIP-Pfad in physisches Archiv und internen Suchbereich zerlegen.
+function SearchZipPath(const P: string; out Archive, Prefix: string): Boolean;
+var N: string; I: Integer;
+begin
+  N := ExcludeTrailingPathDelimiter(StringReplace(Trim(P), '/', '\', [rfReplaceAll]));
+  Archive := ''; Prefix := '';
+  Result := False;
+  if SameText(ExtractFileExt(N), '.zip') and FileExists(N) then
+  begin Archive := N; Exit(True); end;
+  for I := 1 to Length(N)-4 do
+    if SameText(Copy(N,I,5), '.zip\') and FileExists(Copy(N,1,I+3)) then
+    begin
+      Archive := Copy(N,1,I+3);
+      Prefix := IncludeTrailingBackslash(Copy(N,I+5,MaxInt));
+      Exit(True);
+    end;
+end;
+
+procedure SearchZipEntries(const Archive, Prefix, Mask: string; MinSize: Int64;
+  Form: TSuche_Form; Results: TStrings);
+var
+  Z: TZipFile; Names: TArray<string>; H: TZipHeader;
+  Dirs, SeenFiles: TDictionary<string, Byte>;
+  DirResults, FileResults: TStringList;
+  I: Integer; N, D, TempRoot, TempFile: string; G: TGUID;
+  Stamp: TDateTime; IsDir: Boolean; LastPump: UInt64;
+  Patterns: TStringDynArray;
+
+  function MatchesEntry(const Entry: string; Folder: Boolean; Size: Int64;
+    Modified: TDateTime): Boolean;
+  var Rel, Base, Pattern: string; Match: Boolean;
+  begin
+    Result := False;
+    if not StartsText(Prefix, Entry) then Exit;
+    Rel := Copy(Entry, Length(Prefix)+1, MaxInt);
+    if Rel = '' then Exit;
+    if not Form.DirCheckbox.Checked and (Pos('\', Rel)>0) then Exit;
+    if Folder and (Form.FilesFoldersCB.ItemIndex=1) then Exit;
+    if not Folder and (Form.FilesFoldersCB.ItemIndex=2) then Exit;
+    if Form.DatumCheckBox.Checked then
+      if (Modified=0) or (Modified<Form.SearchMinDate.DateTime) or
+         (Modified>Form.SearchMaxDate.DateTime) then Exit;
+    if Form.AlterCB.Checked then
+      if (Modified=0) or (Modified<Form.DTP.DateTime) then Exit;
+    if not Folder and Form.DateiCheckBox.Checked then
+      case Form.FileSizeCombo.ItemIndex of
+        0: if Size<>MinSize then Exit;
+        1: if Size<=MinSize then Exit;
+        2: if Size>=MinSize then Exit;
+      end;
+    Base := ExtractFileName(Entry);
+    Match := False;
+    for Pattern in Patterns do
+      if (ExactMatch and SameText(Base,Pattern)) or
+         (not ExactMatch and MatchesMask(Base,Pattern)) then
+      begin Match := True; Break; end;
+    if not Match then Exit;
+    if Folder and (Form.TextCB.Text<>'') and
+       not ContainsText(Base,Form.TextCB.Text) then Exit;
+    Result := True;
+  end;
+
+  procedure AddDir(const Entry: string; Modified: TDateTime);
+  begin
+    if Entry='' then Exit;
+    if Dirs.ContainsKey(Entry) then Exit;
+    Dirs.Add(Entry,0);
+    if MatchesEntry(Entry,True,0,Modified) then
+      DirResults.Add('['+Archive+'\'+Entry+']');
+  end;
+
+  function SafeEntry(const Entry: string): Boolean;
+  var Part: string; C: Char;
+  begin
+    Result := False;
+    if (Entry='') or (Entry[1]='\') then Exit;
+    for C in Entry do
+      if (Ord(C)<32) or CharInSet(C,[':', '<','>','"','|','*','?']) then Exit;
+    for Part in Entry.Split(['\']) do
+      if (Part='') or (Part='.') or (Part='..') then Exit;
+    Result := True;
+  end;
+
+  function TextMatches(Index: Integer; const Entry: string): Boolean;
+  var Scan: Longint; Data: TBytes; Ext: string;
+  begin
+    Result := True;
+    if Form.TextCB.Text='' then Exit;
+    // Nur den einzelnen Treffer entpacken; keinen Archivpfad als Ziel verwenden.
+    Result := False;
+    Ext := ExtractFileExt(Entry);
+    TempFile := TPath.Combine(TempRoot,'entry'+Ext);
+    try
+      Z.Read(Index, Data);
+      TFile.WriteAllBytes(TempFile,Data);
+      SetLength(Data,0);
+      Scan := ScanFile(TempFile,Form.TextCB.Text,False);
+      if Scan=-2 then StopSuche := True;
+      Result := Scan>=0;
+    finally
+      if FileExists(TempFile) then System.SysUtils.DeleteFile(TempFile);
+    end;
+  end;
+
+begin
+  Z := TZipFile.Create;
+  Dirs := TDictionary<string,Byte>.Create;
+  SeenFiles := TDictionary<string,Byte>.Create;
+  DirResults := TStringList.Create;
+  FileResults := TStringList.Create;
+  TempRoot := '';
+  try
+    Patterns := SplitString(Mask,'|');
+    if Form.TextCB.Text<>'' then
+    begin
+      CreateGUID(G);
+      TempRoot := TPath.Combine(TPath.GetTempPath,'FreePDF64-Search-'+GUIDToString(G));
+      if not ForceDirectories(TempRoot) then RaiseLastOSError;
+    end;
+    Z.Open(Archive,zmRead);
+    Names := Z.FileNames;
+    LastPump := 0;
+    for I := 0 to High(Names) do
+    begin
+      if StopSuche then Break;
+      if (LastPump=0) or (GetTickCount64-LastPump>=50) then
+      begin
+        LastPump := GetTickCount64;
+        Anzeige := Archive+'\'+Prefix;
+        Form.Timer1.Enabled := True;
+        Application.ProcessMessages;
+        if StopSuche then Break;
+      end;
+      N := StringReplace(Names[I], '/', '\', [rfReplaceAll]);
+      IsDir := (N<>'') and (N[Length(N)]='\');
+      N := ExcludeTrailingPathDelimiter(N);
+      if not SafeEntry(N) then Continue;
+      H := Z.FileInfo[I];
+      Stamp := 0;
+      if H.ModifiedDateTime<>0 then
+        try Stamp := FileDateToDateTime(Integer(H.ModifiedDateTime)); except Stamp := 0; end;
+      Inc(SuchZaehler);
+      if IsDir then AddDir(N,Stamp)
+      else if not SeenFiles.ContainsKey(N) then
+      begin
+        SeenFiles.Add(N,0);
+        if MatchesEntry(N,False,Int64(H.UncompressedSize64),Stamp) then
+          if TextMatches(I,N) and not StopSuche then FileResults.Add(Archive+'\'+N);
+      end;
+    end;
+    // Implizite Verzeichnisse ohne eigenen ZIP-Eintrag ergänzen.
+    if not StopSuche then
+      for I := 0 to High(Names) do
+      begin
+        if (I mod 256)=0 then Application.ProcessMessages;
+        if StopSuche then Break;
+        N := ExcludeTrailingPathDelimiter(StringReplace(Names[I], '/', '\', [rfReplaceAll]));
+        if not SafeEntry(N) then Continue;
+        D := ExtractFileDir(N);
+        while D<>'' do
+        begin
+          AddDir(D,0);
+          D := ExtractFileDir(D);
+        end;
+      end;
+    Results.AddStrings(DirResults);
+    Results.AddStrings(FileResults);
+    Zaehler := DirResults.Count;
+  finally
+    Z.Free; Dirs.Free; SeenFiles.Free; DirResults.Free; FileResults.Free;
+    if TempRoot<>'' then
+      try TDirectory.Delete(TempRoot,True); except end;
+    Form.Timer1.Enabled := True;
+  end;
+end;
+
 procedure TSuche_Form.StartSearchButtonClick(Sender: TObject);
 var
-  Path, Mask: String;
+  Path, Mask, ZipArchive, ZipPrefix: String;
+  IsZip: Boolean;
   MinMaxFileSize: Int64;
   i: Integer;
 begin
@@ -4291,7 +4629,8 @@ begin
   Listbox1.Perform(LB_SETHORIZONTALEXTENT, 0, 0);
   MinMaxFileSize := 0;
 
-  if not System.SysUtils.DirectoryExists(SearchField.Text) then
+  IsZip := SearchZipPath(SearchField.Text, ZipArchive, ZipPrefix);
+  if not IsZip and not System.SysUtils.DirectoryExists(SearchField.Text) then
   begin
     MessageDlgCenter(
       'Suchpfad nicht gefunden!' + #13 + SearchField.Text,
@@ -4334,6 +4673,7 @@ begin
 
   Zaehler := 0;
   SuchZaehler := 0;
+  FZipResults := IsZip;
   FSearchResults.Clear;
   FSearchResultsLower.Clear;
   ResetResultSearchCache;
@@ -4509,6 +4849,15 @@ begin
             -AgeSizeEdit.Value
           );
 
+        if IsZip then
+        begin
+          try
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+          except
+            on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
+          end;
+        end
+        else
         GetFilesInDirectory_Age(
           Path,
           Mask,
@@ -4525,6 +4874,15 @@ begin
       else
       if DatumCheckBox.Checked or DateiCheckBox.Checked then
       begin
+        if IsZip then
+        begin
+          try
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+          except
+            on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
+          end;
+        end
+        else
         GetFilesInDirectory_DateSize(
           Path,
           Mask,
@@ -4540,6 +4898,15 @@ begin
       // -------------------------------------------------------
       else
       begin
+        if IsZip then
+        begin
+          try
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+          except
+            on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
+          end;
+        end
+        else
         GetFilesInDirectory(
           Path,
           Mask,
@@ -4744,6 +5111,7 @@ procedure TSuche_Form.ListBox1MouseDown(Sender: TObject; Button: TMouseButton;
 var
   s: String;
 begin
+  if FZipResults then Exit;
   if ListBox1.SelCount = 0 then
     Exit;
 
@@ -4769,6 +5137,7 @@ procedure TSuche_Form.ListBox1DblClick(Sender: TObject);
 var
   i: Integer;
   s: String;
+  ZipDir: Boolean;
 begin
   // Keine Auswahl → Hinweis
   if (ListBox1.SelCount = 0) or (ListBox1.Count = 0) then
@@ -4778,7 +5147,7 @@ begin
   end;
 
   // ALT + Linksklick → Datei direkt öffnen
-  if AltLeftDown then
+  if AltLeftDown and not FZipResults then
   begin
     s := FSearchResults[ListBox1.ItemIndex];
 
@@ -4809,6 +5178,7 @@ begin
   if s = '' then
     Exit;
 
+  ZipDir := FZipResults and (s[1]='[');
   // Klammern entfernen: [Pfad] → Pfad
   if (Length(s) > 0) and (s[1] = '[') then
     Delete(s, 1, 1);
@@ -4828,7 +5198,7 @@ begin
     // Direkt in das angeklickte Verzeichnis wechseln.
     // Dadurch nur EIN ChDir.
     // ----------------------------------------------------------
-    if DirectoryExists(s) then
+    if ZipDir or DirectoryExists(s) then
     begin
       FreePDF64_Form.LMDShellFolder1.ChDir(s);
 
@@ -4875,7 +5245,7 @@ begin
     // Direkt in das angeklickte Verzeichnis wechseln.
     // Dadurch nur EIN ChDir.
     // ----------------------------------------------------------
-    if DirectoryExists(s) then
+    if ZipDir or DirectoryExists(s) then
     begin
       FreePDF64_Form.LMDShellFolder2.ChDir(s);
 
