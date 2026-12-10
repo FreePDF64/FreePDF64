@@ -20,7 +20,7 @@ PDFs erstellen, bearbeiten, konvertieren und verwalten – alles in einer kosten
 
 **Lizenz:** Freeware – private und kommerzielle Nutzung kostenlos  
 **Betriebssystem:** Windows 10/11  
-**Aktuelle Version:** 8.2.3
+**Aktuelle Version:** 8.3.0
 
 ## ⭐ Die wichtigsten Funktionen auf einen Blick
 
@@ -30,6 +30,7 @@ PDFs erstellen, bearbeiten, konvertieren und verwalten – alles in einer kosten
 - **Konvertierung:** PDF-, PostScript- und Bilddateien in zahlreiche Ausgabeformate umwandeln.
 - **Sicherheit und Archivierung:** PDF-Verschlüsselung und Erstellung von PDF/A-Dokumenten.
 - **Automatisierung:** Neu eingehende Dateien per Verzeichnisüberwachung automatisch verarbeiten.
+- **ZIP-Integration:** FreePDF64 läßt sich mit seinen vielen Funktionen auch wie ein Dateimanager einsetzen.
 
 **[🖼️ Screenshots ansehen](#screenshots)**
 
