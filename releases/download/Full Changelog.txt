@@ -1,4 +1,4 @@
-10.12.2026 V8.3.0
+11.12.2026 V8.3.0
 Neu -> ZIP-Archive lassen sich direkt im Dateimanager öffnen und wie normale Verzeichnisse verwenden.
 Neu -> ZIP-Archive erstellen und entpacken über Alt+F5, Alt+F9 und das Kontextmenü.
 Neu -> Dateien, Verzeichnisse und Dateiinhalte innerhalb von ZIP-Archiven durchsuchen, einschließlich Unterverzeichnissen, Suchfiltern und Funktionstasten.
