@@ -2376,6 +2376,11 @@
         ShortCut = 16454
         OnClick = SearchBtnClick
       end
+      object Schnellsuche1: TMenuItem
+        Caption = 'Schnellsuche...'
+        ShortCut = 24646
+        OnClick = Schnellsuche1Click
+      end
       object SuchemitAltF71: TMenuItem
         Caption = 'Suchen mit Alt+F7'
         ShortCut = 32886

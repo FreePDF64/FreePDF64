@@ -345,12 +345,6 @@ begin
    Close;
 end;
 
-// Pfad von %APPDATA%
-function GetAppDataPath: string;
-begin
-  Result := TPath.GetHomePath;
-end;
-
 procedure TFreePDF64_Notify.TimerPDFUeberwachungTimer(Sender: TObject);
 var
   DateiPfad: string;

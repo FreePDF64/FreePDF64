@@ -549,32 +549,34 @@ begin
   try
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.ini';
     IniDat := TIniFile.Create(IniFile);
-    // Alte Verlaufsschluessel loeschen, damit entfernte Eintraege
-    // nach einem Neustart nicht wieder erscheinen.
-    LoescheAlteSuchverlaufsSchluessel(IniDat);
-    // Speichere beim Beenden des Programmes in die 'FreePDF64.ini'
-    with IniDat do
-      // Verlauf Suche-Form schreiben.
-      IniDat.EraseSection('Suche');
-      if SearchField.Items.Count > 0 then
-        for i := 0 to SearchField.Items.Count - 1 do
-          IniDat.WriteString('Search', 'SearchField' + IntToStr(i), SearchField.Items[i]);
+    try
+      // Alte Verlaufsschluessel loeschen, damit entfernte Eintraege
+      // nach einem Neustart nicht wieder erscheinen.
+      LoescheAlteSuchverlaufsSchluessel(IniDat);
+      // Speichere beim Beenden des Programmes in die 'FreePDF64.ini'
+      with IniDat do
+        // Verlauf Suche-Form schreiben.
+        IniDat.EraseSection('Suche');
+        if SearchField.Items.Count > 0 then
+          for i := 0 to SearchField.Items.Count - 1 do
+            IniDat.WriteString('Search', 'SearchField' + IntToStr(i), SearchField.Items[i]);
 
-      if FileField.Items.Count > 0 then
-        for i := 0 to FileField.Items.Count - 1 do
-          IniDat.WriteString('Search', 'FileField' + IntToStr(i), FileField.Items[i]);
+        if FileField.Items.Count > 0 then
+          for i := 0 to FileField.Items.Count - 1 do
+            IniDat.WriteString('Search', 'FileField' + IntToStr(i), FileField.Items[i]);
 
-      // Textsuche schreiben.
-      if TextCB.Items.Count > 0 then
-      for i := 0 to TextCB.Items.Count - 1 do
-        IniDat.WriteString('Search', 'Textsearch' + IntToStr(i), TextCB.Items[i]);
+        // Textsuche schreiben.
+        if TextCB.Items.Count > 0 then
+        for i := 0 to TextCB.Items.Count - 1 do
+          IniDat.WriteString('Search', 'Textsearch' + IntToStr(i), TextCB.Items[i]);
 
-    IniDat.WriteInteger('Search', 'Top',    Suche_Form.Top);
-    IniDat.WriteInteger('Search', 'Left',   Suche_Form.Left);
-    IniDat.WriteInteger('Search', 'Height', Suche_Form.Height);
-    IniDat.WriteInteger('Search', 'Width',  Suche_Form.Width);
-    // Speicher wird wieder freigeben
-    IniDat.Free;
+      IniDat.WriteInteger('Search', 'Top',    Suche_Form.Top);
+      IniDat.WriteInteger('Search', 'Left',   Suche_Form.Left);
+      IniDat.WriteInteger('Search', 'Height', Suche_Form.Height);
+      IniDat.WriteInteger('Search', 'Width',  Suche_Form.Width);
+    finally
+      IniDat.Free;
+    end;
   except
     Showmessage('Fehler festgestellt!');
   end;
@@ -586,23 +588,6 @@ end;
 procedure TSuche_Form.Bewegen1Click(Sender: TObject);
 begin
   Btn_3.Click;
-end;
-
-procedure CenterDialogOverForm(DialogHandle: HWND; Owner: TForm);
-var
-  RDlg, ROwner: TRect;
-  X, Y: Integer;
-begin
-  if (DialogHandle = 0) or (Owner = nil) then Exit;
-
-  GetWindowRect(DialogHandle, RDlg);
-  GetWindowRect(Owner.Handle, ROwner);
-
-  X := ROwner.Left + ((ROwner.Right - ROwner.Left) div 2) - ((RDlg.Right - RDlg.Left) div 2);
-  Y := ROwner.Top  + ((ROwner.Bottom - ROwner.Top) div 2) - ((RDlg.Bottom - RDlg.Top) div 2);
-
-  SetWindowPos(DialogHandle, 0, X, Y, 0, 0,
-    SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE);
 end;
 
 function BrowseHookProc(nCode: Integer; wParam: WPARAM; lParam: LPARAM): LRESULT; stdcall;
@@ -2066,19 +2051,6 @@ begin
   end;
 end;
 
-// Anzeigen des Änderungsdatums und Änderungsuhrzeit einer Datei
-function DateSizeOfFile(FileName: String): String;
-var
-  Rec: TSearchRec;
-begin
-  if FindFirst(FileName, faAnyFile and not faDirectory, Rec) = 0 then
-  begin
-    FindClose(Rec);
-    Result := DateTimeToStr(Rec.TimeStamp);
-  end else
-    Result := '';
-end;
-
 // Suchefenster-Inhalt speichern in neue Textdatei...
 procedure TSuche_Form.SuchergebnisBtnClick(Sender: TObject);
 var
@@ -2680,14 +2652,6 @@ begin
   // =========================================================
   StatusBar1.Panels[0].Text := StatusText;
 
-end;
-
-function StrAlloc1(Size: Cardinal): PAnsiChar;
-begin
-  Inc(Size, SizeOf(Cardinal));        // Die Größe des zu reservierenden Platzes um 4 Bytes erhöhen
-  GetMem(Result, Size);               // Speicher reservieren .. soviel wie der String lang ist + 4 Bytes um die Länges des Strings zu speichern
-  Cardinal(Pointer(Result)^) := Size; // Die Größe des Speicherplatzes am Anfang des reservierten Platzes speichern
-  Inc(Result, SizeOf(Cardinal));      // Den Pointer (PChar) hinter die Größenangabe verschieben
 end;
 
 // PDF-Text aus pdftotext.exe extrahieren und den Suchbegriff darin suchen.
@@ -3299,10 +3263,12 @@ begin
   LastStatusUpdate := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := TStringList.Create;
-  FileResults := TStringList.Create;
+  DirectoryResults := nil;
+  FileResults := nil;
 
   try
+    DirectoryResults := TStringList.Create;
+    FileResults := TStringList.Create;
     FileResults.CaseSensitive := False;
     FileResults.Sorted := True;
     FileResults.Duplicates := dupIgnore;
@@ -3327,11 +3293,6 @@ begin
   finally
     DirectoryResults.Free;
     FileResults.Free;
-
-    // Erst nach Freigabe der temporären Suchlisten
-    // nicht mehr benötigte Speicherseiten aus dem
-    // Working Set entfernen.
-    EmptyWorkingSet(GetCurrentProcess);
   end;
 end;
 
@@ -3883,10 +3844,12 @@ begin
   LastStatusUpdate := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := TStringList.Create;
-  FileResults := TStringList.Create;
+  DirectoryResults := nil;
+  FileResults := nil;
 
   try
+    DirectoryResults := TStringList.Create;
+    FileResults := TStringList.Create;
     FileResults.CaseSensitive := False;
     FileResults.Sorted := True;
     FileResults.Duplicates := dupIgnore;
@@ -3910,11 +3873,6 @@ begin
   finally
     DirectoryResults.Free;
     FileResults.Free;
-
-    // Erst nach Freigabe der temporären Suchlisten
-    // nicht mehr benötigte Speicherseiten aus dem
-    // Working Set entfernen.
-    EmptyWorkingSet(GetCurrentProcess);
   end;
 end;
 
@@ -4395,10 +4353,12 @@ begin
   LastStatusUpdate := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := TStringList.Create;
-  FileResults := TStringList.Create;
+  DirectoryResults := nil;
+  FileResults := nil;
 
   try
+    DirectoryResults := TStringList.Create;
+    FileResults := TStringList.Create;
     FileResults.CaseSensitive := False;
     FileResults.Sorted := True;
     FileResults.Duplicates := dupIgnore;
@@ -4424,11 +4384,6 @@ begin
   finally
     DirectoryResults.Free;
     FileResults.Free;
-
-    // Erst nach Freigabe der temporären Suchlisten
-    // nicht mehr benötigte Speicherseiten aus dem
-    // Working Set entfernen.
-    EmptyWorkingSet(GetCurrentProcess);
   end;
 end;
 
@@ -4538,13 +4493,15 @@ var
   end;
 
 begin
-  Z := TZipFile.Create;
-  Dirs := TDictionary<string,Byte>.Create;
-  SeenFiles := TDictionary<string,Byte>.Create;
-  DirResults := TStringList.Create;
-  FileResults := TStringList.Create;
+  Z := nil; Dirs := nil; SeenFiles := nil;
+  DirResults := nil; FileResults := nil;
   TempRoot := '';
   try
+    Z := TZipFile.Create;
+    Dirs := TDictionary<string,Byte>.Create;
+    SeenFiles := TDictionary<string,Byte>.Create;
+    DirResults := TStringList.Create;
+    FileResults := TStringList.Create;
     Patterns := SplitString(Mask,'|');
     if Form.TextCB.Text<>'' then
     begin

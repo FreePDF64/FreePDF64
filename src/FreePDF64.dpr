@@ -79,6 +79,8 @@ end;
 
 var
   hMutex: THandle;
+  PreviousProcess: THandle;
+  PreviousPID: Integer;
   MutexName: string;
   ForceMainMode: Boolean;
   PDFDatei: string;
@@ -131,9 +133,37 @@ begin
       Halt(0);
     end;
 
+  // Beim administrativen Neustart zuerst das Ende der alten Instanz abwarten.
+  if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
+  begin
+    if not TryStrToInt(ParamStr(3), PreviousPID) or (PreviousPID <= 0) then Halt(1);
+    PreviousProcess := OpenProcess(SYNCHRONIZE, False, DWORD(PreviousPID));
+    if PreviousProcess <> 0 then
+    begin
+      try
+        if WaitForSingleObject(PreviousProcess, 60000) <> WAIT_OBJECT_0 then
+        begin
+          MessageBox(0, 'Die bisherige FreePDF64-Instanz wurde nicht beendet.',
+            'FreePDF64', MB_ICONWARNING or MB_OK);
+          Halt(1);
+        end;
+      finally
+        CloseHandle(PreviousProcess);
+      end;
+    end;
+  end;
+
   begin
     MutexName := 'Local\FreePDF64_MainProgram_SingleInstance_v2';
     hMutex := CreateMutex(nil, True, PChar(MutexName));
+    if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
+      for I := 1 to 600 do
+      begin
+        if (hMutex <> 0) and (GetLastError <> ERROR_ALREADY_EXISTS) then Break;
+        if hMutex <> 0 then CloseHandle(hMutex);
+        Sleep(100);
+        hMutex := CreateMutex(nil, True, PChar(MutexName));
+      end;
     if hMutex = 0 then
     begin
       MessageBox(0, 'Die Instanzpruefung konnte nicht initialisiert werden.',
@@ -179,7 +209,6 @@ begin
   Application.CreateForm(TFavoriten2_Form, Favoriten2_Form);
   Application.CreateForm(TWasserzeichen_Form, Wasserzeichen_Form);
   Application.CreateForm(TZusatz_Form, Zusatz_Form);
-  Application.CreateForm(TSplashscreen_Form, Splashscreen_Form);
   Application.CreateForm(TDateianlage_Form, Dateianlage_Form);
   Application.CreateForm(TStatus_Form, Status_Form);
   Application.CreateForm(TSuche_Form, Suche_Form);
@@ -187,6 +216,18 @@ begin
   Application.CreateForm(TSuche_Info, Suche_Info);
 
   try
+    // Splashscreen nur bei aktivierter Option einmalig erzeugen und anzeigen.
+    // Er wird bewusst nicht mehr automatisch mit den anderen Formularen erzeugt.
+    if FreePDF64_Form.Splash1.Checked then
+    begin
+      Splashscreen_Form := TSplashscreen_Form.Create(Application);
+      try
+        Splashscreen_Form.Position := poScreenCenter;
+        Splashscreen_Form.ShowModal;
+      finally
+        FreeAndNil(Splashscreen_Form);
+      end;
+    end;
     Application.Run;
   finally
     Application.OnException := nil;
