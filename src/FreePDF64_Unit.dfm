@@ -1182,7 +1182,6 @@
         TabOrder = 0
         OnChange = LMDShellList2Change
         OnClick = LMDShellList2Click
-        OnColumnClick = LMDShellList2ColumnClick
         OnEditing = ShellListEditing
         OnEnter = LMDShellList2Enter
         OnKeyDown = LMDShellList2KeyDown
@@ -1608,7 +1607,6 @@
       TabOrder = 0
       OnChange = LMDShellList1Change
       OnClick = LMDShellList1Click
-      OnColumnClick = LMDShellList1ColumnClick
       OnDblClick = LMDShellList1DblClick
       OnEditing = ShellListEditing
       OnEnter = LMDShellList1Enter

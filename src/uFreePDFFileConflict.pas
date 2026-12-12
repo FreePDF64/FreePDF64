@@ -1,6 +1,6 @@
 ﻿unit uFreePDFFileConflict;
 interface
-uses Vcl.Forms, System.Classes;
+uses Vcl.Forms, System.Classes, System.SysUtils;
 procedure BeginTransferDiagnosis;
 procedure EndTransferDiagnosis;
 procedure TransferDiagnosisMark(const Msg: string);
@@ -10,6 +10,9 @@ procedure EndSearchShellGuard;
 function SearchShellGuardActive: Boolean;
 function DeferSearchShellMessage(AMessage: Cardinal): Boolean;
 type TTransferPrepare = reference to function(const Source: string): string;
+procedure RunArchiveProgress(AOwner: TForm; const Action: string; const Work: TProc);
+procedure ReportArchiveProgress(const Name: string; Index, Total: Integer);
+procedure ReportArchiveFileProgress(const Name: string; BytesRead, FileSize: Int64);
 function TransferPreparationCancelled: Boolean;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
@@ -19,17 +22,18 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean);
 implementation
-uses Winapi.Windows, Winapi.ShellAPI, System.SysUtils,
+uses Winapi.Windows, Winapi.ShellAPI, System.Math,
   Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
   TTransferProgress = class(TForm)
   public
-    Bar: TProgressBar;
-    Info: TLabel;
+    Bar, TotalBar: TProgressBar;
+    Info, TotalInfo: TLabel;
     Timer: TTimer;
     Worker: TThread;
     StopFlag, FinishedFlag, ItemPercent, ItemIndex: Integer;
     Total: Integer;
+    ArchiveMode: Boolean;
     Paths: TStrings;
     WorkerLog, UILog: TFileStream;
     LastUITrace: UInt64;
@@ -219,7 +223,7 @@ begin
 end;
 
 procedure TTransferProgress.Tick(Sender: TObject);
-var I, P, NewPosition: Integer; F, NewCaption: string; IsDir: Boolean;
+var I, P, NewPosition, TotalPosition: Integer; F, NewCaption: string; IsDir: Boolean;
 begin
   if GetTickCount64 - LastUITrace >= 1000 then
   begin
@@ -229,7 +233,6 @@ begin
   if (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
     (WaitForSingleObject(Worker.Handle, 0) = WAIT_OBJECT_0) then
   begin Timer.Enabled := False; ModalResult := mrOk; Exit; end;
-  // Die Oberfläche darf niemals auf den Kopierthread warten.
   if not System.TMonitor.TryEnter(Self) then Exit;
   try
     I := InterlockedCompareExchange(ItemIndex, 0, 0);
@@ -237,19 +240,35 @@ begin
     IsDir := DirectoryMode;
     P := InterlockedCompareExchange(ItemPercent, 0, 0);
   finally System.TMonitor.Exit(Self); end;
-  if (Total <= 0) or (I >= Total) then Exit;
-  if IsDir then
+
+  if ArchiveMode then
   begin
-    if Bar.Style <> pbstMarquee then Bar.Style := pbstMarquee;
-    NewCaption := Format('%d / %d: %s (%d %%)', [I + 1, Total, ExtractFileName(F), P]);
-  end
-  else
-  begin
-    if Bar.Style <> pbstNormal then Bar.Style := pbstNormal;
-    NewPosition := Trunc((I + P / 100.0) * 1000 / Total);
-    if Bar.Position <> NewPosition then Bar.Position := NewPosition;
-    NewCaption := Format('%d / %d: %s', [I + 1, Total, ExtractFileName(F)]);
+    P := EnsureRange(P, 0, 100);
+    if Bar.Position <> P * 10 then Bar.Position := P * 10;
+    if Total > 0 then
+    begin
+      TotalPosition := EnsureRange(Trunc(Int64(I) * 1000 / Total), 0, 1000);
+      if TotalBar.Position <> TotalPosition then TotalBar.Position := TotalPosition;
+      TotalInfo.Caption := Format('Einträge: %d von %d', [Min(I, Total), Total]);
+    end
+    else
+    begin
+      TotalBar.Position := 0;
+      TotalInfo.Caption := 'Einträge werden vorbereitet ...';
+    end;
+    if InterlockedCompareExchange(StopFlag, 0, 0) = 0 then
+      Info.Caption := F;
+    Exit;
   end;
+
+  if (Total <= 0) then Exit;
+  if IsDir then P := 0;
+  P := EnsureRange(P, 0, 100);
+  if Bar.Position <> P * 10 then Bar.Position := P * 10;
+  NewPosition := EnsureRange(Trunc((I + P / 100.0) * 1000 / Total), 0, 1000);
+  if TotalBar.Position <> NewPosition then TotalBar.Position := NewPosition;
+  TotalInfo.Caption := Format('Dateien: %d von %d', [Min(I + Ord(P = 100), Total), Total]);
+  NewCaption := Format('%d / %d: %s', [I + 1, Total, ExtractFileName(F)]);
   if (InterlockedCompareExchange(StopFlag, 0, 0) = 0) and
     (Info.Caption <> NewCaption) then Info.Caption := NewCaption;
 end;
@@ -280,10 +299,10 @@ begin
       begin
         Src := IncludeTrailingPathDelimiter(ASource) + R.Name;
         Dst := IncludeTrailingPathDelimiter(ADest) + R.Name;
-        ActiveProgress.SetCurrent(Src, True);
         Attr := GetFileAttributes(PChar(Src));
         if Attr = INVALID_FILE_ATTRIBUTES then Exit(GetLastError);
         if (Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then Exit(ERROR_NOT_SUPPORTED);
+        ActiveProgress.SetCurrent(Src, (Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0);
         if (Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
           Result := TransferDirectory(Src, Dst, AMove)
         else
@@ -297,7 +316,7 @@ begin
       end;
       Code := FindNext(R);
     until Code <> 0;
-  finally FindClose(R); end;
+  finally System.SysUtils.FindClose(R); end;
   if (Code <> ERROR_NO_MORE_FILES) and (Code <> ERROR_FILE_NOT_FOUND) then Exit(Code);
   if AMove and not RemoveDirectory(PChar(ASource)) then Exit(GetLastError);
   Result := 0;
@@ -493,7 +512,7 @@ var
       if (R.Attr and faDirectory) <> 0 then Info := 'Verzeichnis'
       else Info := FormatFloat('#,##0', R.Size) + ' Bytes';
       Info := Info + '  |  ' + DateTimeToStr(R.TimeStamp);
-    finally FindClose(R); end;
+    finally System.SysUtils.FindClose(R); end;
     L := TLabel.Create(D); L.Parent := G; L.Left := S(12); L.Top := S(56);
     L.Caption := Info;
   end;
@@ -697,21 +716,74 @@ begin
       Break;
     until False;
 end;
+procedure BuildProgressControls(D: TTransferProgress; AOwner: TForm; const Action: string;
+  PPI: Integer);
+var B: TButton;
+  function S(V: Integer): Integer;
+  begin Result := MulDiv(V, PPI, 96); end;
+begin
+  D.Caption := Action;
+  D.BorderStyle := bsDialog;
+  D.Position := poOwnerFormCenter;
+  D.PopupMode := pmExplicit;
+  D.PopupParent := AOwner;
+  D.HandleNeeded;
+  D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
+  D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+  D.ClientWidth := S(520);
+  D.ClientHeight := S(194);
+
+  D.Info := TLabel.Create(D);
+  D.Info.Parent := D;
+  D.Info.AutoSize := False;
+  D.Info.SetBounds(S(16), S(14), S(488), S(22));
+  D.Info.Caption := 'Vorbereitung ...';
+
+  D.Bar := TProgressBar.Create(D);
+  D.Bar.Parent := D;
+  D.Bar.SetBounds(S(16), S(39), S(488), S(18));
+  D.Bar.Min := 0;
+  D.Bar.Max := 1000;
+  D.Bar.Position := 0;
+
+  D.TotalInfo := TLabel.Create(D);
+  D.TotalInfo.Parent := D;
+  D.TotalInfo.AutoSize := False;
+  D.TotalInfo.SetBounds(S(16), S(68), S(488), S(20));
+  D.TotalInfo.Caption := 'Gesamtfortschritt';
+
+  D.TotalBar := TProgressBar.Create(D);
+  D.TotalBar.Parent := D;
+  D.TotalBar.SetBounds(S(16), S(91), S(488), S(18));
+  D.TotalBar.Min := 0;
+  D.TotalBar.Max := 1000;
+  D.TotalBar.Position := 0;
+
+  B := TButton.Create(D);
+  B.Parent := D;
+  B.Caption := 'Abbruch';
+  B.SetBounds(S(360), S(145), S(144), S(30));
+  B.Cancel := True;
+  B.OnClick := D.StopClick;
+  D.OnCloseQuery := D.CheckClose;
+  D.Timer := TTimer.Create(D);
+  D.Timer.Interval := 120;
+  D.Timer.OnTimer := D.Tick;
+end;
+
+
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
   out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
   const Prepare: TTransferPrepare);
 var
   D: TTransferProgress;
-  B: TButton;
   PPI: Integer;
   DC, CC, FC: Integer;
   C: Boolean;
   Results: TArray<Boolean>;
   Destination, Action, Failure: string;
   Snapshot: TStringList;
-  function S(V: Integer): Integer;
-  begin Result := MulDiv(V, PPI, 96); end;
 begin
   DC := 0; CC := 0; FC := 0; C := False;
   Destination := Dest; Action := ActionName;
@@ -725,20 +797,8 @@ begin
     Snapshot.Assign(Paths);
     Trace(D.UILog, 'Transfer BEGIN');
     D.Paths := Snapshot; D.Total := Snapshot.Count;
-    D.Caption := ActionName; D.BorderStyle := bsDialog;
-    D.Position := poOwnerFormCenter; D.PopupMode := pmExplicit; D.PopupParent := AOwner;
     D.HandleNeeded; PPI := D.CurrentPPI; if PPI <= 0 then PPI := 96;
-    D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-    D.Font.Height := MulDiv(D.Font.Height, PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
-    D.ClientWidth := S(520); D.ClientHeight := S(140);
-    D.Info := TLabel.Create(D); D.Info.Parent := D; D.Info.AutoSize := False;
-    D.Info.SetBounds(S(16), S(16), S(488), S(24)); D.Info.Caption := 'Vorbereitung ...';
-    D.Bar := TProgressBar.Create(D); D.Bar.Parent := D;
-    D.Bar.SetBounds(S(16), S(48), S(488), S(22)); D.Bar.Max := 1000;
-    B := TButton.Create(D); B.Parent := D; B.Caption := 'Abbruch';
-    B.SetBounds(S(360), S(92), S(144), S(28)); B.Cancel := True; B.OnClick := D.StopClick;
-    D.OnCloseQuery := D.CheckClose;
-    D.Timer := TTimer.Create(D); D.Timer.Interval := 150; D.Timer.OnTimer := D.Tick;
+    BuildProgressControls(D, AOwner, ActionName, PPI);
     D.Worker := TThread.CreateAnonymousThread(procedure
       var I, BeforeDone: Integer; SA, SC, RA, M: Boolean; Source: string;
       begin
@@ -819,4 +879,94 @@ begin
     EndTransferDiagnosis;
   end;
 end;
+
+procedure ReportArchiveProgress(const Name: string; Index, Total: Integer);
+var D: TTransferProgress;
+begin
+  D := ActiveProgress;
+  if (D = nil) or not D.ArchiveMode then Exit;
+  if TransferPreparationCancelled then Abort;
+  System.TMonitor.Enter(D);
+  try
+    if (Name <> '') and SameText(Name, D.CurrentFile) and (Index > D.ItemIndex) then
+      D.ItemPercent := 100
+    else
+      D.ItemPercent := 0;
+    D.CurrentFile := Name;
+    D.Total := Total;
+    D.ItemIndex := Index;
+    D.DirectoryMode := False;
+  finally System.TMonitor.Exit(D); end;
+end;
+
+procedure ReportArchiveFileProgress(const Name: string; BytesRead, FileSize: Int64);
+var D: TTransferProgress; P: Integer;
+begin
+  D := ActiveProgress;
+  if (D = nil) or not D.ArchiveMode then Exit;
+  if TransferPreparationCancelled then Abort;
+  if FileSize > 0 then P := EnsureRange(Trunc(BytesRead * 100.0 / FileSize), 0, 100)
+  else P := 100;
+  System.TMonitor.Enter(D);
+  try
+    if SameText(Name, D.CurrentFile) then D.ItemPercent := P;
+  finally System.TMonitor.Exit(D); end;
+end;
+
+procedure RunArchiveProgress(AOwner: TForm; const Action: string; const Work: TProc);
+var D: TTransferProgress; PPI: Integer;
+  Failure: string; Cancelled: Boolean;
+begin
+  D := TTransferProgress.CreateNew(AOwner);
+  Cancelled := False;
+  Inc(TransferUIDepth);
+  try
+    D.ArchiveMode := True;
+    D.DirectoryMode := False;
+    D.CurrentFile := 'Vorbereitung ...';
+    D.HandleNeeded; PPI := D.CurrentPPI; if PPI <= 0 then PPI := 96;
+    BuildProgressControls(D, AOwner, Action, PPI);
+    D.Worker := TThread.CreateAnonymousThread(procedure
+      begin
+        ActiveProgress := D;
+        try
+          try
+            Work();
+          except
+            on E: EAbort do Cancelled := True;
+            on E: Exception do Failure := E.Message;
+          end;
+        finally
+          ActiveProgress := nil;
+          InterlockedExchange(D.FinishedFlag, 1);
+        end;
+      end);
+    D.Worker.FreeOnTerminate := False;
+    try
+      if FreePDF64_Form.LMDShellList1.HandleAllocated then D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
+      if FreePDF64_Form.LMDShellList2.HandleAllocated then D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+      D.PreviousOnMessage := Application.OnMessage;
+      Application.OnMessage := D.ObserveMessage;
+      try
+        D.Worker.Start;
+        D.ShowModal;
+        D.CollectShellMessages;
+      finally Application.OnMessage := D.PreviousOnMessage; end;
+    finally
+      InterlockedExchange(D.StopFlag, 1);
+      D.Worker.WaitFor;
+      D.Timer.Enabled := False;
+      D.Worker.Free;
+    end;
+    D.FinishDeferredShell;
+    if Failure <> '' then raise Exception.Create(Failure);
+    if Cancelled then Abort;
+  finally
+    D.Free;
+    Dec(TransferUIDepth);
+    if not TransferUIActive and Assigned(FreePDF64_Form) then
+      PostMessage(FreePDF64_Form.Handle, WM_APP + 175, 0, 0);
+  end;
+end;
+
 end.
