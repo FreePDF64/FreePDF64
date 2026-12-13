@@ -529,7 +529,9 @@ var
     end;
     B.ModalResult := Code; B.Enabled := Enabled;
     B.Cancel := Code = mrCancel;
-    if Code = mrIgnore then begin B.Default := True; D.ActiveControl := B; end;
+    if ((Code = mrYes) and ACanReplace) or
+       ((Code = mrIgnore) and not ACanReplace) then
+    begin B.Default := True; D.ActiveControl := B; end;
   end;
 begin
   D := TForm.CreateNew(AOwner);
