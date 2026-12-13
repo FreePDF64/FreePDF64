@@ -1131,7 +1131,7 @@
         FileFilter = '*.*'
         Filtered = True
         Folder = LMDShellFolder2
-        Options = [loShowFolders, loShowNonFolders, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
+        Options = [loShowFolders, loShowNonFolders, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
         ShowCheckBoxes = False
         SortDirection = sdAscending
         ViewStyle = vsReport
@@ -1171,8 +1171,8 @@
         Color = 16777214
         Font.Charset = ANSI_CHARSET
         Font.Color = clWindowText
-        Font.Height = -30
-        Font.Name = 'Segoe UI'
+        Font.Height = -33
+        Font.Name = 'Aptos Display'
         Font.Style = []
         HideSelection = False
         MultiSelect = True
@@ -1556,7 +1556,7 @@
       FileFilter = '*.*'
       Filtered = True
       Folder = LMDShellFolder1
-      Options = [loShowFolders, loShowNonFolders, loAllowDrag, loAllowDrop, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
+      Options = [loShowFolders, loShowNonFolders, loColorCompressed, loExtendedMenu, loShellMenu, loSortTypeByExt, loUseSuppressFolderNavigation]
       ShowCheckBoxes = False
       SortDirection = sdAscending
       ViewStyle = vsReport
@@ -1596,8 +1596,8 @@
       Color = 16777214
       Font.Charset = ANSI_CHARSET
       Font.Color = clWindowText
-      Font.Height = -30
-      Font.Name = 'Segoe UI'
+      Font.Height = -33
+      Font.Name = 'Aptos Display'
       Font.Style = []
       HideSelection = False
       MultiSelect = True

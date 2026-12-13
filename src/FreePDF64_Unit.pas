@@ -712,6 +712,11 @@ type
       FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
       FStatusUpdateSides: Integer;
       FActiveListSide: Integer;
+      FExplorerDropHandles: array[1..2] of HWND;
+      FExplorerDropPaths: TStringList;
+      FExplorerDropDest: string;
+      FExplorerDropMove: Boolean;
+      FExplorerOle: Boolean;
       FStartupActiveListSide: Integer;
       FParentFailed: Boolean;
       FFolderSortPending1, FFolderSortPending2: Boolean;
@@ -727,12 +732,24 @@ type
       FZipMetaPath: array[1..2] of string;
       FDirectorySizeGeneration1, FDirectorySizeGeneration2: UInt64;
       FDirectorySizePath1, FDirectorySizePath2: string;
+      procedure InitExplorerDrop;
+      procedure DoneExplorerDrop;
+      procedure WMExplorerDrop(var Msg: TMessage); message WM_APP + 177;
       procedure ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
       procedure ZipExitRequest(Sender: TObject);
       procedure ZipPathChanged(Sender: TObject);
       procedure ZipClosePane(ASide: Integer; Navigate: Boolean);
+      procedure SaveZipColumnWidths(ASide: Integer);
+      procedure LoadZipColumnWidths(ASide: Integer);
       procedure ZipTestGuard;
       procedure ZipPreviewCommand(EditMode: Boolean);
+      function TransferDragSide(AControl: TObject): Integer;
+      function TransferDragTarget(Sender, Source: TObject; X, Y: Integer): string;
+      procedure TransferDragMouseDown(Sender: TObject; Button: TMouseButton;
+        Shift: TShiftState; X, Y: Integer);
+      procedure TransferDragOver(Sender, Source: TObject; X, Y: Integer;
+        State: TDragState; var Accept: Boolean);
+      procedure TransferDragDrop(Sender, Source: TObject; X, Y: Integer);
       procedure ZipCopyOut(AMove: Boolean = False);
       procedure ZipCopyIn(AMove: Boolean);
       procedure ZipModify(CreateFolder: Boolean);
@@ -877,6 +894,24 @@ var
 
 type
   TDriveTreeAccess = class(TLMDShellTree);
+  TShellListDragAccess = class(TLMDShellList);
+  TExplorerDropTarget = class(TInterfacedObject, IDropTarget)
+  private
+    FOwner: TFreePDF64_Form;
+    FSide: Integer;
+    FHasFiles: Boolean;
+    function TargetPath(const Pt: TPoint): string;
+    function AllowedEffect(Keys, Effects: Longint; const Pt: TPoint): Longint;
+  public
+    constructor Create(AOwner: TFreePDF64_Form; ASide: Integer);
+    function DragEnter(const dataObj: IDataObject; grfKeyState: Longint;
+      pt: TPoint; var dwEffect: Longint): HResult; stdcall;
+    function DragOver(grfKeyState: Longint; pt: TPoint;
+      var dwEffect: Longint): HResult; stdcall;
+    function DragLeave: HResult; stdcall;
+    function Drop(const dataObj: IDataObject; grfKeyState: Longint;
+      pt: TPoint; var dwEffect: Longint): HResult; stdcall;
+  end;
 
   TDriveChoiceForm = class(TForm)
   public
@@ -2560,8 +2595,11 @@ var
   IniFile: String;
   I: Integer;
 begin
+  DoneExplorerDrop;
   QuickClose(False);
   FreeAndNil(FZipKeyEvents);
+  SaveZipColumnWidths(1);
+  SaveZipColumnWidths(2);
   FreeAndNil(FZipViews[1]);
   FreeAndNil(FZipViews[2]);
   FreeAndNil(FZipDisabledControls);
@@ -3347,7 +3385,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '12.12.2026';
+  Datum := '13.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -7172,7 +7210,8 @@ begin
 end;
 
 function ConfirmFileTransfer(AList: TLMDShellList;
-  ASource, ADest: TLMDShellFolder; const AAction: string): Boolean;
+  ASource, ADest: TLMDShellFolder; const AAction: string;
+  const ATargetPath: string = ''): Boolean;
 var
   Dlg: TForm;
   Footer: TPanel;
@@ -7253,7 +7292,8 @@ begin
     AddLabel('Quellverzeichnis:', 48, 18, False);
     AddPath(ASource.ActiveFolder.PathName, 67);
     AddLabel('Zielverzeichnis:', 96, 18, False);
-    AddPath(ADest.ActiveFolder.PathName, 115);
+    if ATargetPath <> '' then AddPath(ATargetPath, 115)
+    else AddPath(ADest.ActiveFolder.PathName, 115);
     AddLabel(Summary, 146, 54, False);
 
     Footer := TPanel.Create(Dlg);
@@ -7601,7 +7641,7 @@ begin
 end;
 
 procedure TransferMainSelection(AOwner: TForm; AList, ATargetList: TLMDShellList;
-  ADest: TLMDShellFolder; AMove: Boolean);
+  ADest: TLMDShellFolder; AMove: Boolean; const ATargetPath: string = '');
 var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
   SkipAll, SkipConflicts, ReplaceAll, Cancelled, Moved: Boolean;
   Dest, ActionName, ZipRoot: string;
@@ -7617,7 +7657,8 @@ var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
   State: TLVItem;
 begin
   if not Assigned(ADest.ActiveFolder) then Exit;
-  Dest := IncludeTrailingPathDelimiter(ADest.ActiveFolder.PathName);
+  if ATargetPath <> '' then Dest := IncludeTrailingPathDelimiter(ATargetPath)
+  else Dest := IncludeTrailingPathDelimiter(ADest.ActiveFolder.PathName);
   ZipSource := ZipFolder(AList);
   ZipRoot := '';
   ZipReader := nil;
@@ -8705,12 +8746,61 @@ begin
   if (Msg.WParam = 1) or (Msg.WParam = 2) then ZipClosePane(Integer(Msg.WParam), True);
 end;
 
+procedure TFreePDF64_Form.SaveZipColumnWidths(ASide: Integer);
+var Ini: TIniFile; V: TListView; I, PPI: Integer; Section: string;
+begin
+  if not (ASide in [1, 2]) then Exit;
+  if not Assigned(FZipViews[ASide]) then Exit;
+  if FZipViews[ASide].ArchivePath = '' then Exit;
+  if FindCmdLineSwitch('viewer-independent', ['-'], True) or
+     FindCmdLineSwitch('viewer-empty', ['-'], True) then Exit;
+  V := FZipViews[ASide].ListView;
+  PPI := V.CurrentPPI;
+  if (PPI <= 0) or (V.Columns.Count < 4) then Exit;
+  Section := 'ZIP Columns ' + IntToStr(ASide);
+  try
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      for I := 0 to 3 do
+        Ini.WriteInteger(Section, 'Width' + IntToStr(I),
+          MulDiv(V.Columns[I].Width, 96, PPI));
+    finally Ini.Free; end;
+  except
+    // Ein Schreibfehler darf das Schliessen des ZIP-Fensters nicht verhindern.
+  end;
+end;
+
+procedure TFreePDF64_Form.LoadZipColumnWidths(ASide: Integer);
+var Ini: TIniFile; V: TListView; I, W, PPI: Integer; Section: string;
+begin
+  if not (ASide in [1, 2]) then Exit;
+  if not Assigned(FZipViews[ASide]) then Exit;
+  V := FZipViews[ASide].ListView;
+  PPI := V.CurrentPPI;
+  if (PPI <= 0) or (V.Columns.Count < 4) then Exit;
+  Section := 'ZIP Columns ' + IntToStr(ASide);
+  try
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      for I := 0 to 3 do
+      begin
+        W := Ini.ReadInteger(Section, 'Width' + IntToStr(I), -1);
+        if (W >= 0) and (W <= 32767) then
+          V.Columns[I].Width := MulDiv(W, PPI, 96);
+      end;
+    finally Ini.Free; end;
+  except
+    // Bei nicht lesbarer INI bleiben die bisherigen Standardbreiten erhalten.
+  end;
+end;
+
 procedure TFreePDF64_Form.ZipClosePane(ASide: Integer; Navigate: Boolean);
 var L: TLMDShellList;
 begin
   if not Assigned(FZipViews[ASide]) then Exit;
   if ASide = 1 then L := LMDShellList1 else L := LMDShellList2;
   if FQuickZip = FZipViews[ASide] then QuickClose(False);
+  SaveZipColumnWidths(ASide);
   FreeAndNil(FZipViews[ASide]);
   L.Visible := True;
   ZipTestGuard;
@@ -8748,10 +8838,14 @@ begin
         Anchors := L.Anchors;
         Font.Assign(L.Font);
         ListView.Font.Assign(L.Font);
+        ListView.OnMouseDown := TransferDragMouseDown;
+        ListView.OnDragOver := TransferDragOver;
+        ListView.OnDragDrop := TransferDragDrop;
         for I := 0 to 3 do ListView.Columns[I].Width := L.Column[I].Width;
         OnExitArchive := ZipExitRequest;
         OnPathChanged := ZipPathChanged;
         OnOpenFile := ZipOpenFile;
+        LoadZipColumnWidths(Side);
         OpenArchive(Archive);
         L.Visible := False;
         Align := L.Align;
@@ -9816,6 +9910,10 @@ begin
   // WM_SETREDRAW-Sperre beim Verzeichniswechsel.
   LMDShellList1.DoubleBuffered := True;
   LMDShellList2.DoubleBuffered := True;
+  TShellListDragAccess(LMDShellList1).OnDragOver := TransferDragOver;
+  TShellListDragAccess(LMDShellList2).OnDragOver := TransferDragOver;
+  TShellListDragAccess(LMDShellList1).OnDragDrop := TransferDragDrop;
+  TShellListDragAccess(LMDShellList2).OnDragDrop := TransferDragDrop;
   LMDShellTree1.OnExpanded := LMDShellTreeExpanded;
   LMDShellTree2.OnExpanded := LMDShellTreeExpanded;
   // Menüeintrag zur Windows-PDF-Verknüpfung dynamisch ergänzen.
@@ -10632,6 +10730,305 @@ begin
   finally Paths.Free; end;
 end;
 
+// Externe Dateipfade werden per OLE übernommen; die Dateioperation erfolgt
+// erst nach Ende des OLE-Drops und nach Bestätigung durch den Anwender.
+constructor TExplorerDropTarget.Create(AOwner: TFreePDF64_Form; ASide: Integer);
+begin
+  inherited Create;
+  FOwner := AOwner;
+  FSide := ASide;
+end;
+
+function TExplorerDropTarget.TargetPath(const Pt: TPoint): string;
+var L: TLMDShellList; D: TLMDShellFolder; P: TPoint; Item: TListItem;
+  Candidate: string;
+begin
+  Result := '';
+  if not FOwner.FormLoaded or TransferUIActive or Assigned(FOwner.FExplorerDropPaths)
+    or Assigned(FOwner.FZipViews[FSide]) then Exit;
+  if FSide = 1 then begin L := FOwner.LMDShellList1; D := FOwner.LMDShellFolder1; end
+  else begin L := FOwner.LMDShellList2; D := FOwner.LMDShellFolder2; end;
+  if not L.Visible or not Assigned(D.ActiveFolder) then Exit;
+  Result := D.ActiveFolder.PathName;
+  if not DirectoryExists(Result) then begin Result := ''; Exit; end;
+  P := L.ScreenToClient(Pt);
+  Item := L.GetItemAt(P.X, P.Y);
+  if Assigned(Item) then
+  begin
+    if Item.Caption = '..' then
+      Candidate := ExtractFileDir(ExcludeTrailingPathDelimiter(Result))
+    else Candidate := IncludeTrailingPathDelimiter(Result) + Item.Caption;
+    if DirectoryExists(Candidate) then Result := Candidate;
+  end;
+end;
+
+function TExplorerDropTarget.AllowedEffect(Keys, Effects: Longint;
+  const Pt: TPoint): Longint;
+begin
+  Result := DROPEFFECT_NONE;
+  if not FHasFiles or (TargetPath(Pt) = '') then Exit;
+  if ((Keys and MK_SHIFT) <> 0) and ((Keys and MK_CONTROL) = 0) then
+  begin
+    if (Effects and DROPEFFECT_MOVE) <> 0 then Result := DROPEFFECT_MOVE;
+  end
+  else if (Effects and DROPEFFECT_COPY) <> 0 then Result := DROPEFFECT_COPY;
+end;
+
+function TExplorerDropTarget.DragEnter(const dataObj: IDataObject;
+  grfKeyState: Longint; pt: TPoint; var dwEffect: Longint): HResult;
+var Fmt: TFormatEtc;
+begin
+  FillChar(Fmt, SizeOf(Fmt), 0);
+  Fmt.cfFormat := CF_HDROP; Fmt.dwAspect := DVASPECT_CONTENT;
+  Fmt.lindex := -1; Fmt.tymed := TYMED_HGLOBAL;
+  FHasFiles := Assigned(dataObj) and (dataObj.QueryGetData(Fmt) = S_OK);
+  dwEffect := AllowedEffect(grfKeyState, dwEffect, pt);
+  Result := S_OK;
+end;
+
+function TExplorerDropTarget.DragOver(grfKeyState: Longint; pt: TPoint;
+  var dwEffect: Longint): HResult;
+begin
+  dwEffect := AllowedEffect(grfKeyState, dwEffect, pt);
+  Result := S_OK;
+end;
+
+function TExplorerDropTarget.DragLeave: HResult;
+begin
+  FHasFiles := False;
+  Result := S_OK;
+end;
+
+function TExplorerDropTarget.Drop(const dataObj: IDataObject;
+  grfKeyState: Longint; pt: TPoint; var dwEffect: Longint): HResult;
+var Fmt: TFormatEtc; Medium: TStgMedium; Paths: TStringList;
+  I, Count, N: UINT; P, Dest: string; Effect: Longint;
+begin
+  Effect := AllowedEffect(grfKeyState, dwEffect, pt);
+  // Die Quelle darf keine eigene Löschoperation auslösen: wir bewegen selbst.
+  dwEffect := DROPEFFECT_NONE;
+  Result := S_OK;
+  if Effect = DROPEFFECT_NONE then Exit;
+  Dest := TargetPath(pt);
+  FHasFiles := False;
+  if Dest = '' then Exit;
+  FillChar(Fmt, SizeOf(Fmt), 0);
+  Fmt.cfFormat := CF_HDROP; Fmt.dwAspect := DVASPECT_CONTENT;
+  Fmt.lindex := -1; Fmt.tymed := TYMED_HGLOBAL;
+  if dataObj.GetData(Fmt, Medium) <> S_OK then Exit;
+  Paths := nil;
+  try
+    Paths := TStringList.Create;
+    Count := DragQueryFile(HDROP(Medium.hGlobal), $FFFFFFFF, nil, 0);
+    if Count = 0 then Exit;
+    for I := 0 to Count - 1 do
+    begin
+      N := DragQueryFile(HDROP(Medium.hGlobal), I, nil, 0);
+      if N = 0 then Exit;
+      SetLength(P, N + 1);
+      if DragQueryFile(HDROP(Medium.hGlobal), I, PChar(P), N + 1) <> N then Exit;
+      SetLength(P, N);
+      Paths.Add(P);
+    end;
+    FOwner.FExplorerDropDest := Dest;
+    FOwner.FExplorerDropMove := Effect = DROPEFFECT_MOVE;
+    FOwner.FExplorerDropPaths := Paths;
+    Paths := nil;
+    if not PostMessage(FOwner.Handle, WM_APP + 177, 0, 0) then
+      FreeAndNil(FOwner.FExplorerDropPaths);
+  finally
+    Paths.Free;
+    ReleaseStgMedium(Medium);
+  end;
+end;
+
+procedure TFreePDF64_Form.InitExplorerDrop;
+var I: Integer; H: HWND; Target: IDropTarget;
+begin
+  FExplorerOle := Succeeded(OleInitialize(nil));
+  if not FExplorerOle then Exit;
+  for I := 1 to 2 do
+  begin
+    if I = 1 then H := LMDShellList1.Handle else H := LMDShellList2.Handle;
+    Target := TExplorerDropTarget.Create(Self, I);
+    if Succeeded(RegisterDragDrop(H, Target)) then FExplorerDropHandles[I] := H;
+  end;
+end;
+
+procedure TFreePDF64_Form.DoneExplorerDrop;
+var I: Integer;
+begin
+  for I := 1 to 2 do
+    if FExplorerDropHandles[I] <> 0 then
+    begin
+      RevokeDragDrop(FExplorerDropHandles[I]);
+      FExplorerDropHandles[I] := 0;
+    end;
+  FreeAndNil(FExplorerDropPaths);
+  if FExplorerOle then begin OleUninitialize; FExplorerOle := False; end;
+end;
+
+procedure TFreePDF64_Form.WMExplorerDrop(var Msg: TMessage);
+var Paths: TStringList; Dest, P, ActionName: string; MoveFiles, Cancelled: Boolean;
+  I, DoneCount, ConflictCount, FailedCount: Integer; MovedItems: TArray<Boolean>;
+begin
+  Paths := FExplorerDropPaths;
+  if not Assigned(Paths) then Exit;
+  try
+    if TransferUIActive then Exit;
+    Dest := IncludeTrailingPathDelimiter(ExpandFileName(FExplorerDropDest));
+    MoveFiles := FExplorerDropMove;
+    if not DirectoryExists(Dest) then Exit;
+    for I := 0 to Paths.Count - 1 do
+    begin
+      P := ExpandFileName(Paths[I]);
+      if not FileExists(P) and not DirectoryExists(P) then Exit;
+      if SameText(IncludeTrailingPathDelimiter(ExtractFileDir(P)), Dest) or
+         SameText(Copy(Dest, 1, Length(IncludeTrailingPathDelimiter(P))),
+           IncludeTrailingPathDelimiter(P)) then Exit;
+    end;
+    if MoveFiles then ActionName := 'Bewegen' else ActionName := 'Kopieren';
+    if not ConfirmZipTransfer(ActionName, TransferCountSummary(Paths), Dest, True) then Exit;
+    BeginSearchShellGuard;
+    try
+      TransferBatch(Self, Paths, Dest, ActionName, MoveFiles, False,
+        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled);
+    finally
+      EndSearchShellGuard;
+      RefreshSearchTransfer(Dest, Paths, MoveFiles);
+    end;
+  finally
+    FreeAndNil(FExplorerDropPaths);
+  end;
+end;
+
+// Interne Drag-and-Drop-Transfers benutzen ausschließlich die F5/F6-Dialoge.
+function TFreePDF64_Form.TransferDragSide(AControl: TObject): Integer;
+var I: Integer;
+begin
+  Result := 0;
+  for I := 1 to 2 do
+    if Assigned(FZipViews[I]) then
+    begin
+      if AControl = FZipViews[I].ListView then Exit(I);
+    end
+    else if ((I = 1) and (AControl = LMDShellList1)) or
+            ((I = 2) and (AControl = LMDShellList2)) then Exit(I);
+end;
+
+procedure TFreePDF64_Form.TransferDragMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var Item: TListItem; Side: Integer;
+begin
+  if (Button <> mbLeft) or TransferUIActive or
+     (ssCtrl in Shift) or (ssShift in Shift) or (ssDouble in Shift) then Exit;
+  Side := TransferDragSide(Sender);
+  if Side = 0 then Exit;
+  if Assigned(FZipViews[Side]) then
+    Item := FZipViews[Side].ListView.GetItemAt(X, Y)
+  else if Side = 1 then
+  begin
+    if LMDShellList1.IsEditing then Exit;
+    Item := LMDShellList1.GetItemAt(X, Y);
+  end
+  else
+  begin
+    if LMDShellList2.IsEditing then Exit;
+    Item := LMDShellList2.GetItemAt(X, Y);
+  end;
+  if not Assigned(Item) or (Item.Caption = '..') then Exit;
+  // VCL wartet auf die normale Ziehschwelle; ein einfacher Klick bleibt ein Klick.
+  TControl(Sender).BeginDrag(False);
+end;
+
+// Zielordner anhand der sichtbaren Zeile ermitteln; ZIP-Transfers bleiben separat.
+function TFreePDF64_Form.TransferDragTarget(Sender, Source: TObject;
+  X, Y: Integer): string;
+var Src, Dst: Integer; L: TLMDShellList; D: TLMDShellFolder;
+  Item: TListItem; Base, P: string;
+begin
+  Result := '';
+  Src := TransferDragSide(Source);
+  Dst := TransferDragSide(Sender);
+  if TransferUIActive or (Src = 0) or (Dst = 0) then Exit;
+  if Assigned(FZipViews[Src]) or Assigned(FZipViews[Dst]) then Exit;
+  if Dst = 1 then begin L := LMDShellList1; D := LMDShellFolder1; end
+  else begin L := LMDShellList2; D := LMDShellFolder2; end;
+  if not Assigned(D.ActiveFolder) then Exit;
+  Base := D.ActiveFolder.PathName;
+  if not DirectoryExists(Base) then Exit;
+  Item := L.GetItemAt(X, Y);
+  if Assigned(Item) then
+  begin
+    if Item.Caption = '..' then
+      P := ExtractFileDir(ExcludeTrailingPathDelimiter(Base))
+    else P := IncludeTrailingPathDelimiter(Base) + Item.Caption;
+    if DirectoryExists(P) then
+    begin
+      if (Src = Dst) and Item.Selected then Exit;
+      Exit(P);
+    end;
+  end;
+  if Src <> Dst then Result := Base;
+end;
+
+procedure TFreePDF64_Form.TransferDragOver(Sender, Source: TObject;
+  X, Y: Integer; State: TDragState; var Accept: Boolean);
+var Src, Dst: Integer;
+begin
+  Src := TransferDragSide(Source);
+  Dst := TransferDragSide(Sender);
+  Accept := False;
+  if TransferUIActive or (Src = 0) or (Dst = 0) then Exit;
+  if Assigned(FZipViews[Src]) or Assigned(FZipViews[Dst]) then
+    Accept := Dst = 3 - Src
+  else Accept := TransferDragTarget(Sender, Source, X, Y) <> '';
+end;
+
+procedure TFreePDF64_Form.TransferDragDrop(Sender, Source: TObject;
+  X, Y: Integer);
+var Src, Dst, I: Integer; MoveFiles: Boolean; C: TWinControl;
+  L, R: TLMDShellList; SD, DD: TLMDShellFolder;
+  Dest, P, ActionName: string;
+begin
+  Src := TransferDragSide(Source);
+  Dst := TransferDragSide(Sender);
+  if TransferUIActive or (Src = 0) or (Dst = 0) then Exit;
+  if not (Source is TWinControl) then Exit;
+  C := TWinControl(Source);
+  if not C.CanFocus then Exit;
+  MoveFiles := (GetKeyState(VK_SHIFT) < 0) and (GetKeyState(VK_CONTROL) >= 0);
+  if Assigned(FZipViews[Src]) or Assigned(FZipViews[Dst]) then
+  begin
+    if Dst <> 3 - Src then Exit;
+    C.SetFocus;
+    FActiveListSide := Src;
+    if MoveFiles then Bewegen1Click(Self) else Kopieren1Click(Self);
+    Exit;
+  end;
+  Dest := TransferDragTarget(Sender, Source, X, Y);
+  if Dest = '' then Exit;
+  if Src = 1 then begin L := LMDShellList1; SD := LMDShellFolder1; end
+  else begin L := LMDShellList2; SD := LMDShellFolder2; end;
+  if Dst = 1 then begin R := LMDShellList1; DD := LMDShellFolder1; end
+  else begin R := LMDShellList2; DD := LMDShellFolder2; end;
+  if not Assigned(SD.ActiveFolder) or (L.SelCount = 0) then Exit;
+  Dest := IncludeTrailingPathDelimiter(ExpandFileName(Dest));
+  if SameText(Dest, IncludeTrailingPathDelimiter(ExpandFileName(SD.ActiveFolder.PathName))) then Exit;
+  for I := 0 to L.SelCount - 1 do
+  begin
+    P := L.SelectedItems[I].PathName;
+    if (P = '') or (ExtractFileName(ExcludeTrailingPathDelimiter(P)) = '..') then Exit;
+    P := IncludeTrailingPathDelimiter(ExpandFileName(P));
+    if SameText(Copy(Dest, 1, Length(P)), P) then Exit;
+  end;
+  C.SetFocus;
+  FActiveListSide := Src;
+  if MoveFiles then ActionName := 'Bewegen' else ActionName := 'Kopieren';
+  if ConfirmFileTransfer(L, SD, DD, ActionName, Dest) then
+    TransferMainSelection(Self, L, R, DD, MoveFiles, Dest);
+end;
+
 procedure TFreePDF64_Form.Kopieren1Click(Sender: TObject);
 begin
   if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
@@ -10912,7 +11309,10 @@ begin
       Height := MulDiv(22, Self.CurrentPPI, 96);
       Top := 0;
       Align := alTop;
-      ParentFont := True;
+      ParentFont := False;
+      Font.Name := LMDShellList1.Font.Name;
+      Font.Size := 10;
+      Font.Style := [];
       DoubleBuffered := True;
       TabStop := False;
       Tag := Side;
@@ -11419,7 +11819,7 @@ procedure TFreePDF64_Form.FormShow(Sender: TObject);
 var
   c, I, ie1, VS_Left, VS_Right: Integer;
   IniDat: TIniFile;
-  IniFile, ies, s, s1, s2, z1, BasePath: string;
+  IniFile, ies, s, s1, s2, z1, BasePath, ListFontName: string;
   tmpt: TLMDShellListOptions;
   tmpt2: TLMDShellTreeOptions;
   iec: Array [0 .. 255] of String;
@@ -11432,6 +11832,31 @@ begin
     Exit;
   end;
 
+
+  // Aptos Display ist nicht auf jedem Windows-System installiert.
+  ListFontName := 'Aptos Display';
+  if Screen.Fonts.IndexOf(ListFontName) < 0 then
+    ListFontName := 'Segoe UI';
+  LMDShellList1.ParentFont := False;
+  LMDShellList2.ParentFont := False;
+  LMDShellList1.Font.Name := ListFontName;
+  LMDShellList2.Font.Name := ListFontName;
+  LMDShellList1.Font.Style := [];
+  LMDShellList2.Font.Style := [];
+  LMDShellList1.Font.Size := 10;
+  LMDShellList2.Font.Size := 10;
+
+  // Einheitliche Schrift fuer die Statuszeilen (auch im ZIP-Modus).
+  StatusBar_Left.UseSystemFont := False;
+  StatusBar_Left.ParentFont := False;
+  StatusBar_Left.Font.Name := ListFontName;
+  StatusBar_Left.Font.Style := [];
+  StatusBar_Left.Font.Size := 10;
+  StatusBar_Right.UseSystemFont := False;
+  StatusBar_Right.ParentFont := False;
+  StatusBar_Right.Font.Name := ListFontName;
+  StatusBar_Right.Font.Style := [];
+  StatusBar_Right.Font.Size := 10;
 
   BasePath := ExtractFilePath(Application.ExeName);
   IniFile  := IncludeTrailingBackslash(BasePath) + 'FreePDF64.ini';
@@ -11962,6 +12387,7 @@ begin
         on E: Exception do MessageDlgCenter('Neustartzustand konnte nicht vollständig wiederhergestellt werden: ' + E.Message, mtWarning, [mbOK]);
       end;
     InitDriveBars;
+    InitExplorerDrop;
     // Das Startlayout vor dem ersten regulaeren Zeichnen abschliessen.
     // Spaetere Resize-Nachrichten bleiben unveraendert.
     Perform(WM_APP + 173, 0, 0);
@@ -13008,6 +13434,7 @@ procedure TFreePDF64_Form.LMDShellList1MouseDown(Sender: TObject;
   Y: Integer);
 begin
   HandleListMouseDown(LMDShellList1, 1, Button, Shift);
+  TransferDragMouseDown(Sender, Button, Shift, X, Y);
 end;
 
 procedure TFreePDF64_Form.LMDShellList2KeyDown(Sender: TObject; var Key: Word;
@@ -13021,6 +13448,7 @@ procedure TFreePDF64_Form.LMDShellList2MouseDown(Sender: TObject;
   Y: Integer);
 begin
   HandleListMouseDown(LMDShellList2, 2, Button, Shift);
+  TransferDragMouseDown(Sender, Button, Shift, X, Y);
 end;
 
 procedure TFreePDF64_Form.LMDShellList1SelectItem(Sender: TObject;

@@ -42,11 +42,12 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure OpenArchive(const AFileName: string);
-    procedure ReloadArchive;
+    procedure ReloadArchive(const FocusName: string = '');
     procedure ActivateItem;
     procedure NavigateUp;
     procedure NavigateRoot;
     procedure SelectArchiveItems;
+    function FindName(const Query: string; Direction: Integer): string;
     procedure SelectedFilePaths(Paths: TStrings);
     procedure SelectedTransferPaths(Paths: TStrings);
     function FocusedFilePath: string;
@@ -138,7 +139,7 @@ begin
   List.OnDblClick := ListDblClick; List.OnKeyDown := ListKeyDown;
   List.OnData := SupplyData; List.OnColumnClick := ColumnClick;
   for S in TArray<string>.Create('Name','Größe','Typ','Änderungsdatum') do
-  begin C := List.Columns.Add; C.Caption := S; C.Width := MulDiv(180, CurrentPPI, 96); end;
+  begin C := List.Columns.Add; C.Caption := S; if S = 'Größe' then C.Alignment := taRightJustify; C.Width := MulDiv(180, CurrentPPI, 96); end;
 end;
 destructor TFreePDFZipList.Destroy;
 begin
@@ -182,12 +183,20 @@ begin
     finally Temp.Free; end;
   finally Z.Free; end;
 end;
-procedure TFreePDFZipList.ReloadArchive;
-var A, P: string; S: Integer; D: Boolean;
+procedure TFreePDFZipList.ReloadArchive(const FocusName: string);
+var A, P: string; S: Integer; D, Found: Boolean; E: TEntry;
 begin
   A := ArchiveName; P := CurrentPath; S := SortIndex; D := Ascending;
   OpenArchive(A);
-  CurrentPath := P; SortIndex := S; Ascending := D; Rebuild('');
+  while P <> '' do
+  begin
+    Found := False;
+    for E in ArchiveEntries do
+      if Copy(E.Name, 1, Length(P)) = P then begin Found := True; Break; end;
+    if Found then Break;
+    P := Copy(P, 1, LastDelimiter('/', Copy(P, 1, Length(P)-1)));
+  end;
+  CurrentPath := P; SortIndex := S; Ascending := D; Rebuild(FocusName);
 end;
 function TFreePDFZipList.IsParentItem(AIndex: Integer): Boolean;
 begin
@@ -202,7 +211,7 @@ begin
   E := Entries[Item.Index]; Item.Caption := E.Name; Item.ImageIndex := IconFor(E); Item.SubItems.Clear;
   if E.Folder then Item.SubItems.Add('') else Item.SubItems.Add(ZipSizeText(E.Size));
   Item.SubItems.Add(E.Kind);
-  if E.Modified = 0 then Item.SubItems.Add('') else Item.SubItems.Add(DateTimeToStr(E.Modified));
+  if E.Modified = 0 then Item.SubItems.Add('') else Item.SubItems.Add(FormatDateTime('dd.mm.yyyy hh:nn:ss', E.Modified));
 end;
 procedure TFreePDFZipList.ColumnClick(Sender: TObject; Column: TListColumn);
 var Selected: TDictionary<string,Boolean>; FocusName, K: string; I: Integer; E: TEntry;
@@ -362,6 +371,45 @@ begin
        ((ListView_GetItemState(List.Handle, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0) then
       Paths.Add(IncludeTrailingPathDelimiter(ArchiveName) +
         StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]));
+end;
+
+function TFreePDFZipList.FindName(const Query: string; Direction: Integer): string;
+var I, Current, First, Last, Next, Prev, N, Target, Rank: Integer;
+    Q: string; State: TLVItem;
+  function Matches(Index: Integer): Boolean;
+  begin
+    Result := not Entries[Index].IsParent and
+      (Pos(Q, UpperCase(Entries[Index].Name)) > 0);
+  end;
+begin
+  Result := '';
+  Q := UpperCase(Query);
+  if Q = '' then Exit;
+  Current := -1;
+  if Assigned(List.ItemFocused) then Current := List.ItemFocused.Index;
+  First := -1; Last := -1; Next := -1; Prev := -1; N := 0;
+  for I := 0 to Entries.Count - 1 do
+    if Matches(I) then
+    begin
+      Inc(N);
+      if First < 0 then First := I;
+      Last := I;
+      if (I > Current) and (Next < 0) then Next := I;
+      if I < Current then Prev := I;
+    end;
+  if N = 0 then Exit('0 / 0');
+  Target := First;
+  if Direction > 0 then begin if Next >= 0 then Target := Next; end
+  else if Direction < 0 then begin Target := Last; if Prev >= 0 then Target := Prev; end;
+  Rank := 0;
+  for I := 0 to Target do if Matches(I) then Inc(Rank);
+  FillChar(State, SizeOf(State), 0);
+  State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+  SendMessage(List.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
+  State.state := LVIS_SELECTED or LVIS_FOCUSED;
+  SendMessage(List.Handle, LVM_SETITEMSTATE, Target, LPARAM(@State));
+  List.Items[Target].MakeVisible(False);
+  Result := Format('%d / %d', [Rank, N]);
 end;
 
 procedure TFreePDFZipList.SelectArchiveItems;
