@@ -63,6 +63,7 @@ type
     procedure NavigateRoot;
     procedure SelectArchiveItems;
     procedure ClearTransferredSelection(Paths: TStrings; const Completed: TArray<Boolean>);
+    procedure KeepSingleSelection;
     function FindName(const Query: string; Direction: Integer): string;
     procedure SelectedFilePaths(Paths: TStrings);
     procedure SelectedTransferPaths(Paths: TStrings);
@@ -601,6 +602,30 @@ begin
         if Names.IndexOf(P) >= 0 then ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
       end;
   finally Names.Free; end;
+  if Assigned(FOnPathChanged) then FOnPathChanged(Self);
+end;
+
+procedure TFreePDFZipList.KeepSingleSelection;
+var I, KeepIndex: Integer; State: TLVItem;
+begin
+  FMarkedEntries.Clear;
+  KeepIndex := -1;
+  if List.HandleAllocated then
+  begin
+    KeepIndex := SendMessage(List.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED);
+    if KeepIndex < 0 then
+      KeepIndex := SendMessage(List.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED);
+    State := Default(TLVItem);
+    State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+    SendMessage(List.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+    if (KeepIndex >= 0) and (KeepIndex < Entries.Count) and not Entries[KeepIndex].IsParent then
+    begin
+      State.state := LVIS_SELECTED or LVIS_FOCUSED;
+      SendMessage(List.Handle, LVM_SETITEMSTATE, WPARAM(KeepIndex), LPARAM(@State));
+    end;
+  end;
+  FMarkAnchorIndex := -1;
+  List.Invalidate;
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
