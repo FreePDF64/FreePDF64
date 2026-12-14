@@ -1068,7 +1068,6 @@
         OnChange = LMDShellTree2Change
         OnClick = LMDShellTree2Click
         OnEditing = LMDShellTree2Editing
-        Folder = LMDShellFolder2
         CompressedColor = clBlue
         Filtered = True
         Options = [toShowHidden, toShowFolders, toExpandTopNode, toExtendedMenu, toShellMenu]
@@ -1452,7 +1451,6 @@
       OnChange = LMDShellTree1Change
       OnClick = LMDShellTree1Click
       OnEditing = LMDShellTree1Editing
-      Folder = LMDShellFolder1
       CompressedColor = clBlue
       Filtered = True
       Options = [toShowHidden, toShowFolders, toExpandTopNode, toExtendedMenu, toShellMenu]

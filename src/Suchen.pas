@@ -2148,9 +2148,9 @@ begin
   ZipRoot := '';
   Prepare := nil;
   BeginSearchShellGuard;
-  BeginTransferDiagnosis;
+
   try
-  TransferDiagnosisMark('Suche: Vorbereitung BEGIN');
+
   Paths := TStringList.Create;
   try
     SetLength(Indices, Total);
@@ -2175,10 +2175,10 @@ begin
           Result := SearchZipExtract(Source, TPath.Combine(ZipRoot, IntToStr(ZipIndex)));
         end;
     end;
-    TransferDiagnosisMark('Suche: TransferBatch BEGIN');
+
     TransferBatch(Self, Paths, Dest, ActionName, AMove, UmbenennenCB.Checked,
       BatchMoved, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare);
-    TransferDiagnosisMark('Suche: TransferBatch END');
+
     if FZipResults and AMove then
     begin
       EndSearchShellGuard;
@@ -2210,7 +2210,7 @@ begin
     ListBox1.Invalidate;
   end;
   // Auswahl nach dem Transfer ohne Einzelereignisse zuruecksetzen.
-  TransferDiagnosisMark('Suche: Auswahl BEGIN');
+
   SavedTransferClick := ListBox1.OnClick;
   ListBox1.OnClick := nil;
   ListBox1.Perform(WM_SETREDRAW, 0, 0);
@@ -2228,7 +2228,7 @@ begin
     ListBox1.OnClick := SavedTransferClick;
     ListBox1.Invalidate;
   end;
-  TransferDiagnosisMark('Suche: Auswahl END');
+
   if ListBox1.SelCount > 0 then
     StatusBar1.Panels[1].Text := 'Markiert: ' + IntToStr(ListBox1.SelCount)
   else StatusBar1.Panels[1].Text := '';
@@ -2238,11 +2238,11 @@ begin
     Summary := Summary + sLineBreak + Format('Abgebrochen; %d weitere Einträge nicht abgeschlossen.',
       [Total - DoneCount - FailedCount - ConflictCount]);
   StatusBar1.Panels[0].Text := Summary;
-  TransferDiagnosisMark('Suche: Status END');
+
   finally
     EndSearchShellGuard;
     SearchZipCleanup(ZipRoot);
-    EndTransferDiagnosis;
+
   end;
 end;
 

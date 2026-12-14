@@ -2874,7 +2874,7 @@ begin
   FPendingPDFDisposals := TList.Create;
   FPDFDisposalTimer := TTimer.Create(Self);
   FPDFDisposalTimer.Enabled := False;
-  FPDFDisposalTimer.Interval := 60000; // DIAGNOSE: PDF.Free erst nach 60 Sekunden
+  FPDFDisposalTimer.Interval := 60000; // PDF-Freigabe nach 60 Sekunden
   FPDFDisposalTimer.OnTimer := PDFDisposalTimerTick;
   FClosedPDFs := TStringList.Create;
   FSessionPDFs := TStringList.Create;
@@ -6998,7 +6998,7 @@ begin
     // Niemals VCL/PDFium-Controls in einem Worker-Thread zerstoeren.
     // Ein eingebettetes Formular darf bis zu seiner Freigabe nicht
     // ohne übergeordnetes Fenster bleiben (VCL: InvalidOperation).
-    // DIAGNOSE: Verstecktes PDF-Formular vom Parent loesen.
+    // Verstecktes PDF-Formular vom Parent loesen.
     // Bei einer VCL-Ausnahme auf das bisherige Verhalten zurueckfallen.
     
     try
@@ -7048,7 +7048,7 @@ begin
     end;
     
   end;
-  // Lebensdauer-Fix/Diagnose: vor Tab.Free alle gespeicherten
+  // Vor Tab.Free alle gespeicherten
   // TTabSheet-Zeiger auf die zu zerstoerende Seite entfernen.
   // Nur Zeiger vergleichen; keine potenziell toten Objekte dereferenzieren.
   

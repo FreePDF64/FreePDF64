@@ -10,8 +10,8 @@ File_7=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
 Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-Module1=D:\Delphi\FreePDF64\Info_Unit.pas
-Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module2=D:\Delphi\FreePDF64\Info_Unit.pas
 Module3=D:\Delphi\FreePDF64\uFreePDFZipList.pas
 Module4=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
 Module5=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
@@ -22,11 +22,11 @@ EditWindowCount=1
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\Info_Unit.pas]
-ModuleType=TSourceModule
-
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
 ModuleType=TBaseProject
+
+[D:\Delphi\FreePDF64\Info_Unit.pas]
+ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\uFreePDFZipList.pas]
 ModuleType=TSourceModule
@@ -86,9 +86,9 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 [View0]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-CursorX=15
-CursorY=3388
-TopLine=3373
+CursorX=1
+CursorY=710
+TopLine=706
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -99,7 +99,7 @@ CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\uFreePDFZipList.pas
 CursorX=1
 CursorY=39
-TopLine=41
+TopLine=39
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -287,7 +287,7 @@ TBDockHeight=8382
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
-SplitPos=116
+SplitPos=111
 
 [frmDesignPreview]
 PercentageSizes=1

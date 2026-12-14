@@ -1,9 +1,6 @@
 ﻿unit uFreePDFFileConflict;
 interface
 uses Vcl.Forms, System.Classes, System.SysUtils;
-procedure BeginTransferDiagnosis;
-procedure EndTransferDiagnosis;
-procedure TransferDiagnosisMark(const Msg: string);
 function TransferUIActive: Boolean;
 procedure BeginSearchShellGuard;
 procedure EndSearchShellGuard;
@@ -35,17 +32,11 @@ type
     Total: Integer;
     ArchiveMode: Boolean;
     Paths: TStrings;
-    WorkerLog, UILog: TFileStream;
-    LastUITrace: UInt64;
-    LastMessageTime: UInt64;
-    LastMessage: TMsg;
     PreviousOnMessage: TMessageEvent;
     ShellWnd1, ShellWnd2: HWND;
-    DeferredShell1, DeferredShell2: Integer;
     CurrentFile: string;
     DirectoryMode: Boolean;
     procedure CollectShellMessages;
-    procedure FinishDeferredShell;
     procedure ObserveMessage(var Msg: TMsg; var Handled: Boolean);
     procedure SetCurrent(const AFile: string; ADirectory: Boolean);
     procedure Tick(Sender: TObject);
@@ -55,7 +46,6 @@ type
 var
   TransferUIDepth: Integer;
   SearchShellGuard: Boolean;
-  SearchShellDeferred: Integer;
 
 threadvar
   ActiveProgress: TTransferProgress;
@@ -63,23 +53,6 @@ threadvar
 function TransferUIActive: Boolean;
 begin
   Result := TransferUIDepth > 0;
-end;
-
-// Die Transferdiagnose ist deaktiviert; Aufrufe bleiben kompatibel.
-procedure Trace(Stream: TFileStream; const Msg: string);
-begin
-end;
-
-procedure TransferDiagnosisMark(const Msg: string);
-begin
-end;
-
-procedure BeginTransferDiagnosis;
-begin
-end;
-
-procedure EndTransferDiagnosis;
-begin
 end;
 
 function TransferCallback(TotalFileSize, TotalBytesTransferred, StreamSize,
@@ -118,7 +91,7 @@ begin
   finally System.TMonitor.Exit(Self); end;
 end;
 
-// Nur die in der Diagnose auffaellige, gepostete LMD-Nachricht buendeln.
+// Nur die gepostete LMD-Transfernachricht buendeln.
 // Andere Fenster und Nachrichten bleiben unveraendert.
 const LMDTransferNotification = $289E;
 
@@ -130,21 +103,14 @@ end;
 procedure BeginSearchShellGuard;
 begin
   if SearchShellGuard then Exit;
-  BeginTransferDiagnosis;
-  SearchShellDeferred := 0;
+
   SearchShellGuard := True;
-  TransferDiagnosisMark('Suche: Shell-Schutz BEGIN');
+
 end;
 
 function DeferSearchShellMessage(AMessage: Cardinal): Boolean;
 begin
   Result := SearchShellGuard and (AMessage = LMDTransferNotification);
-  if Result then
-  begin
-    Inc(SearchShellDeferred);
-    if SearchShellDeferred = 1 then
-      TransferDiagnosisMark('Suche: erste nachgelagerte LMD-Nachricht unterdrueckt');
-  end;
 end;
 
 procedure EndSearchShellGuard;
@@ -152,7 +118,7 @@ var M: TMsg;
   procedure Drain(W: HWND);
   begin
     while PeekMessage(M, W, LMDTransferNotification,
-      LMDTransferNotification, PM_REMOVE) do Inc(SearchShellDeferred);
+      LMDTransferNotification, PM_REMOVE) do begin end;
   end;
 begin
   if not SearchShellGuard then Exit;
@@ -164,13 +130,12 @@ begin
       if FreePDF64_Form.LMDShellList2.HandleAllocated then
         Drain(FreePDF64_Form.LMDShellList2.Handle);
     end;
-    TransferDiagnosisMark(Format('Suche: Shell-Schutz END, Nachrichten=%d',
-      [SearchShellDeferred]));
+
     // Keine erzwungene Vollaktualisierung: diese blockiert den GUI-Thread.
     // Bei Bedarf kann der Anwender im Hauptfenster aktualisieren.
   finally
     SearchShellGuard := False;
-    EndTransferDiagnosis;
+
   end;
 end;
 
@@ -179,40 +144,21 @@ var M: TMsg;
 begin
   if ShellWnd1 <> 0 then
     while PeekMessage(M, ShellWnd1, LMDTransferNotification,
-      LMDTransferNotification, PM_REMOVE) do Inc(DeferredShell1);
+      LMDTransferNotification, PM_REMOVE) do begin end;
   if ShellWnd2 <> 0 then
     while PeekMessage(M, ShellWnd2, LMDTransferNotification,
-      LMDTransferNotification, PM_REMOVE) do Inc(DeferredShell2);
-end;
-
-procedure TTransferProgress.FinishDeferredShell;
-begin
-  TransferDiagnosisMark(Format('LMD gebuendelt: links=%d rechts=%d',
-    [DeferredShell1, DeferredShell2]));
-  // Keine synchrone Vollaktualisierung aus dem Suchfenster.
-  // Der Hauptfenster-Aufrufer aktualisiert betroffene Listen selbst.
-  // Im Suchfenster bleibt die manuelle Aktualisierung im Hauptfenster moeglich.
-  TransferDiagnosisMark('LMD: keine erzwungene Aktualisierung im Transferdialog');
+      LMDTransferNotification, PM_REMOVE) do begin end;
 end;
 
 procedure TTransferProgress.ObserveMessage(var Msg: TMsg; var Handled: Boolean);
-var T: UInt64;
 begin
   if Msg.message = LMDTransferNotification then
   begin
     if (ShellWnd1 <> 0) and (Msg.hwnd = ShellWnd1) then
-    begin Inc(DeferredShell1); Handled := True; Exit; end;
+    begin Handled := True; Exit; end;
     if (ShellWnd2 <> 0) and (Msg.hwnd = ShellWnd2) then
-    begin Inc(DeferredShell2); Handled := True; Exit; end;
+    begin Handled := True; Exit; end;
   end;
-  T := GetTickCount64;
-  if (LastMessageTime <> 0) and (T - LastMessageTime >= 2000) then
-    Trace(UILog, Format('Nachrichtenpause %d ms; vorher HWND=%s MSG=%s; danach HWND=%s MSG=%s',
-      [T - LastMessageTime, IntToHex(NativeUInt(LastMessage.hwnd), 1),
-       IntToHex(LastMessage.message, 4), IntToHex(NativeUInt(Msg.hwnd), 1),
-       IntToHex(Msg.message, 4)]));
-  LastMessageTime := T;
-  LastMessage := Msg;
   if Assigned(PreviousOnMessage) then PreviousOnMessage(Msg, Handled);
 end;
 
@@ -225,11 +171,6 @@ end;
 procedure TTransferProgress.Tick(Sender: TObject);
 var I, P, NewPosition, TotalPosition: Integer; F, NewCaption: string; IsDir: Boolean;
 begin
-  if GetTickCount64 - LastUITrace >= 1000 then
-  begin
-    LastUITrace := GetTickCount64;
-    Trace(UILog, 'Timer: Index=' + IntToStr(InterlockedCompareExchange(ItemIndex, 0, 0)));
-  end;
   if (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
     (WaitForSingleObject(Worker.Handle, 0) = WAIT_OBJECT_0) then
   begin Timer.Enabled := False; ModalResult := mrOk; Exit; end;
@@ -605,21 +546,17 @@ var Target, Base, Ext: string;
   ReplaceOne, CanReplace, Aborted: Boolean;
   Progress: TTransferProgress;
   DialogProc: TThreadProcedure;
-  Started: UInt64;
 begin
   Progress := ActiveProgress;
   Moved := False;
     repeat
       Target := Dest + ExtractFileName(S);
       ReplaceOne := False;
-      Started := GetTickCount64;
       // Nach Alle überspringen zuerst nur das Ziel prüfen.
       TargetAttr := Winapi.Windows.GetFileAttributes(PChar(Target));
       if SkipConflicts and not AutoRename and (TargetAttr <> INVALID_FILE_ATTRIBUTES) then
       begin
         Inc(ConflictCount);
-        if (Progress <> nil) and (GetTickCount64 - Started >= 250) then
-          Trace(Progress.WorkerLog, 'Langsame Zielprüfung: ' + Target);
         Break;
       end;
       SourceAttr := Winapi.Windows.GetFileAttributes(PChar(S));
@@ -637,9 +574,7 @@ begin
           DialogProc := procedure begin
             Choice := SearchTransferConflict(Progress, S, Target, CanReplace);
           end;
-          Trace(Progress.WorkerLog, 'Dialog Synchronize BEGIN: ' + S);
           TThread.Synchronize(Progress.Worker, DialogProc);
-          Trace(Progress.WorkerLog, 'Dialog Synchronize END: ' + IntToStr(Choice));
           end
         else Choice := SearchTransferConflict(AOwner, S, Target, CanReplace);
         case Choice of
@@ -704,9 +639,7 @@ begin
           DialogProc := procedure begin
             Choice := SearchTransferError(Progress, S, Target, ActionName, ErrorCode);
           end;
-          Trace(Progress.WorkerLog, 'Dialog Synchronize BEGIN: ' + S);
           TThread.Synchronize(Progress.Worker, DialogProc);
-          Trace(Progress.WorkerLog, 'Dialog Synchronize END: ' + IntToStr(Choice));
           end
         else Choice := SearchTransferError(AOwner, S, Target, ActionName, ErrorCode);
       if Choice = mrRetry then Continue;
@@ -792,12 +725,11 @@ begin
   SetLength(Results, Paths.Count);
   D := TTransferProgress.CreateNew(AOwner);
   Snapshot := nil;
-  BeginTransferDiagnosis;
+
   Inc(TransferUIDepth);
   try
     Snapshot := TStringList.Create;
     Snapshot.Assign(Paths);
-    Trace(D.UILog, 'Transfer BEGIN');
     D.Paths := Snapshot; D.Total := Snapshot.Count;
     D.HandleNeeded; PPI := D.CurrentPPI; if PPI <= 0 then PPI := 96;
     BuildProgressControls(D, AOwner, ActionName, PPI);
@@ -811,7 +743,6 @@ begin
             for I := 0 to Snapshot.Count - 1 do
             begin
               if InterlockedCompareExchange(D.StopFlag, 0, 0) <> 0 then begin C := True; Break; end;
-              if (I mod 50 = 0) then Trace(D.WorkerLog, 'Index=' + IntToStr(I) + ' ' + Snapshot[I]);
               D.SetCurrent(Snapshot[I], False);
               InterlockedExchange(D.ItemIndex, I);
               Source := Snapshot[I];
@@ -835,7 +766,6 @@ begin
             end;
           except on E: Exception do begin Failure := E.Message; C := True; end; end;
         finally
-          Trace(D.WorkerLog, 'Worker END');
           ActiveProgress := nil;
           InterlockedExchange(D.FinishedFlag, 1);
         end;
@@ -855,30 +785,23 @@ begin
       finally
         Application.OnMessage := D.PreviousOnMessage;
       end;
-      Trace(D.UILog, 'ShowModal END');
     finally
       InterlockedExchange(D.StopFlag, 1);
-      Trace(D.UILog, 'WaitFor BEGIN');
       D.Worker.WaitFor;
-      Trace(D.UILog, 'WaitFor END');
       D.Worker.Free;
     end;
-    D.FinishDeferredShell;
     MovedItems := Results; DoneCount := DC; ConflictCount := CC; FailedCount := FC; Cancelled := C;
     if Failure <> '' then MessageDlg(Failure, mtError, [mbOK], 0);
   finally
     if D.Timer <> nil then D.Timer.Enabled := False;
-    Trace(D.UILog, 'Transfer END');
-    D.UILog.Free;
-    D.WorkerLog.Free;
     Snapshot.Free;
-    TransferDiagnosisMark('Dialog Free BEGIN');
+
     D.Free;
-    TransferDiagnosisMark('Dialog Free END');
+
     Dec(TransferUIDepth);
     if not TransferUIActive and Assigned(FreePDF64_Form) then
       PostMessage(FreePDF64_Form.Handle, WM_APP + 175, 0, 0);
-    EndTransferDiagnosis;
+
   end;
 end;
 
@@ -960,7 +883,6 @@ begin
       D.Timer.Enabled := False;
       D.Worker.Free;
     end;
-    D.FinishDeferredShell;
     if Failure <> '' then raise Exception.Create(Failure);
     if Cancelled then Abort;
   finally
