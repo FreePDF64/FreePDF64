@@ -9997,6 +9997,7 @@ begin
       end;
     end;
     AList.Invalidate;
+    InvalidateSortHeader(AList);
   finally
     if ASide = 1 then
     begin
@@ -10158,6 +10159,7 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
+  DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
   ApplyMarkedItemDraw(LMDShellList1, LMDShellFolder1, 1, Msg);
   DrawSizeCell(LMDShellList1, Msg);
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then
@@ -10312,6 +10314,7 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
+  DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
   ApplyMarkedItemDraw(LMDShellList2, LMDShellFolder2, 2, Msg);
   DrawSizeCell(LMDShellList2, Msg);
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then

@@ -81,7 +81,91 @@ type
     function IsParentItem(AIndex: Integer): Boolean;
     property ListView: TListView read List;
   end;
+procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
+procedure InvalidateSortHeader(AList: TWinControl);
 implementation
+
+procedure InvalidateSortHeader(AList: TWinControl);
+var H: HWND;
+begin
+  if not AList.HandleAllocated then Exit;
+  H := ListView_GetHeader(AList.Handle);
+  if H <> 0 then InvalidateRect(H, nil, False);
+end;
+
+type
+  TSortHeaderProc = function(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+    ALParam: LPARAM; SubclassID, RefData: NativeUInt): LRESULT; stdcall;
+
+function SortSetSubclass(Wnd: HWND; Proc: TSortHeaderProc;
+  ID, Data: NativeUInt): BOOL; stdcall; external 'comctl32.dll' name 'SetWindowSubclass';
+function SortGetSubclass(Wnd: HWND; Proc: TSortHeaderProc;
+  ID: NativeUInt; var Data: NativeUInt): BOOL; stdcall; external 'comctl32.dll' name 'GetWindowSubclass';
+function SortRemoveSubclass(Wnd: HWND; Proc: TSortHeaderProc;
+  ID: NativeUInt): BOOL; stdcall; external 'comctl32.dll' name 'RemoveWindowSubclass';
+function SortDefSubclass(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  LParam: LPARAM): LRESULT; stdcall; external 'comctl32.dll' name 'DefSubclassProc';
+
+function SortHeaderProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  ALParam: LPARAM; SubclassID, RefData: NativeUInt): LRESULT; stdcall;
+var DC: HDC; R, Client: TRect; Col, DPI, X, Y, W, V, Saved: Integer;
+    P: array[0..2] of TPoint; B: HBRUSH;
+begin
+  if Msg = WM_NCDESTROY then
+    SortRemoveSubclass(Wnd, SortHeaderProc, SubclassID);
+  Result := SortDefSubclass(Wnd, Msg, WParam, ALParam);
+  if (Msg <> WM_PAINT) and (Msg <> WM_PRINTCLIENT) then Exit;
+  Col := Integer(RefData and $FF) - 1;
+  DPI := Integer(RefData shr 9);
+  if (Col < 0) or (DPI <= 0) then Exit;
+  if SendMessage(Wnd, HDM_GETITEMRECT, Col, LPARAM(@R)) = 0 then Exit;
+  GetClientRect(Wnd, Client);
+  W := MulDiv(4, DPI, 96); V := MulDiv(3, DPI, 96);
+  if (R.Right-R.Left < 4*W) or (R.Bottom-R.Top < 2*V+2) then Exit;
+  X := R.Right - MulDiv(12, DPI, 96); Y := (R.Top+R.Bottom) div 2;
+  if (X-W < Client.Left) or (X+W >= Client.Right) then Exit;
+  if (RefData and $100) <> 0 then
+  begin P[0] := Point(X-W,Y+V); P[1] := Point(X,Y-V); P[2] := Point(X+W,Y+V); end
+  else
+  begin P[0] := Point(X-W,Y-V); P[1] := Point(X,Y+V); P[2] := Point(X+W,Y-V); end;
+  if Msg = WM_PRINTCLIENT then DC := HDC(WParam) else DC := GetDC(Wnd);
+  if DC = 0 then Exit;
+  try
+    Saved := SaveDC(DC);
+    if Saved = 0 then Exit;
+    B := CreateSolidBrush(RGB(64,64,64));
+    try
+      if B = 0 then Exit;
+      IntersectClipRect(DC,R.Left,R.Top,R.Right,R.Bottom);
+      SelectObject(DC, GetStockObject(NULL_PEN));
+      SelectObject(DC, B);
+      Winapi.Windows.Polygon(DC, P[0], 3);
+    finally
+      RestoreDC(DC,Saved);
+      if B <> 0 then DeleteObject(B);
+    end;
+  finally
+    if Msg = WM_PAINT then ReleaseDC(Wnd,DC);
+  end;
+end;
+
+procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
+var H: HWND; Data, OldData: NativeUInt;
+begin
+  if not AList.HandleAllocated then Exit;
+  if (Msg.Msg <> WM_PAINT) and (Msg.Msg <> WM_NOTIFY) and
+     (Msg.Msg <> CN_NOTIFY) then Exit;
+  H := ListView_GetHeader(AList.Handle);
+  if H = 0 then Exit;
+  if (AColumn < 0) or (AColumn > 254) then Exit;
+  Data := (NativeUInt(AList.CurrentPPI) shl 9) or NativeUInt(AColumn+1);
+  if AAscending then Data := Data or $100;
+  if SortGetSubclass(H, SortHeaderProc, $F64004, OldData) then
+    if OldData = Data then Exit;
+  if SortSetSubclass(H, SortHeaderProc, $F64004, Data) then
+    InvalidateRect(H, nil, False);
+end;
+
 const WM_ZIP_CHECK_SELECTION = WM_APP + 73;
 
 procedure TZipSelectionList.CheckParentSelection;
@@ -124,6 +208,9 @@ begin
     SelectionChanged := (PNMHdr(Message.LParam)^.code = LVN_ITEMCHANGED) or
       (PNMHdr(Message.LParam)^.code = LVN_ODSTATECHANGED);
   inherited WndProc(Message);
+  if Owner is TFreePDFZipList then
+    DrawSortHeader(Self, TFreePDFZipList(Owner).SortIndex,
+      TFreePDFZipList(Owner).Ascending, Message);
   // Erst nach Abschluss der nativen Bereichsauswahl korrigieren.
   if SelectionChanged and not FSelectionCheckPending and HandleAllocated and
      not (csDestroying in ComponentState) then
@@ -336,6 +423,7 @@ begin
       end;
     finally List.Items.EndUpdate; end;
     List.Invalidate;
+    InvalidateSortHeader(List);
   finally Selected.Free; end;
 end;
 procedure TFreePDFZipList.Rebuild(const FocusName: string);
@@ -383,6 +471,7 @@ begin
     end;
   finally List.Items.EndUpdate; Folders.Free; end;
   List.Invalidate;
+  InvalidateSortHeader(List);
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 procedure TFreePDFZipList.NavigateRoot;
@@ -670,6 +759,7 @@ begin
   finally Names.Free; end;
   if FMarkedEntries.Count = 0 then FMarkAnchorIndex := -1;
   List.Invalidate;
+  InvalidateSortHeader(List);
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
@@ -694,6 +784,7 @@ begin
   end;
   FMarkAnchorIndex := -1;
   List.Invalidate;
+  InvalidateSortHeader(List);
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
