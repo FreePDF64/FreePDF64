@@ -770,6 +770,8 @@ type
       procedure ZipPreviewCommand(EditMode: Boolean);
       function TransferDragSide(AControl: TObject): Integer;
       function TransferDragTarget(Sender, Source: TObject; X, Y: Integer): string;
+      function TryShellDrag(AList: TLMDShellList; ASide: Integer;
+        Button: TMouseButton; Shift: TShiftState; X, Y: Integer): Boolean;
       procedure TransferDragMouseDown(Sender: TObject; Button: TMouseButton;
         Shift: TShiftState; X, Y: Integer);
       procedure TransferDragOver(Sender, Source: TObject; X, Y: Integer;
@@ -952,6 +954,11 @@ type
 
   TDriveTreeAccess = class(TLMDShellTree);
   TShellListDragAccess = class(TLMDShellList);
+  TFileDragSource = class(TInterfacedObject, IDropSource)
+  public
+    function QueryContinueDrag(fEscapePressed: BOOL; grfKeyState: Longint): HResult; stdcall;
+    function GiveFeedback(dwEffect: Longint): HResult; stdcall;
+  end;
   TExplorerDropTarget = class(TInterfacedObject, IDropTarget)
   private
     FOwner: TFreePDF64_Form;
@@ -3521,7 +3528,7 @@ begin
       for I := 0 to FileCount - 1 do
       begin
         // if p^[i] &lt;&gt; nil then
-        if p^[I] = NIL then
+        if p^[I] <> NIL then
           Malloc.Free(p^[I]);
       end;
       FreeMem(p);
@@ -11405,6 +11412,66 @@ begin
             ((I = 2) and (AControl = LMDShellList2)) then Exit(I);
 end;
 
+function TFileDragSource.QueryContinueDrag(fEscapePressed: BOOL;
+  grfKeyState: Longint): HResult;
+begin
+  if fEscapePressed then Exit(DRAGDROP_S_CANCEL);
+  if (grfKeyState and MK_LBUTTON) = 0 then Exit(DRAGDROP_S_DROP);
+  Result := S_OK;
+end;
+
+function TFileDragSource.GiveFeedback(dwEffect: Longint): HResult;
+begin
+  Result := DRAGDROP_S_USEDEFAULTCURSORS;
+end;
+
+function TFreePDF64_Form.TryShellDrag(AList: TLMDShellList; ASide: Integer;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Integer): Boolean;
+var Folder: TLMDShellFolder; Item: TListItem; P: TPoint;
+  Base, Key, Name: string; Files: TStringList; I: Integer;
+  Data: IDataObject; Source: IDropSource; Effect: Longint;
+begin
+  Result := False;
+  if not FExplorerOle or TransferUIActive or (Button <> mbLeft) or
+     (ssCtrl in Shift) or (ssShift in Shift) or (ssDouble in Shift) or
+     AList.IsEditing or Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then Exit;
+  if ASide = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  Base := Folder.ActiveFolder.PathName;
+  if not DirectoryExists(Base) then Exit;
+  Item := AList.GetItemAt(X, Y);
+  if not Assigned(Item) or (Item.Caption = '..') then Exit;
+  Name := Item.Caption;
+  Key := MarkedItemKey(Folder, AList, Item.Index);
+  Files := TStringList.Create;
+  try
+    if Assigned(FMarkedPaths[ASide]) and FMarkedPaths[ASide].ContainsKey(Key) then
+      for I := 0 to AList.Items.Count - 1 do
+      begin
+        Key := MarkedItemKey(Folder, AList, I);
+        if (Key <> '') and FMarkedPaths[ASide].ContainsKey(Key) then
+          Files.Add(AList.Items[I].Caption);
+      end;
+    if Files.Count = 0 then Files.Add(Name);
+    P := AList.ClientToScreen(Point(X, Y));
+    if not Winapi.Windows.DragDetect(AList.Handle, P) then Exit;
+    Result := True;
+    FActiveListSide := ASide;
+    try
+      Data := GetFileListDataObject(Base, Files);
+      if not Assigned(Data) then Exit;
+      Source := TFileDragSource.Create;
+      Effect := DROPEFFECT_NONE;
+      // Nur Kopieren anbieten: externe Ziele dürfen keine Originale entfernen.
+      DoDragDrop(Data, Source, DROPEFFECT_COPY, Effect);
+    except
+      on E: Exception do MessageDlg('Drag & Drop: ' + E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    Files.Free;
+  end;
+end;
+
 procedure TFreePDF64_Form.TransferDragMouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var Item: TListItem; Side: Integer;
@@ -11426,6 +11493,7 @@ begin
     Item := LMDShellList2.GetItemAt(X, Y);
   end;
   if not Assigned(Item) or (Item.Caption = '..') then Exit;
+  if FExplorerOle and not Assigned(FZipViews[1]) and not Assigned(FZipViews[2]) then Exit;
   // VCL wartet auf die normale Ziehschwelle; ein einfacher Klick bleibt ein Klick.
   TControl(Sender).BeginDrag(False);
 end;
@@ -15224,6 +15292,7 @@ procedure TFreePDF64_Form.LMDShellList1MouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X,
   Y: Integer);
 begin
+  if TryShellDrag(LMDShellList1, 1, Button, Shift, X, Y) then Exit;
   HandleListMouseDown(LMDShellList1, 1, Button, Shift, X, Y);
   TransferDragMouseDown(Sender, Button, Shift, X, Y);
 end;
@@ -15238,6 +15307,7 @@ procedure TFreePDF64_Form.LMDShellList2MouseDown(Sender: TObject;
   Button: TMouseButton; Shift: TShiftState; X,
   Y: Integer);
 begin
+  if TryShellDrag(LMDShellList2, 2, Button, Shift, X, Y) then Exit;
   HandleListMouseDown(LMDShellList2, 2, Button, Shift, X, Y);
   TransferDragMouseDown(Sender, Button, Shift, X, Y);
 end;
