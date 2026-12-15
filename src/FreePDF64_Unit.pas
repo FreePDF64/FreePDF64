@@ -11639,7 +11639,8 @@ var
   CursorIndex: Integer;
   State: TLVItem;
 begin
-  if FDriveSelectionBusy or not FormLoaded or (Screen.ActiveForm <> Self) or TransferUIActive or
+  if PDFReportActive or FDriveSelectionBusy or not FormLoaded or
+     (Screen.ActiveForm <> Self) or TransferUIActive or
      SearchShellGuardActive or (FRefreshDepth <> 0) or
      FFolderChangeActive1 or FFolderChangeActive2 then Exit;
   if FActiveListSide = 2 then begin A := LMDShellList2; B := LMDShellList1; end
@@ -15702,9 +15703,11 @@ procedure TFreePDF64_Form.MemoBtnClick(Sender: TObject);
 var
   PreviewSource, InfoSource: TLMDShellList;
   InfoName: string;
-  I, ZipSide: Integer;
+  I, ZipSide, ReportSide: Integer;
   Item: TListItem;
 begin
+  ReportSide := 0;
+  if PDFReportActive then ReportSide := FActiveListSide;
   ZipSide := FZipTextPreviewSide;
   FZipTextPreviewSide := 0;
   PreviewSource := FTextPreviewSource;
@@ -15714,7 +15717,6 @@ begin
   FInfoPreviewSource := nil;
   FInfoPreviewName := '';
   // Dieser Handler wird durch die Bericht-Schaltfläche manuell ausgelöst.
-  PDFReportActive := False;
   if IsIconic(Suche_Form.Handle) then
     Suche_Form.WindowState := wsNormal;
 
@@ -15728,6 +15730,22 @@ begin
     PDF_Erstellung.Visible := True;
     FormatBtn.Visible := True;
     PanelBottom.Visible := True;
+
+    // Fokus nach dem Bericht ohne Neuauswahl wiederherstellen.
+    if ReportSide in [1, 2] then
+    begin
+      if Assigned(FZipViews[ReportSide]) then
+      begin
+        if FZipViews[ReportSide].ListView.CanFocus then
+          FZipViews[ReportSide].ListView.SetFocus;
+      end
+      else if ReportSide = 1 then
+      begin
+        if LMDShellList1.CanFocus then LMDShellList1.SetFocus;
+      end
+      else if LMDShellList2.CanFocus then
+        LMDShellList2.SetFocus;
+    end;
 
     // Tastaturfokus nach der Textvorschau an die ursprüngliche Liste zurückgeben.
     if Assigned(PreviewSource) and PreviewSource.CanFocus then
@@ -15768,6 +15786,8 @@ begin
       end;
     end;
   end;
+
+  PDFReportActive := False;
 
   StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
     [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
