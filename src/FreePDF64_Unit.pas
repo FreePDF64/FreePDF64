@@ -715,6 +715,7 @@ type
       FColumnQuietUntil: array[1..2] of UInt64;
       FColumnQuietTimer: TTimer;
       FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
+      FCenterSearchResult: array[1..2] of Boolean;
       FMarkedPaths: array[1..2] of TDictionary<string, Byte>;
       FMarkedFolderPath: array[1..2] of string;
       FMarkAnchorIndex: array[1..2] of Integer;
@@ -3928,6 +3929,26 @@ begin
      (AList.Items[0].Caption = '..') then Dec(Result);
 end;
 
+procedure CenterSearchListItem(AList: TLMDShellList; AIndex: Integer);
+var
+  R: TRect;
+  TopIndex, PageCount, TargetTop: Integer;
+begin
+  if not AList.HandleAllocated or (AIndex < 0) then Exit;
+  SendMessage(AList.Handle, LVM_ENSUREVISIBLE, AIndex, 0);
+  PageCount := Integer(SendMessage(AList.Handle, LVM_GETCOUNTPERPAGE, 0, 0));
+  if PageCount <= 1 then Exit;
+  TopIndex := Integer(SendMessage(AList.Handle, LVM_GETTOPINDEX, 0, 0));
+  TargetTop := AIndex - PageCount div 2;
+  if TargetTop < 0 then TargetTop := 0;
+  R := Default(TRect);
+  R.Left := LVIR_BOUNDS;
+  if SendMessage(AList.Handle, LVM_GETITEMRECT, AIndex, LPARAM(@R)) <> 0 then
+    if R.Bottom > R.Top then
+      SendMessage(AList.Handle, LVM_SCROLL, 0,
+        (TargetTop - TopIndex) * (R.Bottom - R.Top));
+end;
+
 procedure TFreePDF64_Form.GoToSearchResult(const APath: string);
 var
   Side, I: Integer;
@@ -3991,6 +4012,7 @@ begin
     // Nach der verzögerten Gruppierung die Auswahl erneut sicherstellen.
     FReturnChild[Side] := Child;
     FReturnDisplay[Side] := '';
+    FCenterSearchResult[Side] := True;
     FStatusUpdateSides := FStatusUpdateSides or Side;
     PostMessage(Handle, WM_APP + 173, 0, 0);
     L.Invalidate;
@@ -9180,6 +9202,7 @@ begin
     // Auswahl auch nach einer weiteren Shell-Aktualisierung wiederherstellen.
     FReturnChild[Side] := Child;
     FReturnDisplay[Side] := DisplayChild;
+    FCenterSearchResult[Side] := False;
     AList.SetFocus;
     // Lokale Unterordner erst nach der abschliessenden Gruppierung markieren.
     // Laufwerkswurzeln und virtuelle Ordner behalten den bisherigen Sonderpfad.
@@ -11639,8 +11662,7 @@ var
   CursorIndex: Integer;
   State: TLVItem;
 begin
-  if PDFReportActive or FDriveSelectionBusy or not FormLoaded or
-     (Screen.ActiveForm <> Self) or TransferUIActive or
+  if FDriveSelectionBusy or not FormLoaded or (Screen.ActiveForm <> Self) or TransferUIActive or
      SearchShellGuardActive or (FRefreshDepth <> 0) or
      FFolderChangeActive1 or FFolderChangeActive2 then Exit;
   if FActiveListSide = 2 then begin A := LMDShellList2; B := LMDShellList1; end
@@ -15703,11 +15725,9 @@ procedure TFreePDF64_Form.MemoBtnClick(Sender: TObject);
 var
   PreviewSource, InfoSource: TLMDShellList;
   InfoName: string;
-  I, ZipSide, ReportSide: Integer;
+  I, ZipSide: Integer;
   Item: TListItem;
 begin
-  ReportSide := 0;
-  if PDFReportActive then ReportSide := FActiveListSide;
   ZipSide := FZipTextPreviewSide;
   FZipTextPreviewSide := 0;
   PreviewSource := FTextPreviewSource;
@@ -15717,6 +15737,7 @@ begin
   FInfoPreviewSource := nil;
   FInfoPreviewName := '';
   // Dieser Handler wird durch die Bericht-Schaltfläche manuell ausgelöst.
+  PDFReportActive := False;
   if IsIconic(Suche_Form.Handle) then
     Suche_Form.WindowState := wsNormal;
 
@@ -15730,22 +15751,6 @@ begin
     PDF_Erstellung.Visible := True;
     FormatBtn.Visible := True;
     PanelBottom.Visible := True;
-
-    // Fokus nach dem Bericht ohne Neuauswahl wiederherstellen.
-    if ReportSide in [1, 2] then
-    begin
-      if Assigned(FZipViews[ReportSide]) then
-      begin
-        if FZipViews[ReportSide].ListView.CanFocus then
-          FZipViews[ReportSide].ListView.SetFocus;
-      end
-      else if ReportSide = 1 then
-      begin
-        if LMDShellList1.CanFocus then LMDShellList1.SetFocus;
-      end
-      else if LMDShellList2.CanFocus then
-        LMDShellList2.SetFocus;
-    end;
 
     // Tastaturfokus nach der Textvorschau an die ursprüngliche Liste zurückgeben.
     if Assigned(PreviewSource) and PreviewSource.CanFocus then
@@ -15786,8 +15791,6 @@ begin
       end;
     end;
   end;
-
-  PDFReportActive := False;
 
   StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
     [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
@@ -16502,12 +16505,14 @@ begin
   OldPath := FSelectionFolder[Side];
   if Suche_ItemAnzeigen then
   begin
+    FCenterSearchResult[Side] := False;
     FReturnChild[Side] := '';
     FReturnDisplay[Side] := '';
   end
   else if not SameText(NewPath, OldPath) then
   begin
     FDriveMulti[Side] := False;
+    FCenterSearchResult[Side] := False;
     FReturnChild[Side] := '';
     FReturnDisplay[Side] := '';
     if (OldPath <> '') and (NewPath <> '') and
@@ -16529,7 +16534,11 @@ var
   Item: TListItem;
 begin
 
-  if FReturnChild[Side] = '' then Exit;
+  if FReturnChild[Side] = '' then
+  begin
+    FCenterSearchResult[Side] := False;
+    Exit;
+  end;
   if Side = 1 then AList := LMDShellList1 else AList := LMDShellList2;
   // Bereits korrekt wiederhergestellte Auswahl nicht erneut suchen oder setzen.
   Item := AList.ItemFocused;
@@ -16540,7 +16549,11 @@ begin
     begin
       FReturnChild[Side] := '';
       FReturnDisplay[Side] := '';
-      Item.MakeVisible(False);
+      if FCenterSearchResult[Side] then
+        CenterSearchListItem(AList, Item.Index)
+      else
+        Item.MakeVisible(False);
+      FCenterSearchResult[Side] := False;
       Exit;
     end;
   for I := 0 to AList.Items.Count - 1 do
@@ -16557,12 +16570,17 @@ begin
       AList.Selected := Item;
       Item.Selected := True;
       Item.Focused := True;
-      Item.MakeVisible(False);
+      if FCenterSearchResult[Side] then
+        CenterSearchListItem(AList, Item.Index)
+      else
+        Item.MakeVisible(False);
+      FCenterSearchResult[Side] := False;
       Break;
     end;
   end;
   FReturnChild[Side] := '';
   FReturnDisplay[Side] := '';
+  FCenterSearchResult[Side] := False;
 end;
 
 procedure TFreePDF64_Form.ColumnQuietTimerTick(Sender: TObject);
