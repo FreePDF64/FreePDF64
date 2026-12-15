@@ -5120,8 +5120,6 @@ begin
   end;
 
   // Normale Suche
-  Suche_ItemAnzeigen := True;
-
   // Markierten Eintrag holen
   s := '';
 
@@ -5143,6 +5141,22 @@ begin
   if (Length(s) > 0) and (s[Length(s)] = ']') then
     Delete(s, Length(s), 1);
 
+  // Normale Suchtreffer über die zentrale Navigation öffnen.
+  // ZIP-interne Treffer behalten ihren bisherigen Navigationsweg.
+  if not FZipResults then
+  begin
+    if FreePDF64_Form.TrayIcon1.Visible then
+      FreePDF64_Form.TrayIcon1Click(Sender);
+    if (Sender = ListBox1) and FileExists(s) and
+       SameText(ExtractFileExt(s), '.pdf') then
+      Btn_8Click(Sender);
+    Close;
+    FreePDF64_Form.BringToFront;
+    FreePDF64_Form.GoToSearchResult(s);
+    Exit;
+  end;
+
+  Suche_ItemAnzeigen := True;
   FreePDF64_Form.BringToFront;
 
   // ============================================================

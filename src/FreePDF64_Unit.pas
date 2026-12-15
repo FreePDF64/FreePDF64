@@ -875,6 +875,7 @@ type
       { Public-Deklarationen }
       PDF_UeberwachungsDatei: string;
       FormLoaded: Boolean;
+      procedure GoToSearchResult(const APath: string);
       procedure RefreshTransferList(AList: TLMDShellList);
       procedure RefreshSearchTransfer(const Dest: string; Paths: TStrings; AMove: Boolean);
       procedure AllesSpeichern;
@@ -3925,6 +3926,77 @@ begin
   if (Result > 0) and (AList.Items.Count > 0) and
      ((ListView_GetItemState(AList.Handle, 0, LVIS_SELECTED) and LVIS_SELECTED) <> 0) and
      (AList.Items[0].Caption = '..') then Dec(Result);
+end;
+
+procedure TFreePDF64_Form.GoToSearchResult(const APath: string);
+var
+  Side, I: Integer;
+  L: TLMDShellList;
+  Folder: TLMDShellFolder;
+  Target, ParentPath, Child: string;
+  function FindTarget: Integer;
+  var J: Integer;
+  begin
+    Result := -1;
+    for J := 0 to L.Items.Count - 1 do
+      if SameText(L.Items[J].Caption, Child) then
+        Exit(J);
+  end;
+begin
+  Target := ExcludeTrailingPathDelimiter(APath);
+  ParentPath := ExtractFilePath(Target);
+  Child := ExtractFileName(Target);
+  if (Child = '') or not DirectoryExists(ParentPath) then Exit;
+  Side := FActiveListSide;
+  if Side = 2 then
+  begin
+    L := LMDShellList2;
+    Folder := LMDShellFolder2;
+  end
+  else
+  begin
+    Side := 1;
+    L := LMDShellList1;
+    Folder := LMDShellFolder1;
+  end;
+  ZipClosePane(Side, False);
+  Suche_ItemAnzeigen := True;
+  try
+    Folder.ChDir(ParentPath);
+    if not Assigned(Folder.ActiveFolder) then Exit;
+    if not SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+      ExcludeTrailingPathDelimiter(ParentPath)) then Exit;
+    I := FindTarget;
+    // Nur bei fehlendem Treffer die Liste synchron neu einlesen.
+    if I < 0 then
+    begin
+      Suche_ItemAnzeigen := True;
+      Inc(FRefreshDepth);
+      try
+        L.RefreshData;
+      finally
+        Dec(FRefreshDepth);
+      end;
+      I := FindTarget;
+    end;
+    ClearMarkedItems(L, Side);
+    if L.CanFocus then L.SetFocus;
+    if I >= 0 then
+    begin
+      L.ItemIndex := I;
+      L.Selected := L.Items[I];
+      L.Items[I].Focused := True;
+      L.Items[I].MakeVisible(False);
+    end;
+    // Nach der verzögerten Gruppierung die Auswahl erneut sicherstellen.
+    FReturnChild[Side] := Child;
+    FReturnDisplay[Side] := '';
+    FStatusUpdateSides := FStatusUpdateSides or Side;
+    PostMessage(Handle, WM_APP + 173, 0, 0);
+    L.Invalidate;
+  finally
+    Suche_ItemAnzeigen := False;
+  end;
 end;
 
 procedure TFreePDF64_Form.RefreshTransferList(AList: TLMDShellList);
