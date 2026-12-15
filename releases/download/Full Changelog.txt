@@ -1,3 +1,9 @@
+15.12.2026 V9.0.0
+Neu -> Registerkartenverwaltung: Mehrere Verzeichnisse und ZIP-Archive in beiden Dateifenstern öffnen, Registerkarten umbenennen, duplizieren, sperren und per Drag & Drop sortieren.
+Neu -> Neue Funktionsübersicht - eine Integrierte Hilfe mit Live-Suche.
+Neu -> Ausführliche Dokumentation mit zahlreichen Abbildungen und Praxisbeispielen.
+Fix -> Optimierte Benutzeroberfläche: Verbesserte Laufwerksleisten, Tastaturnavigation und flüssigere Darstellung.
+Fix -> Zahlreiche Codeoptimierungen und Fehlerkorrekturen.
 14.12.2026 V8.3.0
 Neu -> ZIP-Archive lassen sich direkt im Dateimanager öffnen und wie normale Verzeichnisse verwenden.
 Neu -> ZIP-Archive erstellen und entpacken über Alt+F5, Alt+F9 und das Kontextmenü.
