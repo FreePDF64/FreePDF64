@@ -57,6 +57,8 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure OpenArchive(const AFileName: string);
+    procedure SaveTabState(S: TStrings);
+    procedure LoadTabState(S: TStrings);
     procedure ReloadArchive(const FocusName: string = '');
     procedure ActivateItem;
     procedure NavigateUp;
@@ -145,6 +147,7 @@ constructor TFreePDFZipList.Create(AOwner: TComponent);
 var S: string; C: TListColumn;
 begin
   inherited Create(AOwner);
+  Visible := False;
   if AOwner is TWinControl then Parent := TWinControl(AOwner);
   BevelOuter := bvNone; Caption := '';
   Width := 850; Height := 520;
@@ -212,6 +215,67 @@ begin
     finally Temp.Free; end;
   finally Z.Free; end;
 end;
+procedure TFreePDFZipList.SaveTabState(S: TStrings);
+var I: Integer; K: string;
+begin
+  S.Clear;
+  S.Add(CurrentPath);
+  S.Add(IntToStr(SortIndex));
+  S.Add(IntToStr(Ord(Ascending)));
+  I := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  if (I >= 0) and (I < Entries.Count) then S.Add(Entries[I].Name) else S.Add('');
+  I := ListView_GetTopIndex(List.Handle);
+  if (I >= 0) and (I < Entries.Count) then S.Add(Entries[I].Name) else S.Add('');
+  for K in FMarkedEntries.Keys do S.Add(K);
+end;
+
+procedure TFreePDFZipList.LoadTabState(S: TStrings);
+var I, J, TopIndex, FocusIndex: Integer; E: TEntry; P, K: string;
+    Found: Boolean; R: TRect;
+begin
+  if not Assigned(S) or (S.Count < 5) then Exit;
+  P := S[0];
+  while P <> '' do
+  begin
+    Found := False;
+    for E in ArchiveEntries do
+      if Copy(E.Name, 1, Length(P)) = P then begin Found := True; Break; end;
+    if Found then Break;
+    P := Copy(P, 1, LastDelimiter('/', Copy(P, 1, Length(P)-1)));
+  end;
+  CurrentPath := P;
+  SortIndex := EnsureRange(StrToIntDef(S[1], 0), 0, 3);
+  Ascending := S[2] = '1';
+  Rebuild('');
+  FMarkedEntries.Clear;
+  FMarkAnchorIndex := -1;
+  FocusIndex := -1; TopIndex := -1;
+  for I := 0 to Entries.Count - 1 do
+  begin
+    if Entries[I].Name = S[3] then FocusIndex := I;
+    if Entries[I].Name = S[4] then TopIndex := I;
+    K := MarkedKey(I);
+    if K <> '' then
+      for J := 5 to S.Count - 1 do
+        if K = S[J] then begin FMarkedEntries.AddOrSetValue(K, 0); Break; end;
+  end;
+  if FocusIndex >= 0 then
+  begin
+    ListView_SetItemState(List.Handle, -1, 0, LVIS_SELECTED or LVIS_FOCUSED);
+    ListView_SetItemState(List.Handle, FocusIndex, LVIS_SELECTED or LVIS_FOCUSED,
+      LVIS_SELECTED or LVIS_FOCUSED);
+    List.Items[FocusIndex].MakeVisible(False);
+  end;
+  if TopIndex >= 0 then
+  begin
+    R := Default(TRect); R.Left := LVIR_BOUNDS;
+    if SendMessage(List.Handle, LVM_GETITEMRECT, TopIndex, LPARAM(@R)) <> 0 then
+      SendMessage(List.Handle, LVM_SCROLL, 0,
+        (TopIndex - ListView_GetTopIndex(List.Handle)) * (R.Bottom - R.Top));
+  end;
+  List.Invalidate;
+end;
+
 procedure TFreePDFZipList.ReloadArchive(const FocusName: string);
 var A, P: string; S: Integer; D, Found: Boolean; E: TEntry;
 begin
@@ -436,20 +500,19 @@ begin
       end
       else if ssCtrl in Shift then
       begin
-        // Strg+Klick markiert ausschließlich Ausgangspunkt und Klickziel.
-        // Die Einträge dazwischen bleiben unverändert.
-        if FocusIndex < 0 then FocusIndex := HitIndex;
-        if (FocusIndex >= 0) and (FocusIndex < Entries.Count) then
-        begin
-          K := MarkedKey(FocusIndex);
-          if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
-        end;
+        // Beim ersten Strg+Klick den bisherigen Cursor übernehmen.
+        // Danach ausschließlich das Klickziel umschalten.
         K := MarkedKey(HitIndex);
-        if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
-        FMarkAnchorIndex := FocusIndex;
-        List.Invalidate;
-        List.Items[HitIndex].Update;
-        List.Update;
+        if K <> '' then
+        begin
+          if (FMarkedEntries.Count = 0) and (FocusIndex <> HitIndex) then
+          begin
+            K := MarkedKey(FocusIndex);
+            if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
+          end;
+          ToggleMarkedEntry(HitIndex);
+          List.Update;
+        end;
       end
       else
         ClearMarkedEntries;
@@ -594,14 +657,19 @@ begin
       if Completed[J] and (J < Paths.Count) then Names.Add(Paths[J]);
     if Names.Count = 0 then Exit;
     for I := 0 to Entries.Count - 1 do
-      if not Entries[I].IsParent and
-         ((ListView_GetItemState(List.Handle, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0) then
+      if not Entries[I].IsParent then
       begin
         P := IncludeTrailingPathDelimiter(ArchiveName) +
           StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
-        if Names.IndexOf(P) >= 0 then ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
+        if Names.IndexOf(P) >= 0 then
+        begin
+          FMarkedEntries.Remove(MarkedKey(I));
+          ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
+        end;
       end;
   finally Names.Free; end;
+  if FMarkedEntries.Count = 0 then FMarkAnchorIndex := -1;
+  List.Invalidate;
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 

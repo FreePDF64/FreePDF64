@@ -31,21 +31,22 @@
   TextHeight = 34
   object Splitter1: TSplitter
     Left = 560
-    Top = 95
+    Top = 75
     Width = 5
-    Height = 913
+    Height = 933
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
     Margins.Bottom = 8
     MinSize = 60
+    ExplicitTop = 95
     ExplicitHeight = 928
   end
   object Splitter2: TSplitter
     Left = 1260
-    Top = 95
+    Top = 75
     Width = 5
-    Height = 913
+    Height = 933
     Hint = 'Doppelklick f'#252'r 50/50-Anzeige'
     Margins.Left = 8
     Margins.Top = 8
@@ -54,6 +55,7 @@
     Align = alRight
     MinSize = 60
     ExplicitLeft = 1258
+    ExplicitTop = 95
     ExplicitHeight = 928
   end
   object Splitter3: TSplitter
@@ -75,7 +77,7 @@
     Left = 0
     Top = 0
     Width = 2565
-    Height = 95
+    Height = 75
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -86,16 +88,16 @@
       Left = 1
       Top = 1
       Width = 1938
-      Height = 93
+      Height = 73
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
       Margins.Bottom = 8
       Align = alClient
-      ButtonHeight = 75
-      ButtonWidth = 80
+      ButtonHeight = 70
+      ButtonWidth = 70
       Caption = 'ToolBar1'
-      Images = VirtualImageList1
+      Images = ToolbarImageList
       List = True
       ParentShowHint = False
       AllowTextButtons = True
@@ -115,9 +117,9 @@
         OnClick = FolderBtnClick
       end
       object ToolButton1: TToolButton
-        Left = 68
+        Left = 64
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 5
         Margins.Top = 5
         Margins.Right = 5
@@ -128,7 +130,7 @@
         Style = tbsSeparator
       end
       object RefreshBt: TToolButton
-        Left = 78
+        Left = 72
         Top = 0
         Hint = 'Aktualisieren'
         Margins.Left = 8
@@ -142,7 +144,7 @@
         OnClick = RefreshBtClick
       end
       object BackBtn: TToolButton
-        Left = 146
+        Left = 136
         Top = 0
         Hint = 'Zur'#252'ck'
         Margins.Left = 8
@@ -157,7 +159,7 @@
         OnClick = BackBtnClick
       end
       object FwdBtn: TToolButton
-        Left = 214
+        Left = 200
         Top = 0
         Hint = 'Vorw'#228'rts'
         Margins.Left = 8
@@ -172,9 +174,9 @@
         OnClick = FwdBtnClick
       end
       object ToolButton3: TToolButton
-        Left = 282
+        Left = 264
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -185,7 +187,7 @@
         Style = tbsSeparator
       end
       object TauschenTB: TToolButton
-        Left = 292
+        Left = 272
         Top = 0
         Hint = 'Fenster tauschen'
         Margins.Left = 8
@@ -198,7 +200,7 @@
         OnClick = TauschenTBClick
       end
       object AngleichenTB: TToolButton
-        Left = 360
+        Left = 336
         Top = 0
         Hint = 'Fenster angleichen'
         Margins.Left = 8
@@ -211,7 +213,7 @@
         OnClick = AngleichenTBClick
       end
       object PropertiesBtn: TToolButton
-        Left = 428
+        Left = 400
         Top = 0
         Hint = 'Eigenschaften anzeigen [LEERTASTE]'
         Margins.Left = 8
@@ -226,7 +228,7 @@
         OnClick = PropertiesBtnClick
       end
       object MailBtn: TToolButton
-        Left = 496
+        Left = 464
         Top = 0
         Hint = 'Markierte Datei(en) versenden (Senden an > E-Mail-Empf'#228'nger)'
         Margins.Left = 8
@@ -239,9 +241,9 @@
         OnClick = Sendenan1Click
       end
       object ToolButton4: TToolButton
-        Left = 564
+        Left = 528
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -252,7 +254,7 @@
         Style = tbsSeparator
       end
       object VerbindenBt: TToolButton
-        Left = 574
+        Left = 536
         Top = 0
         Hint = 'PS/PDF zusammenf'#252'gen'
         Margins.Left = 8
@@ -265,7 +267,7 @@
         OnClick = VerbindenBtClick
       end
       object WZSTTB: TToolButton
-        Left = 642
+        Left = 600
         Top = 0
         Hint = 'PDF Wasserzeichen/Stempel einf'#252'gen'
         Margins.Left = 8
@@ -278,9 +280,9 @@
         OnClick = WZSTTBClick
       end
       object ToolButton2: TToolButton
-        Left = 710
+        Left = 664
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 5
         Margins.Top = 5
         Margins.Right = 5
@@ -291,7 +293,7 @@
         Style = tbsSeparator
       end
       object PDFAttachment: TToolButton
-        Left = 720
+        Left = 672
         Top = 0
         Hint = 'PDF Anlage(n) anzeigen und extrahieren'
         Margins.Left = 5
@@ -304,7 +306,7 @@
         OnClick = PDFAttachmentClick
       end
       object ExtractBtn: TToolButton
-        Left = 788
+        Left = 736
         Top = 0
         Hint = 'PDF Bilder extrahieren'
         Margins.Left = 8
@@ -317,7 +319,7 @@
         OnClick = ExtractBtnClick
       end
       object HTMLBtn: TToolButton
-        Left = 856
+        Left = 800
         Top = 0
         Hint = 'PDF zu HTML'
         Margins.Left = 5
@@ -330,7 +332,7 @@
         OnClick = HTMLBtnClick
       end
       object PDFdecrypt: TToolButton
-        Left = 924
+        Left = 864
         Top = 0
         Hint = 'PDF Passwortschutz entfernen'
         Margins.Left = 5
@@ -343,7 +345,7 @@
         OnClick = PDFdecryptClick
       end
       object PDF_Kompress: TToolButton
-        Left = 992
+        Left = 928
         Top = 0
         Hint = 'PDF komprimieren'
         Margins.Left = 5
@@ -356,7 +358,7 @@
         OnClick = PDF_KompressClick
       end
       object PDFFontsBtn: TToolButton
-        Left = 1060
+        Left = 992
         Top = 0
         Hint = 'PDF Schriftarten auflisten'
         Margins.Left = 5
@@ -369,7 +371,7 @@
         OnClick = PDFFontsBtnClick
       end
       object ToolButtonPDFViewer: TToolButton
-        Left = 1128
+        Left = 1056
         Top = 0
         Margins.Left = 5
         Margins.Top = 5
@@ -381,9 +383,9 @@
         OnMouseDown = ToolButtonPDFViewerMouseDown
       end
       object ToolButton5: TToolButton
-        Left = 1196
+        Left = 1120
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -394,7 +396,7 @@
         Style = tbsSeparator
       end
       object SearchBtn: TToolButton
-        Left = 1206
+        Left = 1128
         Top = 0
         Hint = 'Suchen...'
         Margins.Left = 5
@@ -407,7 +409,7 @@
         OnClick = SearchBtnClick
       end
       object PDFInfoBtn: TToolButton
-        Left = 1274
+        Left = 1192
         Top = 0
         Hint = 
           'Umfangreiche Datei/Ordnerinformationen (Metadaten) anzeigen:'#13#10'RM' +
@@ -422,7 +424,7 @@
         OnClick = PDFInfoBtnClick
       end
       object PrüfBtn: TToolButton
-        Left = 1342
+        Left = 1256
         Top = 0
         Hint = 'PDF-Pr'#252'fbericht: PDF pr'#252'fen...'
         Margins.Left = 5
@@ -435,9 +437,9 @@
         OnClick = PrüfBtnClick
       end
       object ToolButton7: TToolButton
-        Left = 1410
+        Left = 1320
         Top = 0
-        Width = 10
+        Width = 8
         Margins.Left = 5
         Margins.Top = 5
         Margins.Right = 5
@@ -448,7 +450,7 @@
         Style = tbsSeparator
       end
       object LogBt: TToolButton
-        Left = 1420
+        Left = 1328
         Top = 0
         Margins.Left = 8
         Margins.Top = 8
@@ -460,7 +462,7 @@
         OnMouseDown = LogBtMouseDown
       end
       object MemoBtn: TToolButton
-        Left = 1488
+        Left = 1392
         Top = 0
         Hint = 'Unteres Anzeigefenster schlie'#223'en [ESC]'
         Margins.Left = 5
@@ -477,7 +479,7 @@
       Left = 2204
       Top = 1
       Width = 360
-      Height = 93
+      Height = 73
       Cursor = crHandPoint
       Hint = 
         #214'ffnet das Einstellungsfenster f'#252'r'#13#10#220'berwachung und manuelle Ers' +
@@ -497,7 +499,7 @@
       Font.Style = [fsBold]
       ImageIndex = 100
       ImageName = '1976057_config_configuration_settings_icon'
-      Images = VirtualImageList1
+      Images = ToolbarImageList
       ParentBiDiMode = False
       ParentDoubleBuffered = False
       ParentFont = False
@@ -509,7 +511,7 @@
       Left = 2024
       Top = 1
       Width = 180
-      Height = 93
+      Height = 73
       Hint = #220'berwachungseinstellungen'
       Margins.Left = 8
       Margins.Top = 8
@@ -522,7 +524,7 @@
       Font.Height = -30
       Font.Name = 'Segoe UI Semibold'
       Font.Style = [fsBold]
-      Images = VirtualImageList1
+      Images = ToolbarImageList
       NumGlyphs = 2
       ParentFont = False
       ParentShowHint = False
@@ -537,7 +539,7 @@
       Left = 1939
       Top = 1
       Width = 85
-      Height = 93
+      Height = 73
       Hint = 'Alle wichtigen Statusinformationen anzeigen'
       Margins.Left = 8
       Margins.Top = 8
@@ -551,7 +553,7 @@
       Font.Style = [fsBold]
       ImageIndex = 0
       ImageName = 'Item1'
-      Images = VirtualImageList1
+      Images = ToolbarImageList
       NumGlyphs = 2
       ParentFont = False
       ParentShowHint = False
@@ -980,9 +982,9 @@
   end
   object PanelR: TPanel
     Left = 1265
-    Top = 95
+    Top = 75
     Width = 1300
-    Height = 913
+    Height = 933
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -995,7 +997,7 @@
       Left = 561
       Top = 1
       Width = 7
-      Height = 911
+      Height = 931
       Hint = 'Doppelklick f'#252'r 50/50'
       Margins.Left = 8
       Margins.Top = 8
@@ -1011,7 +1013,7 @@
       Left = 1
       Top = 1
       Width = 560
-      Height = 911
+      Height = 931
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1044,7 +1046,7 @@
         Left = 1
         Top = 46
         Width = 558
-        Height = 864
+        Height = 884
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1082,7 +1084,7 @@
       Left = 568
       Top = 1
       Width = 731
-      Height = 911
+      Height = 931
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1092,12 +1094,12 @@
       TabOrder = 1
       DesignSize = (
         731
-        911)
+        931)
       object Image1: TImage
         Left = 1
         Top = 46
         Width = 729
-        Height = 822
+        Height = 842
         Hint = 
           '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
           ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1120,7 +1122,7 @@
         Left = 1
         Top = 46
         Width = 729
-        Height = 822
+        Height = 842
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -1159,6 +1161,12 @@
             DataType = cdWriteDateTime
             Caption = #196'nderungsdatum'
             MaxWidth = 300
+            Visible = True
+          end
+          item
+            DataType = cdAttributes
+            Caption = 'Attr.'
+            MaxWidth = 100
             Visible = True
           end>
         StoreSettings = False
@@ -1241,7 +1249,7 @@
       end
       object StatusBar_Right: TStatusBar
         Left = 1
-        Top = 868
+        Top = 888
         Width = 729
         Height = 42
         Margins.Left = 8
@@ -1412,9 +1420,9 @@
   end
   object Panel_Left: TPanel
     Left = 0
-    Top = 95
+    Top = 75
     Width = 560
-    Height = 913
+    Height = 933
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -1427,7 +1435,7 @@
       Left = 1
       Top = 46
       Width = 558
-      Height = 866
+      Height = 886
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -1503,9 +1511,9 @@
   end
   object PanelL: TPanel
     Left = 565
-    Top = 95
+    Top = 75
     Width = 695
-    Height = 913
+    Height = 933
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -1516,12 +1524,12 @@
     OnResize = PanelLResize
     DesignSize = (
       695
-      913)
+      933)
     object Image2: TImage
       Left = 1
       Top = 46
       Width = 693
-      Height = 824
+      Height = 844
       Hint = 
         '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
         ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1544,7 +1552,7 @@
       Left = 1
       Top = 46
       Width = 693
-      Height = 824
+      Height = 844
       Margins.Left = 0
       Margins.Top = 0
       Margins.Right = 0
@@ -1583,6 +1591,12 @@
           DataType = cdWriteDateTime
           Caption = #196'nderungsdatum'
           MaxWidth = 300
+          Visible = True
+        end
+        item
+          DataType = cdAttributes
+          Caption = 'Attr.'
+          MaxWidth = 100
           Visible = True
         end>
       StoreSettings = False
@@ -1646,7 +1660,7 @@
     end
     object StatusBar_Left: TStatusBar
       Left = 1
-      Top = 870
+      Top = 890
       Width = 693
       Height = 42
       Margins.Left = 8
@@ -71345,6 +71359,543 @@
     ImageCollection = ImageCollection1
     Width = 60
     Height = 60
+    Left = 129
+    Top = 899
+  end
+  object ToolbarImageList: TVirtualImageList
+    Images = <
+      item
+        CollectionIndex = 0
+        CollectionName = 'Item1'
+        Name = 'Item1'
+      end
+      item
+        CollectionIndex = 1
+        CollectionName = 'Item5'
+        Name = 'Item2'
+      end
+      item
+        CollectionIndex = 1
+        CollectionName = 'Item5'
+        Name = 'Item3'
+      end
+      item
+        CollectionIndex = 2
+        CollectionName = 'Item6'
+        Name = 'Item4'
+      end
+      item
+        CollectionIndex = 1
+        CollectionName = 'Item5'
+        Name = 'Item5'
+      end
+      item
+        CollectionIndex = 2
+        CollectionName = 'Item6'
+        Name = 'Item6'
+      end
+      item
+        CollectionIndex = 3
+        CollectionName = 'Item7'
+        Name = 'Item7'
+      end
+      item
+        CollectionIndex = 4
+        CollectionName = 'Item8'
+        Name = 'Item8'
+      end
+      item
+        CollectionIndex = 5
+        CollectionName = 'Item9'
+        Name = 'Item9'
+      end
+      item
+        CollectionIndex = 6
+        CollectionName = 'Item10'
+        Name = 'Item10'
+      end
+      item
+        CollectionIndex = 7
+        CollectionName = 'Item16'
+        Name = 'Item11'
+      end
+      item
+        CollectionIndex = 7
+        CollectionName = 'Item16'
+        Name = 'Item12'
+      end
+      item
+        CollectionIndex = 9
+        CollectionName = 'Item18'
+        Name = 'Item13'
+      end
+      item
+        CollectionIndex = 8
+        CollectionName = 'Item17'
+        Name = 'Item14'
+      end
+      item
+        CollectionIndex = 9
+        CollectionName = 'Item18'
+        Name = 'Item15'
+      end
+      item
+        CollectionIndex = 7
+        CollectionName = 'Item16'
+        Name = 'Item16'
+      end
+      item
+        CollectionIndex = 8
+        CollectionName = 'Item17'
+        Name = 'Item17'
+      end
+      item
+        CollectionIndex = 9
+        CollectionName = 'Item18'
+        Name = 'Item18'
+      end
+      item
+        CollectionIndex = 10
+        CollectionName = 'Item19'
+        Name = 'Item19'
+      end
+      item
+        CollectionIndex = 11
+        CollectionName = 'Item20'
+        Name = 'Item20'
+      end
+      item
+        CollectionIndex = 12
+        CollectionName = 'Item21'
+        Name = 'Item21'
+      end
+      item
+        CollectionIndex = 16
+        CollectionName = 'Item35'
+        Name = 'Item22'
+      end
+      item
+        CollectionIndex = 17
+        CollectionName = 'Item39'
+        Name = 'Item23'
+      end
+      item
+        CollectionIndex = 18
+        CollectionName = 'Item41'
+        Name = 'Item24'
+      end
+      item
+        CollectionIndex = 14
+        CollectionName = 'Item30'
+        Name = 'Item25'
+      end
+      item
+        CollectionIndex = 15
+        CollectionName = 'Item33'
+        Name = 'Item26'
+      end
+      item
+        CollectionIndex = 19
+        CollectionName = 'Item42'
+        Name = 'Item27'
+      end
+      item
+        CollectionIndex = 15
+        CollectionName = 'Item33'
+        Name = 'Item28'
+      end
+      item
+        CollectionIndex = 13
+        CollectionName = 'Item29'
+        Name = 'Item29'
+      end
+      item
+        CollectionIndex = 14
+        CollectionName = 'Item30'
+        Name = 'Item30'
+      end
+      item
+        CollectionIndex = 15
+        CollectionName = 'Item33'
+        Name = 'Item31'
+      end
+      item
+        CollectionIndex = 16
+        CollectionName = 'Item35'
+        Name = 'Item32'
+      end
+      item
+        CollectionIndex = 15
+        CollectionName = 'Item33'
+        Name = 'Item33'
+      end
+      item
+        CollectionIndex = 18
+        CollectionName = 'Item41'
+        Name = 'Item34'
+      end
+      item
+        CollectionIndex = 16
+        CollectionName = 'Item35'
+        Name = 'Item35'
+      end
+      item
+        CollectionIndex = 21
+        CollectionName = 'Item47'
+        Name = 'Item36'
+      end
+      item
+        CollectionIndex = 49
+        CollectionName = 'Item58'
+        Name = 'Item38'
+      end
+      item
+        CollectionIndex = 17
+        CollectionName = 'Item39'
+        Name = 'Item39'
+      end
+      item
+        CollectionIndex = 21
+        CollectionName = 'Item47'
+        Name = 'Item40'
+      end
+      item
+        CollectionIndex = 18
+        CollectionName = 'Item41'
+        Name = 'Item41'
+      end
+      item
+        CollectionIndex = 19
+        CollectionName = 'Item42'
+        Name = 'Item42'
+      end
+      item
+        CollectionIndex = 20
+        CollectionName = 'Item43'
+        Name = 'Item43'
+      end
+      item
+        CollectionIndex = 21
+        CollectionName = 'Item47'
+        Name = 'Item44'
+      end
+      item
+        CollectionIndex = 49
+        CollectionName = 'Item58'
+        Name = 'Item46'
+      end
+      item
+        CollectionIndex = 21
+        CollectionName = 'Item47'
+        Name = 'Item47'
+      end
+      item
+        CollectionIndex = 22
+        CollectionName = 'Item48'
+        Name = 'Item48'
+      end
+      item
+        CollectionIndex = 23
+        CollectionName = 'Item49'
+        Name = 'Item49'
+      end
+      item
+        CollectionIndex = 26
+        CollectionName = 'Item60'
+        Name = 'Item50'
+      end
+      item
+        CollectionIndex = 27
+        CollectionName = 'Item61'
+        Name = 'Item51'
+      end
+      item
+        CollectionIndex = 24
+        CollectionName = 'Item53'
+        Name = 'Item53'
+      end
+      item
+        CollectionIndex = 25
+        CollectionName = 'Item54'
+        Name = 'Item54'
+      end
+      item
+        CollectionIndex = 49
+        CollectionName = 'Item58'
+        Name = 'Item55'
+      end
+      item
+        CollectionIndex = 29
+        CollectionName = 'Item64'
+        Name = 'Item56'
+      end
+      item
+        CollectionIndex = 30
+        CollectionName = 'Item65'
+        Name = 'Item57'
+      end
+      item
+        CollectionIndex = 49
+        CollectionName = 'Item58'
+        Name = 'Item58'
+      end
+      item
+        CollectionIndex = 48
+        CollectionName = 'Item57'
+        Name = 'Item59'
+      end
+      item
+        CollectionIndex = 26
+        CollectionName = 'Item60'
+        Name = 'Item60'
+      end
+      item
+        CollectionIndex = 27
+        CollectionName = 'Item61'
+        Name = 'Item61'
+      end
+      item
+        CollectionIndex = 35
+        CollectionName = 'Item73'
+        Name = 'Item62'
+      end
+      item
+        CollectionIndex = 28
+        CollectionName = 'Item63'
+        Name = 'Item63'
+      end
+      item
+        CollectionIndex = 29
+        CollectionName = 'Item64'
+        Name = 'Item64'
+      end
+      item
+        CollectionIndex = 30
+        CollectionName = 'Item65'
+        Name = 'Item65'
+      end
+      item
+        CollectionIndex = 31
+        CollectionName = 'Item66'
+        Name = 'Item66'
+      end
+      item
+        CollectionIndex = 32
+        CollectionName = 'Item67'
+        Name = 'Item67'
+      end
+      item
+        CollectionIndex = 33
+        CollectionName = 'Item68'
+        Name = 'Item68'
+      end
+      item
+        CollectionIndex = 34
+        CollectionName = 'Item72'
+        Name = 'Item69'
+      end
+      item
+        CollectionIndex = 35
+        CollectionName = 'Item73'
+        Name = 'Item70'
+      end
+      item
+        CollectionIndex = 36
+        CollectionName = 'Item75'
+        Name = 'Item71'
+      end
+      item
+        CollectionIndex = 34
+        CollectionName = 'Item72'
+        Name = 'Item72'
+      end
+      item
+        CollectionIndex = 35
+        CollectionName = 'Item73'
+        Name = 'Item73'
+      end
+      item
+        CollectionIndex = 41
+        CollectionName = 'Item82'
+        Name = 'Item74'
+      end
+      item
+        CollectionIndex = 36
+        CollectionName = 'Item75'
+        Name = 'Item75'
+      end
+      item
+        CollectionIndex = 37
+        CollectionName = 'Item76'
+        Name = 'Item76'
+      end
+      item
+        CollectionIndex = 38
+        CollectionName = 'Item77'
+        Name = 'Item77'
+      end
+      item
+        CollectionIndex = 39
+        CollectionName = 'Item78'
+        Name = 'Item78'
+      end
+      item
+        CollectionIndex = 40
+        CollectionName = 'Item80'
+        Name = 'Item79'
+      end
+      item
+        CollectionIndex = 44
+        CollectionName = 'Item85'
+        Name = 'Item81'
+      end
+      item
+        CollectionIndex = 41
+        CollectionName = 'Item82'
+        Name = 'Item82'
+      end
+      item
+        CollectionIndex = 42
+        CollectionName = 'Item83'
+        Name = 'Item83'
+      end
+      item
+        CollectionIndex = 40
+        CollectionName = 'Item80'
+        Name = 'Item80'
+      end
+      item
+        CollectionIndex = 43
+        CollectionName = 'Item84'
+        Name = 'Item84'
+      end
+      item
+        CollectionIndex = 44
+        CollectionName = 'Item85'
+        Name = 'Item85'
+      end
+      item
+        CollectionIndex = 45
+        CollectionName = 'Item86'
+        Name = 'Item86'
+      end
+      item
+        CollectionIndex = 46
+        CollectionName = 'Key'
+        Name = 'Key'
+      end
+      item
+        CollectionIndex = 47
+        CollectionName = 'Write'
+        Name = 'Write'
+      end
+      item
+        CollectionIndex = 51
+        CollectionName = 'Plus sign'
+        Name = 'Plus sign'
+      end
+      item
+        CollectionIndex = 52
+        CollectionName = '103291_down_full_arrow_icon'
+        Name = '103291_down_full_arrow_icon'
+      end
+      item
+        CollectionIndex = 53
+        CollectionName = '103296_full_up_arrow_icon'
+        Name = '103296_full_up_arrow_icon'
+      end
+      item
+        CollectionIndex = 50
+        CollectionName = 'trashcan'
+        Name = 'trashcan'
+      end
+      item
+        CollectionIndex = 54
+        CollectionName = '31189_arrow_forward_green_icon'
+        Name = '31189_arrow_forward_green_icon'
+      end
+      item
+        CollectionIndex = 55
+        CollectionName = 'touch'
+        Name = 'touch'
+      end
+      item
+        CollectionIndex = 94
+        Name = '2739109_house_building_estate_real_icon'
+      end
+      item
+        CollectionIndex = 56
+        CollectionName = '6843063_accuracy_archery_arrow_business_goal_icon'
+        Name = '6843063_accuracy_archery_arrow_business_goal_icon'
+      end
+      item
+        CollectionIndex = 66
+        CollectionName = 'FreePDF64_Modern'
+        Name = 'FreePDF64_Modern'
+      end
+      item
+        CollectionIndex = 57
+        CollectionName = '2530841_document_general_letter_note_office_icon'
+        Name = '2530841_document_general_letter_note_office_icon'
+      end
+      item
+        CollectionIndex = 58
+        CollectionName = '172480_home_icon'
+        Name = '172480_home_icon'
+      end
+      item
+        CollectionIndex = 59
+        CollectionName = '4829871_arrows_up_upload_icon'
+        Name = '4829871_arrows_up_upload_icon'
+      end
+      item
+        CollectionIndex = 60
+        CollectionName = '172525_plus_icon'
+        Name = '172525_plus_icon'
+      end
+      item
+        CollectionIndex = 61
+        CollectionName = '211863_minus_round_icon'
+        Name = '211863_minus_round_icon'
+      end
+      item
+        CollectionIndex = 62
+        CollectionName = '4835103_feedback_like_ok_thumb_thumb up_icon'
+        Name = '4835103_feedback_like_ok_thumb_thumb up_icon'
+      end
+      item
+        CollectionIndex = 63
+        CollectionName = '1976057_config_configuration_settings_icon'
+        Name = '1976057_config_configuration_settings_icon'
+      end
+      item
+        CollectionIndex = 64
+        CollectionName = '9051666_warning_danger_attention_exclamation_error_icon'
+        Name = '9051666_warning_danger_attention_exclamation_error_icon'
+      end
+      item
+        CollectionIndex = 67
+        CollectionName = 'Bericht'
+        Name = 'Bericht'
+      end
+      item
+        CollectionIndex = 68
+        CollectionName = 'FreePDF64_Monochrom_128'
+        Name = 'FreePDF64_Monochrom_128'
+      end
+      item
+        CollectionIndex = 70
+        CollectionName = '103501_down_document_sans_icon'
+        Name = '11230182_document_download_save_folder_icon'
+      end
+      item
+        CollectionIndex = 69
+        CollectionName = 'freepdf64-viewer-logo'
+        Name = 'FreePDF64Viewer'
+      end>
+    ImageCollection = ImageCollection1
+    Width = 56
+    Height = 56
     Left = 129
     Top = 899
   end

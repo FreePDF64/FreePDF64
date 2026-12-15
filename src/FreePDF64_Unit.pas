@@ -304,6 +304,7 @@ type
     FolderBtn: TToolButton;
     ImageCollection1: TImageCollection;
     VirtualImageList1: TVirtualImageList;
+    ToolbarImageList: TVirtualImageList;
     ZielverzeichnisimExplorerffnen1: TMenuItem;
     N15: TMenuItem;
     Formatverz_Date: TMenuItem;
@@ -646,6 +647,7 @@ type
     private
       { Private-Deklarationen }
       FZipPilotActive: Boolean;
+      FZipExitPaintLocked: Boolean;
       FZipKeyEvents: TApplicationEvents;
       FZipViews: array[1..2] of TFreePDFZipList;
       FNormalParentPending: array[1..2] of Boolean;
@@ -659,6 +661,16 @@ type
       FQuickZip: TFreePDFZipList;
       FQuickClosing: Boolean;
       FDriveBars: array[1..2] of TScrollBox;
+      FFolderTabPanel: array[1..2] of TPanel;
+      FFolderTabs: array[1..2] of TTabControl;
+      FFolderTabPaths: array[1..2] of TStringList;
+      FFolderTabNames: array[1..2] of TStringList;
+      FFolderTabIndex: array[1..2] of Integer;
+      FFolderTabBusy: Boolean;
+      FFolderTabMenu: array[1..2] of TPopupMenu;
+      FFolderTabMenuIndex: array[1..2] of Integer;
+      FFolderTabDragIndex: array[1..2] of Integer;
+      FStartupBottomCollapsed: Boolean;
       FDriveButtons: array[1..2, 0..26] of TSpeedButton;
       FDriveInfo: array[1..2] of TLabel;
       FDriveRoots: array[1..2] of string;
@@ -690,8 +702,8 @@ type
       FParentBusy: Boolean;
       FParentInputBusy: Boolean;
       FParentNavigationList: TLMDShellList;
-      FParentColumnWidths: array[1..3] of Integer;
-      FStableWidths: array[1..2, 0..3] of Integer;
+      FParentColumnWidths: array[1..4] of Integer;
+      FStableWidths: array[1..2, 0..4] of Integer;
       FHeaderTracking: array[1..2] of Boolean;
       FListSubclassHandle1, FListSubclassHandle2: HWND;
       FFitColumns: Boolean;
@@ -729,6 +741,9 @@ type
       FZipMetaPath: array[1..2] of string;
       FDirectorySizeGeneration1, FDirectorySizeGeneration2: UInt64;
       FDirectorySizePath1, FDirectorySizePath2: string;
+      FBottomCollapsed: Boolean;
+      FBottomSavedHeight: Integer;
+      FBottomToggle: TSpeedButton;
       function MarkedItemKey(AFolder: TLMDShellFolder; AList: TLMDShellList;
         AIndex: Integer): string;
       procedure ToggleMarkedItem(AList: TLMDShellList; AFolder: TLMDShellFolder;
@@ -782,6 +797,30 @@ type
       procedure NavigateRootL;
       procedure NavigateRootR;
       procedure InitDriveBars;
+      procedure InitFolderTabs;
+      procedure CaptureFolderTabState(Side, Index: Integer);
+      procedure RestoreFolderTabState(Side, Index: Integer);
+      procedure SaveFolderTabs(Ini: TIniFile);
+      procedure LoadFolderTabs;
+      procedure ToggleBottomDetails(Sender: TObject);
+      procedure ExpandBottomDetails;
+      function FolderTabLocked(Side, Index: Integer): Boolean;
+      procedure SyncFolderTab(Side: Integer);
+      procedure FolderTabChange(Sender: TObject);
+      procedure FolderTabDraw(Control: TCustomTabControl; TabIndex: Integer;
+        const Rect: TRect; Active: Boolean);
+      function FitFolderTabCaption(Side: Integer; const Caption: string): string;
+      function FolderTabDefaultCaption(const Path: string): string;
+      function FolderTabAt(T: TTabControl; X, Y: Integer): Integer;
+      function FolderTabEmptyAt(T: TTabControl; X, Y: Integer): Boolean;
+      procedure FolderTabMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+      procedure FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+      procedure FolderTabMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+      procedure FolderTabMenuClick(Sender: TObject);
+      procedure MoveFolderTabToOtherSide(Side, Index: Integer);
+      procedure FolderTabButton(Sender: TObject);
+      procedure FolderTabCommand(Side, Command: Integer);
+      function SwitchFolderTab(Side, Index: Integer): Boolean;
       procedure LayoutDriveBar(Side: Integer);
       procedure DriveBarResize(Sender: TObject);
       procedure RebuildDriveBars(AMask: DWORD);
@@ -820,6 +859,7 @@ type
       procedure FitShellListColumns(AList: TLMDShellList);
       procedure RestoreStableInfoColumns(AList: TLMDShellList);
       procedure EnsureListSubclass(AList: TLMDShellList);
+      procedure WMFreePDFHelp(var Msg: TMessage); message WM_HELP;
       procedure WMZipPilot(var Msg: TMessage); message WM_APP + 197;
       procedure WMDriveChoice(var Msg: TMessage); message WM_APP + 195;
       procedure WMDriveNavigate(var Msg: TMessage); message WM_APP + 196;
@@ -903,6 +943,11 @@ var
 
 
 type
+  TFolderStripTabControl = class(TTabControl)
+  protected
+    procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
+  end;
+
   TDriveTreeAccess = class(TLMDShellTree);
   TShellListDragAccess = class(TLMDShellList);
   TExplorerDropTarget = class(TInterfacedObject, IDropTarget)
@@ -1007,6 +1052,17 @@ begin
   finally
     ReleaseDC(hWnd, DC);
   end;
+end;
+
+// ZIP-Listen erhalten dieselbe leere Scrollleistenrinne wie normale Listen.
+function FreePDF64ZipGutterSubclass(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
+  lParam: LPARAM; uIdSubclass, dwRefData: NativeUInt): LRESULT; stdcall;
+begin
+  if uMsg = WM_NCDESTROY then
+    FPRemoveWindowSubclass(hWnd, FreePDF64ZipGutterSubclass, uIdSubclass);
+  Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+  if uMsg = WM_PAINT then
+    PaintEmptyListScrollGutter(hWnd, GetDpiForWindow(hWnd));
 end;
 
 function BlockRootBackspace(AList: TLMDShellList; AFolder: TLMDShellFolder;
@@ -1140,7 +1196,7 @@ begin
   if (uMsg = LVM_SETCOLUMNWIDTH) and
      (Form.FormLoaded or Form.FColumnGuardActive) and
      not Form.FFitColumns and not Form.FHeaderTracking[Side] and
-     (wParam <= 3) then
+     (wParam <= 4) then
   begin
     Col := Integer(wParam);
     if Form.FStableWidths[Side, Col] > 0 then
@@ -1156,7 +1212,7 @@ begin
   if ((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) and
      (Form.FormLoaded or Form.FColumnGuardActive) and
      not Form.FFitColumns and not Form.FHeaderTracking[Side] and
-     (wParam >= 1) and (wParam <= 3) and (lParam <> 0) then
+     (wParam >= 1) and (wParam <= 4) and (lParam <> 0) then
   begin
     ColumnMask := PCardinal(lParam);
     Col := Integer(wParam);
@@ -1191,7 +1247,7 @@ begin
       Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
       if (NM^.code = HDN_ENDTRACKA) or (NM^.code = HDN_ENDTRACKW) then
       begin
-        for Col := 0 to 3 do
+        for Col := 0 to 4 do
           Form.FStableWidths[Side, Col] :=
             SendMessage(hWnd, LVM_GETCOLUMNWIDTH, Col, 0);
         Form.FHeaderTracking[Side] := False;
@@ -1734,7 +1790,9 @@ function UniInputQuery(const ACaption, APrompt: string;
                        const MultiLine: Boolean = False;
                        const Password: Boolean = False;
                        ACenterControl: TWinControl = nil;
-                       ASelectionLength: Integer = -1): Boolean;
+                       ASelectionLength: Integer = -1;
+                       AWidthDU: Integer = 193;
+                       ACompactVertical: Boolean = False): Boolean;
 const
   SOK     = 'OK';
   SCancel = 'Abbrechen';
@@ -1796,7 +1854,7 @@ begin
     Form.Canvas.Font := Form.Font;
 
     // Basisgröße
-    Form.ClientWidth  := DUx(Form, 193);
+    Form.ClientWidth  := DUx(Form, AWidthDU);
     Form.ClientHeight := DUy(Form, If MultiLine then 110 else 70);
 
     CenterOnMain(Form);
@@ -1838,12 +1896,18 @@ begin
     Edit.Left := Prompt.Left;
     Edit.Top := DUy(Form, If MultiLine then 28 else 22);
 
-    Edit.Width := DUx(Form, 176);
+    Edit.Width := Form.ClientWidth - 2 * Prompt.Left;
     if MultiLine then
       Edit.Height := DUy(Form, 60);
 
     // Button
     BtnTop := DUy(Form, If MultiLine then 95 else 48);
+    if ACompactVertical and not MultiLine then
+    begin
+      BtnTop := Edit.Top + Edit.Height + DUy(Form, 8);
+      Form.ClientHeight := BtnTop + DUy(Form, 22);
+      CenterOnMain(Form);
+    end;
 
     BtnW   := DUx(Form, 50);
     BtnH   := DUy(Form, 14);
@@ -1854,7 +1918,7 @@ begin
       Caption := SOK;
       ModalResult := mrOk;
       Default := True;
-      SetBounds(DUx(Form, 38), BtnTop, BtnW, BtnH);
+      SetBounds(DUx(Form, 38) + (Form.ClientWidth - DUx(Form, 193)) div 2, BtnTop, BtnW, BtnH);
     end;
 
     with TButton.Create(Form) do
@@ -1863,7 +1927,7 @@ begin
       Caption := SCancel;
       ModalResult := mrCancel;
       Cancel := True;
-      SetBounds(DUx(Form, 102), BtnTop, BtnW, BtnH);
+      SetBounds(DUx(Form, 102) + (Form.ClientWidth - DUx(Form, 193)) div 2, BtnTop, BtnW, BtnH);
     end;
 
     // Ergebnis
@@ -2413,48 +2477,19 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.WMFreePDFHelp(var Msg: TMessage);
+begin
+  // Auch native Hilfe-Nachrichten nach der Menuebedienung behandeln.
+  Msg.Result := 1;
+  if FormLoaded and not TransferUIActive and
+    ((Screen.ActiveForm = Self) or (GetActiveWindow = Handle)) then
+    Anleitung1Click(Self);
+end;
+
 procedure TFreePDF64_Form.Anleitung1Click(Sender: TObject);
 begin
   Anleitung_Form.Position := poMainFormCenter;
-  Anleitung_Form.Memo1.Lines.Text :=
-    'PDF-Dateien erzeugen, zusammenfügen, drucken, Seiten entnehmen, Bilder extrahieren, verschlüsseln'
-    + #13 + '(128-Bit RC4/AES oder 256-Bit AES), mit Wasserzeichen oder Stempel versehen, uvm.'
-    + #13 + #13 +
-    'Drucken aus jedem Programm heraus mit sofortiger PS/PDF/BMP/JPEG/PNG/TIFF/DOCX-Erstellung:'
-    + #13 + '- Drucken aus allen Programmen auf den FreePDF64 Postscript-Drucker'
-    + #13 + '- PDF-Dateien öffnen per Doppelklick im Explorer direkt im FreePDF64-Viewer'
-    + #13 + '- Alle benötigten Programme sind schon im Installationspaket enthalten'
-    + #13 + '- Die wichtigsten FreePDF64-Einstellungen inkl. korrekter Pfade sind schon voreingestellt!'
-    + #13 + '- Drucke nun aus jeder Windows-Anwendung heraus auf den erstellten FreePDF64-Drucker... Fertig!'
-    + #13 + #13 +
-    'Funktionen:' + #13 +
-    '01: Erstellen von PS (Postscript) zu PDF/BMP/JPEG/PNG/TIFF/TXT-Dateien' + #13 +
-    '02: Erstellen von PDF zu PDF-verschlüsselt/PS/BMP/JPEG/PNG/TIFF/TXT/DOCX-Dateien' + #13 +
-    '03: Erstellen von BMP/JPEG/PNG/TIFF zu PDF-Dateien' + #13 +
-    '04: PDF-Dateien vor und auch nach der Erstellung verschlüsseln (128-Bit RC4/AES oder 256-Bit AES)' + #13 +
-    '05: PDF-Passwortschutz entfernen' + #13 +
-  	'06: Informationen und Schriftarten einer PDF-Datei anzeigen' + #13 +
-    '07: Erstellen von PDF/A-1b bis PDF/A-3b: Ein Dateiformat zur Langzeitarchivierung' + #13 +
-    '08: Erstellen von PDF/X-3 sowie PDF/X-4a: Ein Dateiformat für den Austausch digitaler Druckvorlagen' + #13 +
-    '09: Ändern der PDF-Metadaten (PDFMarks: z.B. Titel, Verfasser, Thema, etc.) bei der Erstellung' + #13 +
-    '10: Zusammenfügen von mehreren PS/PDF-Dateien zu einer PDF-Datei' + #13 +
-    '11: Distiller Parameter anpassen (Acrobat 5-8 kompatibel)' + #13 +
-    '12: Auswahl verschiedener TIFF-Formate. DPI für erzeugte BMP/JPEG/TIFF einstellen' + #13 +
-    '13: PDF/PS/TXT/TIFF-Datei(en) direkt nach der Erstellung mit dem zugewiesenen Anzeiger öffnen' + #13 +
-    '14: Ausgewählte Seiten entnehmen aus allen Formaten' + #13 +
-    '15: Schnelle Webanzeige (Optimierung der PDF-Datei)' + #13 +
-    '16: Komprimierung der PDF-Datei(en)' + #13 +
-    '17: Konvertieren von PDF zu HTML' + #13 +
-    '18: Hinzufügen eines Wasserzeichens oder Stempels zu einer PDF-Datei' + #13 +
-    '19: Anfügen einer PS- oder PDF-Datei vorne/hinten an die zu erstellende PDF-Datei' + #13 +
-    '20: Bilder extrahieren aus PDF-Dateien oder Anlagen zur PDF-Datei hinzufügen/extrahieren' + #13 +
-    '21: Umfangreichste Suchfunktionen, auch in PDF-Dateien' + #13 +
-    '22: Erstellung eines PDF-Prüfberichts' + #13 +
-  	'23: E-Mailversand der markierten Datei(en)' + #13 +
- 	  '24: Automatische Überwachung auf neue eingehende Dateien mit sofortiger Erstellung!' + #13 +
-    '... uvm.' + #13 + #13 +
-    'Weitere Informationen unter: Hilfe - FreePDF64-HowTo';
-
+  Anleitung_Form.PrepareForShow;
   Anleitung_Form.ShowModal;
 end;
 
@@ -2499,6 +2534,13 @@ begin
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
+  for I := 1 to 2 do
+  begin
+    FFolderTabs[I] := nil;
+    FreeAndNil(FFolderTabPanel[I]);
+    FreeAndNil(FFolderTabPaths[I]);
+    FreeAndNil(FFolderTabNames[I]);
+  end;
   EndSearchShellGuard;
   FreeAndNil(FColumnQuietTimer);
   DirectorySizeClosing := True;
@@ -2556,6 +2598,25 @@ end;
 
 function TFreePDF64_Form.IsShortCut(var Message: TWMKey): Boolean;
 begin
+  // F1 vor der kontextsensitiven VCL-Hilfe abfangen.
+  if FormLoaded and (Message.CharCode = VK_F1) and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
+  begin
+    if not TransferUIActive and ((Screen.ActiveForm = Self) or
+      (GetActiveWindow = Handle)) and
+      ((NativeUInt(Message.KeyData) and $40000000) = 0) then
+      Anleitung1Click(Self);
+    Exit(True);
+  end;
+  // Registerkarte vor der Menue-Shortcut-Verarbeitung schliessen.
+  if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
+    (FActiveListSide in [1, 2]) and (Message.CharCode = Ord('W')) and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssCtrl]) and
+    (ActiveControl <> FQuickEdit) then
+  begin
+    FolderTabCommand(FActiveListSide, 2);
+    Exit(True);
+  end;
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
     (Message.CharCode = VK_RETURN) and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
@@ -2873,6 +2934,26 @@ procedure TFreePDF64_Form.FormKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
   if Assigned(FQuickList) and (ActiveControl = FQuickEdit) then Exit;
+  if FormLoaded and not TransferUIActive and (FActiveListSide in [1,2]) and
+     ((ActiveControl = LMDShellList1) or (ActiveControl = LMDShellList2) or
+      (ActiveControl = FFolderTabs[FActiveListSide]) or
+      (Assigned(FZipViews[FActiveListSide]) and
+       (ActiveControl = FZipViews[FActiveListSide].ListView))) and
+     (ssCtrl in Shift) and not (ssAlt in Shift) then
+  begin
+    if (Shift = [ssCtrl]) and (Key in [Ord('T'), Ord('W')]) then
+    begin
+      if Key = Ord('T') then FolderTabCommand(FActiveListSide, 1)
+      else FolderTabCommand(FActiveListSide, 2);
+      Key := 0; Exit;
+    end;
+    if Key = VK_TAB then
+    begin
+      if ssShift in Shift then FolderTabCommand(FActiveListSide, 4)
+      else FolderTabCommand(FActiveListSide, 3);
+      Key := 0; Exit;
+    end;
+  end;
   if (Key = Ord('F')) and (Shift = [ssCtrl, ssShift]) and
      FormLoaded and not TransferUIActive then
   begin
@@ -3305,7 +3386,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '13.12.2026';
+  Datum := '15.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -3702,7 +3783,12 @@ begin
     WriteInteger('Position', 'Height', FreePDF64_Form.Height);
     WriteInteger('Position', 'Left Tree Width', Panel_Left.Width);
     WriteInteger('Position', 'Right Panel Width', PanelR.Width);
-    WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
+    if FBottomCollapsed then
+      WriteInteger('Position', 'Memo Panel Height', FBottomSavedHeight)
+    else
+      WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
+    WriteBool('Position', 'Bottom Collapsed', FBottomCollapsed);
+    SaveFolderTabs(IniDat);
     WriteString('Folder', 'Left',
       IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName));
     A_S := IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName);
@@ -3745,9 +3831,11 @@ begin
     WriteInteger('Start', 'ColumnsL Width1', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 1, 0));
     WriteInteger('Start', 'ColumnsL Width2', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 2, 0));
     WriteInteger('Start', 'ColumnsL Width3', SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 3, 0));
+    WriteInteger('Start', 'ColumnsL Width4', MulDiv(SendMessage(LMDShellList1.Handle, LVM_GETCOLUMNWIDTH, 4, 0), 96, LMDShellList1.CurrentPPI));
     WriteInteger('Start', 'ColumnsR Width1', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 1, 0));
     WriteInteger('Start', 'ColumnsR Width2', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 2, 0));
     WriteInteger('Start', 'ColumnsR Width3', SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 3, 0));
+    WriteInteger('Start', 'ColumnsR Width4', MulDiv(SendMessage(LMDShellList2.Handle, LVM_GETCOLUMNWIDTH, 4, 0), 96, LMDShellList2.CurrentPPI));
   end;
   // Speicher wird wieder freigeben
   IniDat.Free;
@@ -3951,7 +4039,7 @@ end;
 
 procedure TFreePDF64_Form.TaskManager1Click(Sender: TObject);
 begin
-  ShellExecute(HWND(NIL), 'open', 'taskmgr', '', '', SW_SHOWNORMAL);
+  // Ehemaliger Menüeintrag bleibt aus Kompatibilitätsgründen im DFM.
 end;
 
 // Fenster angleichen
@@ -4221,7 +4309,10 @@ begin
     I := TextHoehe(Memo1.Font, Memo1.Text);
     I := (I * Memo1.Lines.Count) + MHA;
     if I >= Memo1.Parent.Height then
+    begin
+      ExpandBottomDetails;
       PDFPanel.Height := I;
+    end;
   end;
 
   if Einstellungen_Form.SystemklangCB.Checked then
@@ -4308,6 +4399,7 @@ begin
     PDFPanel.Left   := 0;
     PDFPanel.Top    := 0;
     PDFPanel.Width  := ClientWidth;
+    ExpandBottomDetails;
     PDFPanel.Height := ClientHeight - ToolBar1.Height;
     PDFPanel.BringToFront;
 
@@ -4403,6 +4495,7 @@ begin
     PDFPanel.Left   := 0;
     PDFPanel.Top    := 0;
     PDFPanel.Width  := ClientWidth;
+    ExpandBottomDetails;
     PDFPanel.Height := ClientHeight - ToolBar1.Height;
     PDFPanel.BringToFront;
 
@@ -5028,6 +5121,7 @@ begin
     PDFPanel.Left := 0;
     PDFPanel.Top := 0;
     PDFPanel.Width := ClientWidth;
+    ExpandBottomDetails;
     PDFPanel.Height := ClientHeight - ToolBar1.Height;
     // Das Memofenster ausdrücklich sichtbar lassen. Es wird am Ende der
     // Prüfung nicht automatisch ausgeblendet oder geleert.
@@ -6482,7 +6576,8 @@ begin
       PDFPanel.Left   := 0;
       PDFPanel.Top    := 0;
       PDFPanel.Width  := ClientWidth;
-      PDFPanel.Height := ClientHeight - ToolBar1.Height;
+      ExpandBottomDetails;
+    PDFPanel.Height := ClientHeight - ToolBar1.Height;
       PDFPanel.BringToFront;
 
       PDF_Erstellung.Visible := False;
@@ -6635,7 +6730,8 @@ begin
       PDFPanel.Left   := 0;
       PDFPanel.Top    := 0;
       PDFPanel.Width  := ClientWidth;
-      PDFPanel.Height := ClientHeight - ToolBar1.Height;
+      ExpandBottomDetails;
+    PDFPanel.Height := ClientHeight - ToolBar1.Height;
       PDFPanel.BringToFront;
 
       PDF_Erstellung.Visible := False;
@@ -7358,7 +7454,7 @@ end;
 // Nur erfolgreich verarbeitete Quellen abwaehlen, Fokus unveraendert lassen.
 procedure ClearTransferredSelection(AList: TLMDShellList; Paths: TStrings;
   const Completed: TArray<Boolean>);
-var I, J, K: Integer; State: TLVItem; Names: TStringList; P: string; Rows: TArray<Integer>;
+var I, J, K, Side: Integer; State: TLVItem; Names: TStringList; P: string; Rows: TArray<Integer>;
 begin
   Names := TStringList.Create;
   try
@@ -7368,6 +7464,18 @@ begin
     for J := 0 to High(Completed) do
       if Completed[J] and (J < Paths.Count) then Names.Add(Paths[J]);
     if Names.Count = 0 then Exit;
+    Side := 0;
+    if AList = FreePDF64_Form.LMDShellList1 then Side := 1
+    else if AList = FreePDF64_Form.LMDShellList2 then Side := 2;
+    if (Side <> 0) and Assigned(FreePDF64_Form.FMarkedPaths[Side]) then
+    begin
+      for J := 0 to Names.Count - 1 do
+        FreePDF64_Form.FMarkedPaths[Side].Remove(
+          LowerCase(ExcludeTrailingPathDelimiter(Names[J])));
+      if FreePDF64_Form.FMarkedPaths[Side].Count = 0 then
+        FreePDF64_Form.FMarkAnchorIndex[Side] := -1;
+      AList.Invalidate;
+    end;
     Inc(FreePDF64_Form.FRefreshDepth);
     try
       State := Default(TLVItem);
@@ -7590,7 +7698,7 @@ begin
         end;
         if not CanRemove then MessageDlg('Zielarchiv gespeichert. Quelldateien wurden nicht oder nicht vollstaendig entfernt.', mtWarning, [mbOK], 0);
       end;
-      if (AMove and CanRemove) or (not AMove and (Paths.Count > 1)) then
+      if (AMove and CanRemove) or (not AMove) then
       begin
         if Assigned(SuppliedPaths) then
         begin
@@ -7679,7 +7787,7 @@ begin
     end;
     TransferBatch(AOwner, Paths, Dest, ActionName, AMove, False,
       MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare);
-    if (DoneCount > 0) and (AMove or (Paths.Count > 1)) then
+    if DoneCount > 0 then
       ClearTransferredSelection(AList, Paths, MovedItems);
     EndSearchShellGuard;
     // Nur bei moeglichen Dateiaenderungen neu einlesen.
@@ -8521,9 +8629,59 @@ begin
 end;
 
 procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
-var Side: Integer; V: TFreePDFZipList;
+var Side: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
 begin
   if Handled or TransferUIActive then Exit;
+  // F1: Funktionsuebersicht auch bei aktiver ZIP-Liste.
+  if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_F1) and
+     FormLoaded and ((Screen.ActiveForm = Self) or (GetActiveWindow = Handle)) and
+     (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) and
+     (GetKeyState(VK_SHIFT) >= 0) then
+  begin
+    Handled := True;
+    if (NativeUInt(Msg.lParam) and $40000000) = 0 then
+      Anleitung1Click(Self);
+    Exit;
+  end;
+  // Tab-Shortcuts vor Dialognavigation und Menüverarbeitung abfangen.
+  if (Msg.message = WM_KEYDOWN) and FormLoaded and
+     (Screen.ActiveForm = Self) and not FFolderTabBusy and
+     (FActiveListSide in [1, 2]) and (ActiveControl <> FQuickEdit) and
+     (GetKeyState(VK_CONTROL) < 0) and (GetKeyState(VK_MENU) >= 0) then
+  begin
+    if Msg.wParam = VK_TAB then
+    begin
+      Handled := True;
+      if GetKeyState(VK_SHIFT) < 0 then FolderTabCommand(FActiveListSide, 4)
+      else FolderTabCommand(FActiveListSide, 3);
+      Exit;
+    end;
+    if (Msg.wParam = Ord('T')) and (GetKeyState(VK_SHIFT) >= 0) then
+    begin
+      Handled := True;
+      FolderTabCommand(FActiveListSide, 1);
+      Exit;
+    end;
+  end;
+  // Freie Registerkartenfläche vor der nativen Tab-Nachrichtenverarbeitung erkennen.
+  if (Msg.message = WM_LBUTTONDBLCLK) and FormLoaded and
+     (Screen.ActiveForm = Self) and not FFolderTabBusy then
+  begin
+    for Side := 1 to 2 do
+    begin
+      T := FFolderTabs[Side];
+      if not Assigned(T) then Continue;
+      if not T.HandleAllocated or not T.Showing then Continue;
+      if (Msg.hwnd <> T.Handle) and
+         (Msg.hwnd <> FFolderTabPanel[Side].Handle) then Continue;
+      P := T.ScreenToClient(Msg.pt);
+      if not FolderTabEmptyAt(T, P.X, P.Y) then Continue;
+      FFolderTabDragIndex[Side] := -1;
+      Handled := True;
+      FolderTabCommand(Side, 1);
+      Exit;
+    end;
+  end;
   // Zeichen direkt aus der ZIP-Liste an die vorhandene Schnellsuche leiten.
   if (Msg.message = WM_CHAR) and FormLoaded and (Screen.ActiveForm = Self) then
   begin
@@ -8603,6 +8761,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
          (C = FZipViews[1]) or (C = FZipViews[2]) or (C = FQuickPanel) then Continue;
       // Laufwerksleisten bleiben auch bei geoeffnetem ZIP bedienbar.
       if (C = FDriveBars[1]) or (C = FDriveBars[2]) then Continue;
+      // Registerkarten auch bei aktiver ZIP-Ansicht bedienbar lassen.
+      if (C = FFolderTabPanel[1]) or (C = FFolderTabPanel[2]) then Continue;
       if (C = Btn_Copy) or (C = Btn_Move) or (C = Btn_View) or (C = BtnEditor) or (C = MemoBtn) or
          (C = Memo1) or (C = Btn_NewFolder) or (C = Btn_Delete) then Continue;
       if (C is TWinControl) and (TWinControl(C).ControlCount > 0) then
@@ -8615,11 +8775,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
   var J: Integer; P: TMenuItem;
   begin
     if M = Schnellsuche1 then Exit;
-    if M = Hilfe1 then
-    begin
-      for J := 0 to M.Count - 1 do GuardMenu(M.Items[J]);
-      Exit;
-    end;
+    // Hilfe einschliesslich aller Untermenues auch im ZIP-Fenster freigeben.
+    if M = Hilfe1 then Exit;
     P := Schnellsuche1.Parent;
     while Assigned(P) and (P <> M) do P := P.Parent;
     if P = M then
@@ -8631,10 +8788,10 @@ procedure TFreePDF64_Form.ZipTestGuard;
   end;
 var I: Integer; C: TControl; M: TMenuItem; ZipActive, MenuLocked: Boolean;
 begin
-  if csDestroying in ComponentState then Exit;
+  if (csDestroying in ComponentState) or FFolderTabBusy then Exit;
   ZipActive := (FActiveListSide in [1, 2]) and Assigned(FZipViews[FActiveListSide]);
   if ZipActive = Assigned(FZipDisabledControls) then Exit;
-  MenuLocked := HandleAllocated and LockWindowUpdate(Handle);
+  MenuLocked := not FZipPilotActive and not FZipExitPaintLocked and HandleAllocated and LockWindowUpdate(Handle);
   try
     if ZipActive then
     begin
@@ -8660,7 +8817,7 @@ begin
     if MenuLocked then
     begin
       LockWindowUpdate(0);
-      RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_ALLCHILDREN);
+      RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_NOCHILDREN);
     end;
   end;
 end;
@@ -8703,8 +8860,24 @@ begin
 end;
 
 procedure TFreePDF64_Form.WMZipExit(var Msg: TMessage);
+var PaintLocked: Boolean; L: TLMDShellList;
 begin
-  if (Msg.WParam = 1) or (Msg.WParam = 2) then ZipClosePane(Integer(Msg.WParam), True);
+  if not (Msg.WParam in [1, 2]) then Exit;
+  if Msg.WParam = 1 then L := LMDShellList1 else L := LMDShellList2;
+  PaintLocked := HandleAllocated and LockWindowUpdate(Handle);
+  FZipExitPaintLocked := PaintLocked;
+  try
+    ZipClosePane(Integer(Msg.WParam), True);
+  finally
+    FZipExitPaintLocked := False;
+    if PaintLocked then
+    begin
+      LockWindowUpdate(0);
+      RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_NOCHILDREN);
+      if L.HandleAllocated and not FFolderRedrawLocked[Integer(Msg.WParam)] then
+        RedrawWindow(L.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+    end;
+  end;
 end;
 
 procedure TFreePDF64_Form.SaveZipColumnWidths(ASide: Integer);
@@ -8762,9 +8935,15 @@ begin
   if ASide = 1 then L := LMDShellList1 else L := LMDShellList2;
   if FQuickZip = FZipViews[ASide] then QuickClose(False);
   SaveZipColumnWidths(ASide);
-  FreeAndNil(FZipViews[ASide]);
-  L.Visible := True;
+  L.Parent.DisableAlign;
+  try
+    L.Visible := True;
+    FreeAndNil(FZipViews[ASide]);
+  finally
+    L.Parent.EnableAlign;
+  end;
   ZipTestGuard;
+  SyncFolderTab(ASide);
   if Navigate then
   begin
     ParentNavigate(L);
@@ -8774,6 +8953,7 @@ end;
 
 procedure TFreePDF64_Form.WMZipPilot(var Msg: TMessage);
 var Folder: TLMDShellFolder; L: TLMDShellList; Archive: string; Side, I: Integer;
+  PaintLocked: Boolean;
 begin
   if not FormLoaded or FZipPilotActive or TransferUIActive or
      (csDestroying in ComponentState) then Exit;
@@ -8789,6 +8969,8 @@ begin
   if Assigned(FZipViews[Side]) then Exit;
   if FQuickList = L then QuickClose(False);
   FZipPilotActive := True;
+  PaintLocked := not FFolderTabBusy and HandleAllocated and LockWindowUpdate(Handle);
+  L.Parent.DisableAlign;
   try
     try
       FZipViews[Side] := TFreePDFZipList.Create(L.Parent);
@@ -8808,10 +8990,14 @@ begin
         OnOpenFile := ZipOpenFile;
         LoadZipColumnWidths(Side);
         OpenArchive(Archive);
-        L.Visible := False;
+        FPSetWindowSubclass(ListView.Handle, FreePDF64ZipGutterSubclass, $F64003, 0);
+        ListView.Invalidate;
         Align := L.Align;
         BringToFront;
+        L.Visible := False;
+        Visible := True;
       end;
+      SyncFolderTab(Side);
       FActiveListSide := Side;
       if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
       ZipTestGuard;
@@ -8822,7 +9008,22 @@ begin
         MessageDlg('ZIP-Anzeige: ' + E.Message, mtError, [mbOK], 0);
       end;
     end;
-  finally FZipPilotActive := False; end;
+  finally
+    try
+      L.Parent.EnableAlign;
+    finally
+      FZipPilotActive := False;
+      if PaintLocked then
+      begin
+        LockWindowUpdate(0);
+        RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_NOCHILDREN);
+        if Assigned(FZipViews[Side]) then
+          RedrawWindow(FZipViews[Side].Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN)
+        else
+          RedrawWindow(L.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+      end;
+    end;
+  end;
 end;
 
 procedure TFreePDF64_Form.ParentNavigate(AList: TLMDShellList);
@@ -8868,7 +9069,7 @@ begin
 
   ListHandle := AList.Handle;
   HeaderHandle := SendMessage(ListHandle, LVM_GETHEADER, 0, 0);
-  for I := 1 to 3 do
+  for I := 1 to 4 do
     FParentColumnWidths[I] := SendMessage(ListHandle, LVM_GETCOLUMNWIDTH, I, 0);
   FParentNavigationList := AList;
   SendMessage(ListHandle, WM_SETREDRAW, 0, 0);
@@ -8934,7 +9135,7 @@ begin
       AList.Items[0].Focused := True;
   finally
     try
-      for I := 1 to 3 do
+      for I := 1 to 4 do
       begin
         if AList.Column[I].Width <> FParentColumnWidths[I] then
           AList.Column[I].Width := FParentColumnWidths[I];
@@ -9796,7 +9997,7 @@ begin
         FHeaderTracking[1] := True;
     end;
   if (FormLoaded or FColumnGuardActive) and not FFitColumns and not FHeaderTracking[1] and
-    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 3) and
+    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 4) and
     (FStableWidths[1, Integer(Msg.WParam)] > 0) then
   begin
     Msg.Result := 1;
@@ -9851,7 +10052,7 @@ begin
   begin
     if ((Msg.Msg = LVM_FIRST + 26) or (Msg.Msg = LVM_FIRST + 96)) and
        not FFitColumns and not FHeaderTracking[1] and
-       (Msg.WParam >= 1) and (Msg.WParam <= 3) and (Msg.LParam <> 0) then
+       (Msg.WParam >= 1) and (Msg.WParam <= 4) and (Msg.LParam <> 0) then
     begin
       ColumnMask := PCardinal(Msg.LParam);
       if ((ColumnMask^ and $0002) <> 0) and
@@ -9874,7 +10075,7 @@ begin
   end;
   if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
   begin
-    for I := 0 to 3 do
+    for I := 0 to 4 do
       FStableWidths[1, I] := SendMessage(LMDShellList1.Handle,
         LVM_GETCOLUMNWIDTH, I, 0);
     FHeaderTracking[1] := False;
@@ -9950,7 +10151,7 @@ begin
         FHeaderTracking[2] := True;
     end;
   if (FormLoaded or FColumnGuardActive) and not FFitColumns and not FHeaderTracking[2] and
-    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 3) and
+    (Msg.Msg = LVM_SETCOLUMNWIDTH) and (Msg.WParam <= 4) and
     (FStableWidths[2, Integer(Msg.WParam)] > 0) then
   begin
     Msg.Result := 1;
@@ -10005,7 +10206,7 @@ begin
   begin
     if ((Msg.Msg = LVM_FIRST + 26) or (Msg.Msg = LVM_FIRST + 96)) and
        not FFitColumns and not FHeaderTracking[2] and
-       (Msg.WParam >= 1) and (Msg.WParam <= 3) and (Msg.LParam <> 0) then
+       (Msg.WParam >= 1) and (Msg.WParam <= 4) and (Msg.LParam <> 0) then
     begin
       ColumnMask := PCardinal(Msg.LParam);
       if ((ColumnMask^ and $0002) <> 0) and
@@ -10028,7 +10229,7 @@ begin
   end;
   if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
   begin
-    for I := 0 to 3 do
+    for I := 0 to 4 do
       FStableWidths[2, I] := SendMessage(LMDShellList2.Handle,
         LVM_GETCOLUMNWIDTH, I, 0);
     FHeaderTracking[2] := False;
@@ -10057,6 +10258,17 @@ var
   ParentGuid: TGUID;
   PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
 begin
+  Anleitung1.Caption := 'Funktionsübersicht';
+  FreePDFHowTo1.ShortCut := 0;
+  Anleitung1.ShortCut := Vcl.Menus.ShortCut(VK_F1, []);
+  // Task-Manager nicht mehr im Menü oder per Shortcut anbieten.
+  TaskManager1.ShortCut := 0;
+  TaskManager1.Visible := False;
+  TaskManager1.Enabled := False;
+  // Doppelte Menue-Shortcuts entfernen; sichtbare Hauptbefehle behalten.
+  Systemsteuerungaufrufen1.ShortCut := 0;
+  PDFInfoanzeigen1.ShortCut := 0;
+  Sendenan1.ShortCut := 0;
   FZipKeyEvents := TApplicationEvents.Create(Self);
   FZipKeyEvents.OnMessage := ZipApplicationMessage;
   FMarkedPaths[1] := TDictionary<string, Byte>.Create;
@@ -10163,6 +10375,7 @@ begin
 
       Panel_Left.Width  := Ini.ReadInteger('Position', 'Left Tree Width', Panel_Left.Width);
       PDFPanel.Height   := Ini.ReadInteger('Position', 'Memo Panel Height', PDFPanel.Height);
+      FStartupBottomCollapsed := Ini.ReadBool('Position', 'Bottom Collapsed', False);
       PanelR.Width      := Ini.ReadInteger('Position', 'Right Panel Width', PanelR.Width);
       PDFPanelH         := PDFPanel.Height;
 
@@ -10853,7 +11066,7 @@ begin
         end
         else MessageDlg('Quelldateien bleiben im ZIP erhalten.', mtInformation, [mbOK], 0);
       end
-      else if Paths.Count > 1 then
+      else if DoneCount > 0 then
         V.ClearTransferredSelection(Paths, MovedItems);
     finally
       EndSearchShellGuard;
@@ -11471,6 +11684,922 @@ begin
 end;
 
 // Laufwerksleisten: vorhandene LMD-Ordnernavigation verwenden.
+// Verzeichnisregisterkarten: eine Shell-Liste je Seite bleibt erhalten.
+procedure TFreePDF64_Form.SaveFolderTabs(Ini: TIniFile);
+var Side, I: Integer; Section: string;
+begin
+  for Side := 1 to 2 do
+  begin
+    if not Assigned(FFolderTabPaths[Side]) then Continue;
+    SyncFolderTab(Side);
+    Section := 'FolderTabs' + IntToStr(Side);
+    Ini.EraseSection(Section);
+    Ini.WriteInteger(Section, 'Count', FFolderTabPaths[Side].Count);
+    Ini.WriteInteger(Section, 'Active', FFolderTabIndex[Side]);
+    for I := 0 to FFolderTabPaths[Side].Count - 1 do
+    begin
+      Ini.WriteString(Section, 'Path' + IntToStr(I), FFolderTabPaths[Side][I]);
+      Ini.WriteString(Section, 'Name' + IntToStr(I), FFolderTabNames[Side][I]);
+      Ini.WriteBool(Section, 'Locked' + IntToStr(I), FolderTabLocked(Side, I));
+    end;
+  end;
+end;
+
+procedure TFreePDF64_Form.LoadFolderTabs;
+var Ini: TIniFile; Side, I, N, Active, Target: Integer;
+    Section, Path, Name, CurrentPath: string;
+begin
+  Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+  try
+    for Side := 1 to 2 do
+    begin
+      Section := 'FolderTabs' + IntToStr(Side);
+      N := EnsureRange(Ini.ReadInteger(Section, 'Count', 0), 0, 1000);
+      if N = 0 then Continue;
+      Active := Ini.ReadInteger(Section, 'Active', 0);
+      CurrentPath := FFolderTabPaths[Side][0];
+      Target := -1;
+      FFolderTabBusy := True;
+      try
+        FFolderTabPaths[Side].Clear;
+        FFolderTabNames[Side].Clear;
+        FFolderTabs[Side].Tabs.Clear;
+        for I := 0 to N - 1 do
+        begin
+          Path := Ini.ReadString(Section, 'Path' + IntToStr(I), '');
+          if Path = '' then Continue;
+          if I = Active then Target := FFolderTabPaths[Side].Count;
+          FFolderTabPaths[Side].Add(Path);
+          Name := Ini.ReadString(Section, 'Name' + IntToStr(I), '');
+          FFolderTabNames[Side].Add(Name);
+          if Ini.ReadBool(Section, 'Locked' + IntToStr(I), False) then
+            FFolderTabNames[Side].Objects[FFolderTabNames[Side].Count - 1] := TObject(NativeInt(1));
+          if Name = '' then Name := FolderTabDefaultCaption(Path);
+          if Name = '' then Name := Path;
+          if FolderTabLocked(Side, FFolderTabNames[Side].Count - 1) then Name := '* ' + Name;
+          FFolderTabs[Side].Tabs.Add(FitFolderTabCaption(Side, Name));
+        end;
+        if (Target < 0) or (Target >= FFolderTabPaths[Side].Count) then Target := 0;
+        if FFolderTabPaths[Side].Count = 0 then
+        begin
+          FFolderTabPaths[Side].Add(CurrentPath);
+          FFolderTabNames[Side].Add('');
+          FFolderTabs[Side].Tabs.Add(FitFolderTabCaption(Side, FolderTabDefaultCaption(CurrentPath)));
+        end;
+        // Das bereits geladene Startverzeichnis muss zum aktiven Tab passen.
+        if not SameText(ExcludeTrailingPathDelimiter(FFolderTabPaths[Side][Target]),
+          ExcludeTrailingPathDelimiter(CurrentPath)) then
+        begin
+          Target := FFolderTabPaths[Side].Count;
+          FFolderTabPaths[Side].Add(CurrentPath);
+          FFolderTabNames[Side].Add('');
+          FFolderTabs[Side].Tabs.Add(FitFolderTabCaption(Side, FolderTabDefaultCaption(CurrentPath)));
+        end;
+        FFolderTabIndex[Side] := Target;
+        FFolderTabs[Side].TabIndex := Target;
+      finally
+        FFolderTabBusy := False;
+      end;
+    end;
+  finally
+    Ini.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.ExpandBottomDetails;
+begin
+  if not FBottomCollapsed then Exit;
+  FBottomCollapsed := False;
+  PDFPanel.Height := FBottomSavedHeight;
+  PDFPanel.Visible := True;
+  Splitter3.Visible := True;
+  if Assigned(FBottomToggle) then FBottomToggle.Caption := '▼';
+end;
+
+procedure TFreePDF64_Form.ToggleBottomDetails(Sender: TObject);
+begin
+  if FBottomCollapsed then ExpandBottomDetails
+  else
+  begin
+    FBottomSavedHeight := PDFPanel.Height;
+    FBottomCollapsed := True;
+    Splitter3.Visible := False;
+    PDFPanel.Visible := False;
+    FBottomToggle.Caption := '▲';
+  end;
+end;
+
+procedure TFolderStripTabControl.WMPaint(var Message: TWMPaint);
+var
+  DC: HDC;
+  R, TabR: TRect;
+  I, TabBottom, TabRight: Integer;
+  ScrollWnd: HWND;
+begin
+  inherited;
+  if not HandleAllocated or (ClientHeight <= 0) then Exit;
+  TabBottom := 0;
+  TabRight := 0;
+  for I := 0 to Tabs.Count - 1 do
+    if SendMessage(Handle, TCM_GETITEMRECT, I, LPARAM(@TabR)) <> 0 then
+    begin
+      TabBottom := Max(TabBottom, TabR.Bottom);
+      TabRight := Max(TabRight, TabR.Right);
+    end;
+  DC := Message.DC;
+  if DC = 0 then DC := GetDC(Handle);
+  if DC = 0 then Exit;
+  try
+    // Inhaltsrahmen unterhalb der tatsaechlichen Registerkarten entfernen.
+    R := ClientRect;
+    R.Top := Min(R.Bottom, Max(R.Top, TabBottom));
+    Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+    // Freie Flaeche rechts bereinigen, native Scrollpfeile jedoch erhalten.
+    ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
+    if (ScrollWnd = 0) or not IsWindowVisible(ScrollWnd) then
+    begin
+      R := ClientRect;
+      R.Left := Min(R.Right, Max(R.Left, TabRight));
+      Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+    end;
+  finally
+    if Message.DC = 0 then ReleaseDC(Handle, DC);
+  end;
+end;
+
+procedure TFreePDF64_Form.InitFolderTabs;
+var Side, Cmd: Integer; P: TPanel; B: TSpeedButton; M: TMenuItem;
+begin
+  for Side := 1 to 2 do
+  begin
+    FFolderTabPaths[Side] := TStringList.Create(True);
+    FFolderTabNames[Side] := TStringList.Create;
+    P := TPanel.Create(Self);
+    FFolderTabPanel[Side] := P;
+    if Side = 1 then P.Parent := PanelL else P.Parent := PanelLMDShellList2;
+    P.BevelOuter := bvNone;
+    P.Height := MulDiv(27, CurrentPPI, 96);
+    P.Top := FDriveBars[Side].Top + FDriveBars[Side].Height;
+    P.Align := alTop;
+    P.ParentFont := False;
+    P.Font.Name := LMDShellList1.Font.Name;
+    P.Font.Size := 10;
+    for Cmd := 2 downto 1 do
+    begin
+      B := TSpeedButton.Create(P);
+      B.Parent := P;
+      B.Width := MulDiv(26, CurrentPPI, 96);
+      B.Left := 0;
+      B.Align := alRight;
+      B.Tag := Side * 10 + Cmd;
+      if Cmd = 1 then begin B.Caption := '+'; B.Hint := 'Neue Registerkarte (Strg+T)'; end
+      else begin B.Caption := '×'; B.Hint := 'Registerkarte schließen (Strg+W)'; end;
+      B.ShowHint := True;
+      B.OnClick := FolderTabButton;
+    end;
+    FFolderTabs[Side] := TFolderStripTabControl.Create(P);
+    with FFolderTabs[Side] do
+    begin
+      Parent := P;
+      Align := alClient;
+      Tag := Side;
+      TabStop := False;
+      Tabs.Add('Verzeichnis');
+      TabIndex := 0;
+      OnChange := FolderTabChange;
+      OwnerDraw := True;
+      OnDrawTab := FolderTabDraw;
+      ShowHint := True;
+      OnMouseDown := FolderTabMouseDown;
+      OnMouseMove := FolderTabMouseMove;
+      OnMouseUp := FolderTabMouseUp;
+    end;
+    FFolderTabMenu[Side] := TPopupMenu.Create(P);
+    for Cmd := 1 to 9 do
+    begin
+      M := TMenuItem.Create(FFolderTabMenu[Side]);
+      M.Tag := Side * 10 + Cmd;
+      case Cmd of
+        1: M.Caption := 'Neue Registerkarte';
+        2: M.Caption := 'Registerkarte duplizieren';
+        3: begin M.Caption := 'Registerkarte umbenennen …'; M.Tag := Side * 10 + 4; end;
+        4: begin M.Caption := 'Registerkarte sperren'; M.Tag := Side * 10 + 8; end;
+        5: M.Caption := '-';
+        6: begin M.Caption := 'Ins andere Dateifenster verschieben'; M.Tag := Side * 10 + 7; end;
+        7: M.Caption := '-';
+        8: begin M.Caption := 'Tab schließen'; M.Tag := Side * 10 + 3; end;
+        9: begin M.Caption := 'Alle Tabs schließen'; M.Tag := Side * 10 + 6; end;
+      end;
+      if not (Cmd in [5, 7]) then M.OnClick := FolderTabMenuClick;
+      FFolderTabMenu[Side].Items.Add(M);
+    end;
+    FFolderTabPaths[Side].Add('');
+    FFolderTabNames[Side].Add('');
+    FFolderTabIndex[Side] := 0;
+    FFolderTabDragIndex[Side] := -1;
+    SyncFolderTab(Side);
+  end;
+end;
+
+function TFreePDF64_Form.FolderTabLocked(Side, Index: Integer): Boolean;
+begin
+  Result := Assigned(FFolderTabNames[Side]) and (Index >= 0) and
+    (Index < FFolderTabNames[Side].Count) and
+    Assigned(FFolderTabNames[Side].Objects[Index]);
+end;
+
+function TFreePDF64_Form.FitFolderTabCaption(Side: Integer; const Caption: string): string;
+const
+  MAX_FOLDER_TAB_CAPTION_LENGTH = 40;
+begin
+  // Registerkartentitel auf maximal 32 Zeichen begrenzen.
+  // Kein Auslassungszeichen anh�ngen; Laufwerkspr�fix und Sperrkennzeichnung
+  // sind Bestandteil des sichtbaren Titels und z�hlen zur Begrenzung.
+  Result := Copy(Caption, 1, MAX_FOLDER_TAB_CAPTION_LENGTH);
+end;
+
+function TFreePDF64_Form.FolderTabDefaultCaption(const Path: string): string;
+var
+  Drive, FolderName: string;
+begin
+  Drive := ExtractFileDrive(Path);
+  FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(Path));
+  if FolderName = '' then
+    FolderName := ExcludeTrailingPathDelimiter(Path);
+  if FolderName = '' then
+    FolderName := Path;
+
+  // Wie beim Total Commander wird bei automatisch benannten Tabs
+  // das Laufwerk vor den Verzeichnisnamen gesetzt (z. B. C:TEMP).
+  if (Length(Drive) = 2) and (Drive[2] = ':') and
+     (FolderName <> '') and (Length(FolderName) > Length(Drive)) then
+    Result := Drive + FolderName
+  else if Drive <> '' then
+    Result := Drive + PathDelim
+  else
+    Result := FolderName;
+end;
+
+procedure TFreePDF64_Form.SyncFolderTab(Side: Integer);
+var F: TLMDShellFolder; Path, Name: string; I: Integer;
+begin
+  if FFolderTabBusy or not Assigned(FFolderTabs[Side]) or
+     not Assigned(FFolderTabPaths[Side]) then Exit;
+  if Assigned(FZipViews[Side]) then
+    Path := FZipViews[Side].ArchivePath
+  else
+  begin
+    if Side = 1 then F := LMDShellFolder1 else F := LMDShellFolder2;
+    if not Assigned(F.ActiveFolder) then Exit;
+    Path := F.ActiveFolder.PathName;
+  end;
+  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+    Path := ExcludeTrailingPathDelimiter(Path);
+  I := FFolderTabIndex[Side];
+  if (I < 0) or (I >= FFolderTabPaths[Side].Count) then Exit;
+  if SameText(ExcludeTrailingPathDelimiter(FFolderTabPaths[Side][I]),
+    ExcludeTrailingPathDelimiter(Path)) then Exit;
+  if FolderTabLocked(Side, I) then
+  begin
+    FFolderTabBusy := True;
+    try
+      I := FFolderTabPaths[Side].Add(Path);
+      FFolderTabNames[Side].Add('');
+      FFolderTabs[Side].Tabs.Add(FitFolderTabCaption(Side, 'Verzeichnis'));
+      FFolderTabIndex[Side] := I;
+      FFolderTabs[Side].TabIndex := I;
+    finally FFolderTabBusy := False; end;
+  end;
+  if Assigned(FFolderTabPaths[Side].Objects[I]) then
+    TStringList(FFolderTabPaths[Side].Objects[I]).Clear;
+  FFolderTabPaths[Side][I] := Path;
+  Name := FFolderTabNames[Side][I];
+  if Name = '' then Name := FolderTabDefaultCaption(Path);
+  if Name = '' then Name := Path;
+  if Name = '' then Name := 'Verzeichnis';
+  FFolderTabs[Side].Tabs[I] := FitFolderTabCaption(Side, Name);
+end;
+
+procedure TFreePDF64_Form.CaptureFolderTabState(Side, Index: Integer);
+var L: TLMDShellList; S: TStringList; I: Integer; K: string;
+begin
+  if (Index < 0) or (Index >= FFolderTabPaths[Side].Count) then Exit;
+  if Side = 1 then L := LMDShellList1 else L := LMDShellList2;
+  S := TStringList(FFolderTabPaths[Side].Objects[Index]);
+  if not Assigned(S) then
+  begin
+    S := TStringList.Create;
+    FFolderTabPaths[Side].Objects[Index] := S;
+  end;
+  if Assigned(FZipViews[Side]) then
+  begin
+    FZipViews[Side].SaveTabState(S);
+    Exit;
+  end;
+  S.Clear;
+  I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED));
+  if (I >= 0) and (I < L.Items.Count) then S.Add(L.Items[I].Caption) else S.Add('');
+  I := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
+  if (I >= 0) and (I < L.Items.Count) then S.Add(L.Items[I].Caption) else S.Add('');
+  if Side = 1 then I := FSortColumn else I := FSortColumn2;
+  S.Add(IntToStr(I));
+  S.Add(IntToStr(Ord(L.SortDirection = sdAscending)));
+  for K in FMarkedPaths[Side].Keys do S.Add(K);
+end;
+
+procedure TFreePDF64_Form.RestoreFolderTabState(Side, Index: Integer);
+var L: TLMDShellList; S: TStringList;
+    I, FocusIndex, TopIndex, CurrentTop, SortCol: Integer; State: TLVItem; R: TRect;
+    ItemCaption, SavedFocus, SavedTop: string;
+    Ascending: Boolean; F: TLMDShellFolder; CountMsg: TMessage;
+begin
+  if Side = 1 then L := LMDShellList1 else L := LMDShellList2;
+  S := TStringList(FFolderTabPaths[Side].Objects[Index]);
+  if Assigned(FZipViews[Side]) then
+  begin
+    FZipViews[Side].LoadTabState(S);
+    Exit;
+  end;
+  ClearMarkedItems(L, Side);
+  FMarkAnchorIndex[Side] := -1;
+  if not Assigned(S) or (S.Count < 4) then Exit;
+  FocusIndex := -1; TopIndex := -1;
+  Inc(FRefreshDepth);
+  try
+    SortCol := StrToIntDef(S[2], 0);
+    Ascending := S[3] = '1';
+    if (SortCol >= 0) and (SortCol < TShellListDragAccess(L).Columns.Count) then
+    begin
+      if Side = 1 then
+      begin
+        FSortColumn := SortCol; FSortAscending := Ascending;
+        F := LMDShellFolder1;
+      end
+      else
+      begin
+        FSortColumn2 := SortCol; FSortAscending2 := Ascending;
+        F := LMDShellFolder2;
+      end;
+      L.SortColumn(SortCol);
+      if Ascending then L.SortDirection := sdAscending
+      else L.SortDirection := sdDescending;
+      CountMsg := Default(TMessage);
+      ParentBeforeCount(L, F, CountMsg, True);
+    end;
+    SavedFocus := S[0];
+    SavedTop := S[1];
+    for I := 0 to L.Items.Count - 1 do
+    begin
+      ItemCaption := L.Items[I].Caption;
+      if SameText(ItemCaption, SavedFocus) then FocusIndex := I;
+      if SameText(ItemCaption, SavedTop) then TopIndex := I;
+    end;
+    for I := 4 to S.Count - 1 do FMarkedPaths[Side].AddOrSetValue(S[I], 0);
+    State := Default(TLVItem);
+    State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+    SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+    if FocusIndex >= 0 then
+    begin
+      State.state := LVIS_SELECTED or LVIS_FOCUSED;
+      SendMessage(L.Handle, LVM_SETITEMSTATE, FocusIndex, LPARAM(@State));
+      SendMessage(L.Handle, LVM_ENSUREVISIBLE, FocusIndex, 0);
+    end;
+    if TopIndex >= 0 then
+    begin
+      CurrentTop := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
+      R := Default(TRect); R.Left := LVIR_BOUNDS;
+      if SendMessage(L.Handle, LVM_GETITEMRECT, TopIndex, LPARAM(@R)) <> 0 then
+        SendMessage(L.Handle, LVM_SCROLL, 0, (TopIndex - CurrentTop) * (R.Bottom - R.Top));
+    end;
+  finally Dec(FRefreshDepth); end;
+  L.Invalidate;
+end;
+
+function TFreePDF64_Form.SwitchFolderTab(Side, Index: Integer): Boolean;
+var F: TLMDShellFolder; L: TLMDShellList; Old: Integer; Path, OldPath, Candidate, ParentPath, Name: string; Fallback: Boolean; ZipTarget, PaintLocked: Boolean; M: TMessage;
+begin
+  Result := False;
+  if FFolderTabBusy or TransferUIActive then Exit;
+  if not Assigned(FFolderTabs[Side]) then Exit;
+  Old := FFolderTabIndex[Side];
+  if (Index < 0) or (Index >= FFolderTabPaths[Side].Count) then Exit;
+  if Side = 1 then begin F := LMDShellFolder1; L := LMDShellList1; end
+  else begin F := LMDShellFolder2; L := LMDShellList2; end;
+  Path := FFolderTabPaths[Side][Index];
+  OldPath := FFolderTabPaths[Side][Old];
+  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+    Path := ExcludeTrailingPathDelimiter(Path);
+  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(OldPath)), '.zip') then
+    OldPath := ExcludeTrailingPathDelimiter(OldPath);
+  Fallback := False;
+  // Nicht erreichbare Ziele nur beim Wechsel pruefen.
+  if (Index <> Old) and not DirectoryExists(Path) and
+     not (SameText(ExtractFileExt(Path), '.zip') and FileExists(Path)) then
+  begin
+    // Gesperrte Ziele nicht umschreiben; der bisherige Tab bleibt aktiv.
+    if FolderTabLocked(Side, Index) then Exit;
+    Candidate := ExcludeTrailingPathDelimiter(Path);
+    while Candidate <> '' do
+    begin
+      if SameText(Candidate, ExtractFileDrive(Candidate)) then
+      begin
+        Candidate := IncludeTrailingPathDelimiter(Candidate);
+        Break;
+      end;
+      ParentPath := ExtractFileDir(Candidate);
+      if (ParentPath = '') or SameText(ParentPath, Candidate) then Break;
+      Candidate := ParentPath;
+      if DirectoryExists(Candidate) then Break;
+    end;
+    if not DirectoryExists(Candidate) then
+    begin
+      Candidate := OldPath;
+      if not DirectoryExists(Candidate) then
+        Candidate := ExtractFileDir(Candidate);
+      if not DirectoryExists(Candidate) then Candidate := 'C:\';
+    end;
+    if not DirectoryExists(Candidate) then Exit;
+    Path := Candidate;
+    Fallback := True;
+  end;
+  ZipTarget := SameText(ExtractFileExt(Path), '.zip') and FileExists(Path);
+  // Zwischenzustände beim Wechsel der Shell- und ZIP-Ansicht nicht zeichnen.
+  PaintLocked := (Index <> Old) and (ZipTarget or Assigned(FZipViews[Side]))
+    and HandleAllocated and LockWindowUpdate(Handle);
+  try
+  FFolderTabBusy := True;
+  try
+    try
+      if Index <> Old then
+      begin
+        if not DirectoryExists(Path) and not ZipTarget then
+          raise Exception.Create('Das Verzeichnis ist nicht erreichbar: ' + Path);
+        CaptureFolderTabState(Side, Old);
+        FavClose;
+        QuickClose(False);
+        ZipClosePane(Side, False);
+        F.ChDir(Path);
+        if not Assigned(F.ActiveFolder) or not SameText(
+          ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
+          ExcludeTrailingPathDelimiter(Path)) then
+          raise Exception.Create('Das Verzeichnis konnte nicht geöffnet werden: ' + Path);
+        if ZipTarget then
+        begin
+          M := Default(TMessage);
+          M.WParam := Side;
+          WMZipPilot(M);
+          if not Assigned(FZipViews[Side]) then
+            raise Exception.Create('Das ZIP-Archiv konnte nicht geöffnet werden: ' + Path);
+        end;
+        FFolderTabIndex[Side] := Index;
+        if Fallback then
+        begin
+          FFolderTabPaths[Side][Index] := Path;
+          if Assigned(FFolderTabPaths[Side].Objects[Index]) then
+            TStringList(FFolderTabPaths[Side].Objects[Index]).Clear;
+          Name := FFolderTabNames[Side][Index];
+          if Name = '' then Name := FolderTabDefaultCaption(Path);
+          FFolderTabs[Side].Tabs[Index] := FitFolderTabCaption(Side, Name);
+        end;
+        RestoreFolderTabState(Side, Index);
+      end;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        if Index <> Old then
+        begin
+          ZipClosePane(Side, False);
+          try
+            F.ChDir(OldPath);
+            if SameText(ExtractFileExt(OldPath), '.zip') and FileExists(OldPath) then
+            begin
+              M := Default(TMessage); M.WParam := Side; WMZipPilot(M);
+            end;
+            RestoreFolderTabState(Side, Old);
+          except
+            // Der bisherige Tab bleibt ausgewählt; Sync gleicht den Pfad ab.
+          end;
+        end;
+        FFolderTabIndex[Side] := Old;
+        // Bei verschwundenen Zielen keine modale Meldung anzeigen.
+        if not Fallback and (DirectoryExists(Path) or
+           (ZipTarget and FileExists(Path))) then
+          MessageDlgCenter(E.Message, mtWarning, [mbOK]);
+      end;
+    end;
+    FFolderTabs[Side].TabIndex := FFolderTabIndex[Side];
+  finally
+    FFolderTabBusy := False;
+  end;
+  SyncFolderTab(Side);
+  if Assigned(FZipViews[Side]) then
+  begin
+    if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
+  end
+  else if L.CanFocus then L.SetFocus;
+  UpdateZipNormalCommands;
+  finally
+    if PaintLocked then
+    begin
+      LockWindowUpdate(0);
+      if Assigned(FZipViews[Side]) then
+        RedrawWindow(FZipViews[Side].Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN)
+      else
+        RedrawWindow(L.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+      FFolderTabs[Side].Invalidate;
+    end;
+  end;
+end;
+
+procedure TFreePDF64_Form.FolderTabDraw(Control: TCustomTabControl;
+  TabIndex: Integer; const Rect: TRect; Active: Boolean);
+var
+  T: TTabControl;
+  R: TRect;
+  S: string;
+  Inset: Integer;
+begin
+  T := TTabControl(Control);
+  if (TabIndex < 0) or (TabIndex >= T.Tabs.Count) then Exit;
+  R := Rect;
+  Inset := MulDiv(5, CurrentPPI, 96);
+  T.Canvas.Font.Assign(T.Font);
+  T.Canvas.Brush.Style := bsSolid;
+  if Active then
+  begin
+    T.Canvas.Brush.Color := RGB(220, 236, 255);
+    T.Canvas.Font.Color := RGB(23, 75, 131);
+  end
+  else
+  begin
+    T.Canvas.Brush.Color := clBtnFace;
+    T.Canvas.Font.Color := clBtnText;
+  end;
+  T.Canvas.FillRect(R);
+  InflateRect(R, -Inset, 0);
+  S := T.Tabs[TabIndex];
+  SetBkMode(T.Canvas.Handle, TRANSPARENT);
+  Winapi.Windows.DrawText(T.Canvas.Handle, PChar(S), Length(S), R,
+    DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+end;
+
+procedure TFreePDF64_Form.FolderTabChange(Sender: TObject);
+var T: TTabControl;
+begin
+  if FFolderTabBusy then Exit;
+  T := TTabControl(Sender);
+  if not SwitchFolderTab(T.Tag, T.TabIndex) then
+  begin
+    FFolderTabBusy := True;
+    try T.TabIndex := FFolderTabIndex[T.Tag];
+    finally FFolderTabBusy := False; end;
+  end;
+end;
+
+function TFreePDF64_Form.FolderTabAt(T: TTabControl; X, Y: Integer): Integer;
+var Hit: record Pt: TPoint; Flags: UINT; end;
+begin
+  Hit.Pt := Point(X, Y);
+  Hit.Flags := 0;
+  Result := Integer(SendMessage(T.Handle, TCM_HITTEST, 0, LPARAM(@Hit)));
+end;
+
+function TFreePDF64_Form.FolderTabEmptyAt(T: TTabControl; X, Y: Integer): Boolean;
+var R: TRect; I: Integer;
+begin
+  Result := False;
+  if (T.Tabs.Count = 0) or not PtInRect(T.ClientRect, Point(X, Y)) then Exit;
+  // Die gesamte freie Fläche der schmalen Registerkartenleiste nutzen.
+  for I := 0 to T.Tabs.Count - 1 do
+    if (SendMessage(T.Handle, TCM_GETITEMRECT, I, LPARAM(@R)) <> 0) and
+       PtInRect(R, Point(X, Y)) then Exit;
+  Result := True;
+end;
+
+procedure TFreePDF64_Form.FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+var T: TTabControl; I: Integer; H: string;
+begin
+  T := TTabControl(Sender);
+  I := FolderTabAt(T, X, Y);
+  H := '';
+  if (I >= 0) and (I < FFolderTabPaths[T.Tag].Count) then
+    H := FFolderTabPaths[T.Tag][I];
+  if T.Hint <> H then
+  begin
+    Application.CancelHint;
+    T.Hint := H;
+  end;
+end;
+
+procedure TFreePDF64_Form.FolderTabMouseDown(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+var T: TTabControl;
+begin
+  T := TTabControl(Sender);
+  FFolderTabDragIndex[T.Tag] := -1;
+  if (Button = mbLeft) and not FFolderTabBusy and not TransferUIActive then
+  begin
+    if ssDouble in Shift then
+    begin
+      if FolderTabEmptyAt(T, X, Y) then
+      begin
+        FolderTabCommand(T.Tag, 1);
+        Exit;
+      end;
+      FFolderTabMenuIndex[T.Tag] := FolderTabAt(T, X, Y);
+      if (FFolderTabMenuIndex[T.Tag] >= 0) and
+         (FFolderTabMenuIndex[T.Tag] < T.Tabs.Count) and
+         (T.Tabs.Count > 1) and
+         not FolderTabLocked(T.Tag, FFolderTabMenuIndex[T.Tag]) then
+        FolderTabMenuClick(FFolderTabMenu[T.Tag].Items[7]);
+      Exit;
+    end;
+    FFolderTabDragIndex[T.Tag] := FolderTabAt(T, X, Y);
+
+  end;
+end;
+
+procedure TFreePDF64_Form.FolderTabMouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+var T: TTabControl; I, Side, FromIndex, Active: Integer; P: TPoint;
+begin
+  if Button = mbLeft then
+  begin
+    T := TTabControl(Sender);
+    Side := T.Tag;
+    FromIndex := FFolderTabDragIndex[Side];
+    FFolderTabDragIndex[Side] := -1;
+    I := FolderTabAt(T, X, Y);
+    if FFolderTabBusy or TransferUIActive or
+       (FromIndex < 0) or (FromIndex >= T.Tabs.Count) or
+       (I < 0) or (I >= T.Tabs.Count) or (I = FromIndex) then Exit;
+    SyncFolderTab(Side);
+    Active := FFolderTabIndex[Side];
+    if Active = FromIndex then Active := I
+    else if (FromIndex < Active) and (I >= Active) then Dec(Active)
+    else if (FromIndex > Active) and (I <= Active) then Inc(Active);
+    FFolderTabBusy := True;
+    try
+      FFolderTabPaths[Side].Move(FromIndex, I);
+      FFolderTabNames[Side].Move(FromIndex, I);
+      T.Tabs.Move(FromIndex, I);
+      FFolderTabIndex[Side] := Active;
+      T.TabIndex := Active;
+    finally FFolderTabBusy := False; end;
+    Exit;
+  end;
+  if Button <> mbRight then Exit;
+  T := TTabControl(Sender);
+  Side := T.Tag;
+  if FFolderTabBusy or TransferUIActive then Exit;
+  I := FolderTabAt(T, X, Y);
+  if (I < 0) or (I >= T.Tabs.Count) then Exit;
+  FFolderTabMenuIndex[Side] := I;
+  FFolderTabMenu[Side].Items[5].Enabled := (T.Tabs.Count > 1);
+  if FolderTabLocked(Side, I) then
+    FFolderTabMenu[Side].Items[3].Caption := 'Registerkarte entsperren'
+  else FFolderTabMenu[Side].Items[3].Caption := 'Registerkarte sperren';
+  FFolderTabMenu[Side].Items[7].Enabled := (T.Tabs.Count > 1) and not FolderTabLocked(Side, I);
+  FFolderTabMenu[Side].Items[8].Enabled := T.Tabs.Count > 1;
+  Application.CancelHint;
+  P := T.ClientToScreen(Point(X, Y));
+  FFolderTabMenu[Side].Popup(P.X, P.Y);
+end;
+
+procedure TFreePDF64_Form.FolderTabMenuClick(Sender: TObject);
+var Side, Cmd, I, Active: Integer; T: TTabControl; Path, Name: string;
+begin
+  Side := TMenuItem(Sender).Tag div 10;
+  Cmd := TMenuItem(Sender).Tag mod 10;
+  if FFolderTabBusy or TransferUIActive then Exit;
+  T := FFolderTabs[Side];
+  I := FFolderTabMenuIndex[Side];
+  if (I < 0) or (I >= T.Tabs.Count) then Exit;
+  Active := FFolderTabIndex[Side];
+  if Cmd = 8 then
+  begin
+    if FolderTabLocked(Side, I) then
+    begin
+      FFolderTabNames[Side].Objects[I] := nil;
+      T.Tabs[I] := FitFolderTabCaption(Side, Copy(T.Tabs[I], 3, MaxInt));
+    end
+    else
+    begin
+      FFolderTabNames[Side].Objects[I] := TObject(NativeInt(1));
+      T.Tabs[I] := FitFolderTabCaption(Side, '* ' + T.Tabs[I]);
+    end;
+    Exit;
+  end;
+  if Cmd = 7 then
+  begin
+    MoveFolderTabToOtherSide(Side, I);
+    Exit;
+  end;
+  if Cmd = 6 then
+  begin
+    SyncFolderTab(Side);
+    Active := FFolderTabIndex[Side];
+    FFolderTabBusy := True;
+    try
+      for I := T.Tabs.Count - 1 downto 0 do
+        if (I <> Active) and not FolderTabLocked(Side, I) then
+        begin
+          FFolderTabPaths[Side].Delete(I);
+          FFolderTabNames[Side].Delete(I);
+          T.Tabs.Delete(I);
+          if I < Active then Dec(Active);
+        end;
+      FFolderTabIndex[Side] := Active;
+      T.TabIndex := Active;
+    finally FFolderTabBusy := False; end;
+    Exit;
+  end;
+  if Cmd = 4 then
+  begin
+    Name := FFolderTabNames[Side][I];
+    if Name = '' then
+    begin
+      Name := T.Tabs[I];
+      if FolderTabLocked(Side, I) then Name := Copy(Name, 3, MaxInt);
+    end;
+    if not UniInputQuery('Registerkarte umbenennen', 'Name (leer = Verzeichnisname):', Name, '', False, False, T, -1, 150, True) then Exit;
+    Name := Trim(Name);
+    FFolderTabNames[Side][I] := Name;
+    if Name = '' then
+    begin
+      Path := FFolderTabPaths[Side][I];
+      Name := FolderTabDefaultCaption(Path);
+      if Name = '' then Name := Path;
+      if Name = '' then Name := 'Verzeichnis';
+    end;
+    if FolderTabLocked(Side, I) then Name := '* ' + Name;
+    T.Tabs[I] := FitFolderTabCaption(Side, Name);
+    Exit;
+  end;
+  if (Cmd = 1) or (Cmd = 2) then
+  begin
+    if Cmd = 1 then I := Active;
+    Path := FFolderTabPaths[Side][I];
+    Name := T.Tabs[I];
+    if FolderTabLocked(Side, I) then Name := Copy(Name, 3, MaxInt);
+    if Cmd = 1 then
+    begin
+      Name := FolderTabDefaultCaption(Path);
+      if Name = '' then Name := Path;
+    end;
+    if I = Active then CaptureFolderTabState(Side, I);
+    FFolderTabBusy := True;
+    try
+      FFolderTabPaths[Side].Add(Path);
+      if Assigned(FFolderTabPaths[Side].Objects[I]) then
+      begin
+        FFolderTabPaths[Side].Objects[FFolderTabPaths[Side].Count - 1] := TStringList.Create;
+        TStringList(FFolderTabPaths[Side].Objects[FFolderTabPaths[Side].Count - 1]).Assign(
+          TStringList(FFolderTabPaths[Side].Objects[I]));
+      end;
+      if Cmd = 2 then FFolderTabNames[Side].Add(FFolderTabNames[Side][I])
+      else FFolderTabNames[Side].Add('');
+      T.Tabs.Add(FitFolderTabCaption(Side, Name));
+      T.TabIndex := Active;
+    finally FFolderTabBusy := False; end;
+    SwitchFolderTab(Side, T.Tabs.Count - 1);
+  end
+  else if (Cmd = 3) and (T.Tabs.Count > 1) and not FolderTabLocked(Side, I) then
+  begin
+    if I = Active then FolderTabCommand(Side, 2)
+    else
+    begin
+      FFolderTabBusy := True;
+      try
+        FFolderTabPaths[Side].Delete(I);
+        FFolderTabNames[Side].Delete(I);
+        T.Tabs.Delete(I);
+        if I < Active then Dec(Active);
+        FFolderTabIndex[Side] := Active;
+        T.TabIndex := Active;
+      finally FFolderTabBusy := False; end;
+    end;
+  end;
+end;
+
+procedure TFreePDF64_Form.MoveFolderTabToOtherSide(Side, Index: Integer);
+var Other, N, Active, Target: Integer; Path, Name, Caption: string;
+    SourceTabs, DestTabs: TTabControl; SavedState: TStringList;
+begin
+  Other := 3 - Side;
+  if FFolderTabBusy or TransferUIActive then Exit;
+  SourceTabs := FFolderTabs[Side];
+  DestTabs := FFolderTabs[Other];
+  if (SourceTabs.Tabs.Count <= 1) or (Index < 0) or
+     (Index >= SourceTabs.Tabs.Count) then Exit;
+  SyncFolderTab(Side);
+  SyncFolderTab(Other);
+  Path := FFolderTabPaths[Side][Index];
+  Name := FFolderTabNames[Side][Index];
+  Caption := SourceTabs.Tabs[Index];
+  Active := FFolderTabIndex[Side];
+  // Vor dem Entfernen eines aktiven Tabs muss ein Nachbartab erreichbar sein.
+  if Index = Active then
+  begin
+    if Index > 0 then Target := Index - 1 else Target := 1;
+    if not SwitchFolderTab(Side, Target) then Exit;
+  end;
+  N := DestTabs.Tabs.Count;
+  FFolderTabBusy := True;
+  try
+    SavedState := nil;
+    if Assigned(FFolderTabPaths[Side].Objects[Index]) then
+    begin
+      SavedState := TStringList.Create;
+      SavedState.Assign(TStringList(FFolderTabPaths[Side].Objects[Index]));
+    end;
+    FFolderTabPaths[Other].AddObject(Path, SavedState);
+    FFolderTabNames[Other].AddObject(Name, FFolderTabNames[Side].Objects[Index]);
+    DestTabs.Tabs.Add(FitFolderTabCaption(Other, Caption));
+    DestTabs.TabIndex := FFolderTabIndex[Other];
+  finally FFolderTabBusy := False; end;
+  // Erst nach erfolgreicher Navigation den Quelltab entfernen.
+  if not SwitchFolderTab(Other, N) then
+  begin
+    FFolderTabBusy := True;
+    try
+      FFolderTabPaths[Other].Delete(N);
+      FFolderTabNames[Other].Delete(N);
+      DestTabs.Tabs.Delete(N);
+      DestTabs.TabIndex := FFolderTabIndex[Other];
+    finally FFolderTabBusy := False; end;
+    SwitchFolderTab(Side, Active);
+    Exit;
+  end;
+  Active := FFolderTabIndex[Side];
+  FFolderTabBusy := True;
+  try
+    FFolderTabPaths[Side].Delete(Index);
+    FFolderTabNames[Side].Delete(Index);
+    SourceTabs.Tabs.Delete(Index);
+    if Index < Active then Dec(Active);
+    FFolderTabIndex[Side] := Active;
+    SourceTabs.TabIndex := Active;
+  finally FFolderTabBusy := False; end;
+end;
+
+procedure TFreePDF64_Form.FolderTabButton(Sender: TObject);
+begin
+  FolderTabCommand(TSpeedButton(Sender).Tag div 10, TSpeedButton(Sender).Tag mod 10);
+end;
+
+procedure TFreePDF64_Form.FolderTabCommand(Side, Command: Integer);
+var T: TTabControl; I, N, Target: Integer; Path, Name: string;
+begin
+  if FFolderTabBusy or TransferUIActive or
+     not Assigned(FFolderTabs[Side]) then Exit;
+  T := FFolderTabs[Side];
+  SyncFolderTab(Side);
+  I := FFolderTabIndex[Side];
+  N := T.Tabs.Count;
+  case Command of
+    1: begin
+      Path := FFolderTabPaths[Side][I];
+      if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+        Path := ExcludeTrailingPathDelimiter(Path);
+      if not DirectoryExists(Path) and not (SameText(ExtractFileExt(Path), '.zip') and FileExists(Path)) then Exit;
+      Name := FolderTabDefaultCaption(Path);
+      if Name = '' then Name := Path;
+      CaptureFolderTabState(Side, I);
+      FFolderTabBusy := True;
+      try
+        FFolderTabPaths[Side].Add(Path);
+        if Assigned(FZipViews[Side]) then
+        begin
+          FFolderTabPaths[Side].Objects[N] := TStringList.Create;
+          TStringList(FFolderTabPaths[Side].Objects[N]).Assign(TStringList(FFolderTabPaths[Side].Objects[I]));
+        end;
+        FFolderTabNames[Side].Add('');
+        T.Tabs.Add(FitFolderTabCaption(Side, Name));
+        T.TabIndex := I;
+      finally FFolderTabBusy := False; end;
+      SwitchFolderTab(Side, N);
+    end;
+    2: begin
+      if (N <= 1) or FolderTabLocked(Side, I) then Exit;
+      if I > 0 then Target := I - 1 else Target := 1;
+      if not SwitchFolderTab(Side, Target) then Exit;
+      FFolderTabBusy := True;
+      try
+        FFolderTabPaths[Side].Delete(I);
+        FFolderTabNames[Side].Delete(I);
+        T.Tabs.Delete(I);
+        if Target > I then Dec(Target);
+        FFolderTabIndex[Side] := Target;
+        T.TabIndex := Target;
+      finally FFolderTabBusy := False; end;
+    end;
+    3: SwitchFolderTab(Side, (I + 1) mod N);
+    4: SwitchFolderTab(Side, (I + N - 1) mod N);
+  end;
+end;
+
 procedure TFreePDF64_Form.InitDriveBars;
 var
   Side: Integer;
@@ -11662,7 +12791,9 @@ begin
       Inc(Y, H);
     end;
     Inc(X, Gap);
-    L.SetBounds(X, Y, Max(0, W - X), H);
+    if (L.Left <> X) or (L.Top <> Y) or
+       (L.Width <> Max(0, W - X)) or (L.Height <> H) then
+      L.SetBounds(X, Y, Max(0, W - X), H);
     NewH := Y + H;
     if Bar.Height <> NewH then Bar.Height := NewH;
   finally
@@ -11812,9 +12943,50 @@ begin
 end;
 
 procedure TFreePDF64_Form.DriveBarClick(Sender: TObject);
+var
+  Side, Index, N: Integer;
+  Root: string;
+  T: TTabControl;
 begin
-  SelectDrive(TSpeedButton(Sender).Tag div 100,
-    TSpeedButton(Sender).Tag mod 100);
+  Side := TSpeedButton(Sender).Tag div 100;
+  Index := TSpeedButton(Sender).Tag mod 100;
+  if (Index in [0..25]) and (GetKeyState(VK_CONTROL) < 0) then
+  begin
+    if not (Side in [1, 2]) then Exit;
+    try
+      if FFolderTabBusy or TransferUIActive or
+         not Assigned(FFolderTabs[Side]) then Exit;
+      Root := Char(Ord('A') + Index) + ':\';
+      SyncFolderTab(Side);
+      T := FFolderTabs[Side];
+      N := T.Tabs.Count;
+      FFolderTabBusy := True;
+      try
+        FFolderTabPaths[Side].Add(Root);
+        FFolderTabNames[Side].Add('');
+        T.Tabs.Add(FitFolderTabCaption(Side, FolderTabDefaultCaption(Root)));
+      finally
+        FFolderTabBusy := False;
+      end;
+      if not SwitchFolderTab(Side, N) then
+      begin
+        FFolderTabBusy := True;
+        try
+          FFolderTabPaths[Side].Delete(N);
+          FFolderTabNames[Side].Delete(N);
+          T.Tabs.Delete(N);
+          T.TabIndex := FFolderTabIndex[Side];
+        finally
+          FFolderTabBusy := False;
+        end;
+      end;
+    finally
+      NormalizeDriveSelection;
+      FDriveInfoTick := 0;
+    end;
+    Exit;
+  end;
+  SelectDrive(Side, Index);
 end;
 
 procedure TFreePDF64_Form.SelectDrive(Side, Index: Integer);
@@ -11920,7 +13092,7 @@ var
   RefreshInfo: Boolean;
 begin
   if csDestroying in ComponentState then Exit;
-  if FDriveMenuActive then Exit;
+  if FDriveMenuActive or FZipPilotActive or FFolderTabBusy then Exit;
   Mask := DriveBarMask;
   for I := 0 to 25 do
     if (Mask and (DWORD(1) shl I)) <> 0 then
@@ -11947,12 +13119,15 @@ begin
   begin
     if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
     Root := '';
-    if Assigned(Folder.ActiveFolder) then
+    if Assigned(FZipViews[Side]) then
+      Root := UpperCase(ExtractFileDrive(FZipViews[Side].ArchivePath))
+    else if Assigned(Folder.ActiveFolder) then
       Root := UpperCase(ExtractFileDrive(Folder.ActiveFolder.PathName));
     for I := 0 to 25 do
       if Assigned(FDriveButtons[Side,I]) then
       begin
-        FDriveButtons[Side,I].Down := Root = Char(Ord('A') + I) + ':';
+        if FDriveButtons[Side,I].Down <> (Root = Char(Ord('A') + I) + ':') then
+          FDriveButtons[Side,I].Down := Root = Char(Ord('A') + I) + ':';
         if (FDriveOfflineMask and (DWORD(1) shl I)) <> 0 then
         begin
           FDriveButtons[Side,I].Caption := Char(Ord('A') + I);
@@ -11966,13 +13141,13 @@ begin
       end;
     if Assigned(FDriveButtons[Side,26]) then
     begin
-      FDriveButtons[Side,26].Down := False;
       if Assigned(Folder.ActiveFolder) then
         FDriveButtons[Side,26].Down :=
           SameText(Folder.ActiveFolder.PathName, '::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}') or
           SameText(Folder.ActiveFolder.DisplayName, 'Netzwerk') or
           SameText(Folder.ActiveFolder.DisplayName, 'Netzwerkumgebung') or
-          SameText(Folder.ActiveFolder.DisplayName, 'Network');
+          SameText(Folder.ActiveFolder.DisplayName, 'Network')
+      else FDriveButtons[Side,26].Down := False;
     end;
     if RefreshInfo or (Root <> FDriveRoots[Side]) then
     begin
@@ -11989,10 +13164,13 @@ begin
           CaptionText := CaptionText + Format(' %.2f G frei von %.2f G',
             [FreeBytes / OneGB, TotalBytes / OneGB]);
       end;
-      FDriveInfo[Side].Caption := CaptionText;
-      FDriveInfo[Side].Hint := CaptionText;
-      FDriveInfo[Side].ShowHint := True;
-      LayoutDriveBar(Side);
+      if FDriveInfo[Side].Caption <> CaptionText then
+      begin
+        FDriveInfo[Side].Caption := CaptionText;
+        FDriveInfo[Side].Hint := CaptionText;
+        FDriveInfo[Side].ShowHint := True;
+        LayoutDriveBar(Side);
+      end;
     end;
   end;
   if RefreshInfo then FDriveInfoTick := GetTickCount64;
@@ -12111,9 +13289,11 @@ begin
         WriteInteger('Start', 'ColumnsL Width1', 100);
         WriteInteger('Start', 'ColumnsL Width2', 70);
         WriteInteger('Start', 'ColumnsL Width3', 100);
+        WriteInteger('Start', 'ColumnsL Width4', 60);
         WriteInteger('Start', 'ColumnsR Width1', 100);
         WriteInteger('Start', 'ColumnsR Width2', 70);
         WriteInteger('Start', 'ColumnsR Width3', 100);
+        WriteInteger('Start', 'ColumnsR Width4', 60);
         WriteInteger('Start', 'ShowFolders', Baum);
         WriteBool('Start', 'Autostart', Autostart.Checked);
         WriteBool('Folder', 'Gridlines', LMDShellList1.GridLines);
@@ -12169,14 +13349,16 @@ begin
       LMDShellList1.Column[1].Width := ReadInteger('Start', 'ColumnsL Width1', c);
       LMDShellList1.Column[2].Width := ReadInteger('Start', 'ColumnsL Width2', c);
       LMDShellList1.Column[3].Width := ReadInteger('Start', 'ColumnsL Width3', c);
+      LMDShellList1.Column[4].Width := MulDiv(Max(24, ReadInteger('Start', 'ColumnsL Width4', 60)), LMDShellList1.CurrentPPI, 96);
       LMDShellList2.Column[1].Width := ReadInteger('Start', 'ColumnsR Width1', c);
       LMDShellList2.Column[2].Width := ReadInteger('Start', 'ColumnsR Width2', c);
       LMDShellList2.Column[3].Width := ReadInteger('Start', 'ColumnsR Width3', c);
+      LMDShellList2.Column[4].Width := MulDiv(Max(24, ReadInteger('Start', 'ColumnsR Width4', 60)), LMDShellList2.CurrentPPI, 96);
        LMDShellList1.Column[0].AutoSize := False;
        LMDShellList2.Column[0].AutoSize := False;
        // Keine LMD-AutoSize-Aenderungen der Informationsspalten.
        // Nur die Namensspalte wird von FitShellListColumns berechnet.
-       for I := 1 to 3 do
+       for I := 1 to 4 do
        begin
          LMDShellList1.Column[I].AutoSize := False;
          LMDShellList2.Column[I].AutoSize := False;
@@ -12528,9 +13710,11 @@ begin
     FStableWidths[1, 1] := LMDShellList1.Column[1].Width;
     FStableWidths[1, 2] := LMDShellList1.Column[2].Width;
     FStableWidths[1, 3] := LMDShellList1.Column[3].Width;
+    FStableWidths[1, 4] := LMDShellList1.Column[4].Width;
     FStableWidths[2, 1] := LMDShellList2.Column[1].Width;
     FStableWidths[2, 2] := LMDShellList2.Column[2].Width;
     FStableWidths[2, 3] := LMDShellList2.Column[3].Width;
+    FStableWidths[2, 4] := LMDShellList2.Column[4].Width;
     FColumnGuardActive := True;
     EnsureListSubclass(LMDShellList1);
     EnsureListSubclass(LMDShellList2);
@@ -12574,6 +13758,18 @@ begin
         on E: Exception do MessageDlgCenter('Neustartzustand konnte nicht vollständig wiederhergestellt werden: ' + E.Message, mtWarning, [mbOK]);
       end;
     InitDriveBars;
+    InitFolderTabs;
+    if not ((ParamCount = 4) and SameText(ParamStr(2), '--restart-state')) then
+      LoadFolderTabs;
+    FBottomToggle := TSpeedButton.Create(Self);
+    FBottomToggle.Parent := PanelBottom;
+    FBottomToggle.Align := alRight;
+    FBottomToggle.Width := MulDiv(26, CurrentPPI, 96);
+    FBottomToggle.Caption := '▼';
+    FBottomToggle.Hint := 'Ausgabebereich ein-/ausklappen';
+    FBottomToggle.ShowHint := True;
+    FBottomToggle.OnClick := ToggleBottomDetails;
+    if FStartupBottomCollapsed then ToggleBottomDetails(FBottomToggle);
     InitExplorerDrop;
     // Das Startlayout vor dem ersten regulaeren Zeichnen abschliessen.
     // Spaetere Resize-Nachrichten bleiben unveraendert.
@@ -12766,6 +13962,7 @@ begin
 
   finally
     FFolderChangeActive1 := False;
+    SyncFolderTab(1);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 1, 0);
     FDirectoryNavigation1 := False;
@@ -12962,6 +14159,7 @@ begin
 
   finally
     FFolderChangeActive2 := False;
+    SyncFolderTab(2);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 2, 0);
     // Freigabe erst nach Rueckkehr aus der LMD-Navigation.
@@ -13483,8 +14681,7 @@ begin
   FStatusUpdateSides := FStatusUpdateSides or 1;
   if not TransferUIActive and not FStatusUpdatePending then
   begin
-    FStatusUpdatePending := True;
-    PostMessage(Handle, WM_APP + 175, 0, 0);
+    FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
   end;
 end;
 
@@ -13496,8 +14693,7 @@ begin
   FStatusUpdateSides := FStatusUpdateSides or 2;
   if not TransferUIActive and not FStatusUpdatePending then
   begin
-    FStatusUpdatePending := True;
-    PostMessage(Handle, WM_APP + 175, 0, 0);
+    FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
   end;
 end;
 
@@ -13593,11 +14789,31 @@ begin
 end;
 
 procedure TFreePDF64_Form.ClearMarkedItems(AList: TLMDShellList; ASide: Integer);
+var
+  State: TLVItem;
 begin
-  if (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) then Exit;
-  if FMarkedPaths[ASide].Count = 0 then Exit;
-  FMarkedPaths[ASide].Clear;
-  FMarkAnchorIndex[ASide] := -1;
+  if (ASide < 1) or (ASide > 2) or not Assigned(AList) then Exit;
+
+  // Interne rote Markierungen und den nativen ListView-Auswahlzustand
+  // gemeinsam entfernen. LVIS_FOCUSED bleibt bewusst unangetastet,
+  // damit Cursorposition und Tastaturfokus erhalten bleiben.
+  Inc(FRefreshDepth);
+  try
+    if Assigned(FMarkedPaths[ASide]) then
+      FMarkedPaths[ASide].Clear;
+    FMarkAnchorIndex[ASide] := -1;
+
+    if AList.HandleAllocated then
+    begin
+      State := Default(TLVItem);
+      State.stateMask := LVIS_SELECTED;
+      State.state := 0;
+      SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+    end;
+  finally
+    Dec(FRefreshDepth);
+  end;
+
   AList.Invalidate;
 end;
 
@@ -13878,22 +15094,22 @@ begin
       end
       else if ssCtrl in Shift then
       begin
-        // Strg+Klick markiert ausschließlich den Ausgangspunkt und das
-        // Klickziel. Anders als Umschalt+Klick wird kein Zwischenbereich
-        // markiert.
-        if FocusIndex < 0 then FocusIndex := HitIndex;
+        // Beim ersten Strg+Klick den bisherigen Cursor als Ausgangspunkt
+        // übernehmen. Danach ausschließlich das Klickziel umschalten.
         if Assigned(FMarkedPaths[ASide]) then
         begin
-          Key := MarkedItemKey(Folder, AList, FocusIndex);
-          if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
           Key := MarkedItemKey(Folder, AList, HitIndex);
-          if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+          if Key <> '' then
+          begin
+            if (FMarkedPaths[ASide].Count = 0) and (FocusIndex <> HitIndex) then
+            begin
+              Key := MarkedItemKey(Folder, AList, FocusIndex);
+              if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+            end;
+            ToggleMarkedItem(AList, Folder, ASide, HitIndex);
+            AList.Update;
+          end;
         end;
-        FMarkAnchorIndex[ASide] := FocusIndex;
-        SendMessage(AList.Handle, LVM_REDRAWITEMS,
-          Min(FocusIndex, HitIndex), Max(FocusIndex, HitIndex));
-        AList.Invalidate;
-        AList.Update;
       end
       else
         ClearMarkedItems(AList, ASide);
@@ -14096,7 +15312,8 @@ begin
       PDFPanel.Left   := 0;
       PDFPanel.Top    := 0;
       PDFPanel.Width  := ClientWidth;
-      PDFPanel.Height := ClientHeight - ToolBar1.Height;
+      ExpandBottomDetails;
+    PDFPanel.Height := ClientHeight - ToolBar1.Height;
       PDFPanel.BringToFront;
 
       // Buttons unsichtbar machen...
@@ -14160,7 +15377,8 @@ begin
       PDFPanel.Left   := 0;
       PDFPanel.Top    := 0;
       PDFPanel.Width  := ClientWidth;
-      PDFPanel.Height := ClientHeight - ToolBar1.Height;
+      ExpandBottomDetails;
+    PDFPanel.Height := ClientHeight - ToolBar1.Height;
       PDFPanel.BringToFront;
 
       // Buttons unsichtbar machen...
@@ -14193,6 +15411,7 @@ begin
     PDFPanel.Left   := 0;
     PDFPanel.Top    := 0;
     PDFPanel.Width  := ClientWidth;
+    ExpandBottomDetails;
     PDFPanel.Height := ClientHeight - ToolBar1.Height;
     PDFPanel.BringToFront;
 
@@ -15301,7 +16520,7 @@ begin
       PanelR.Width := (PanelL.Width + PanelR.Width) div 2;
   end;
   if Assigned(AList) and AList.HandleAllocated then
-    for I := 1 to 3 do
+    for I := 1 to 4 do
     begin
       if AList.Column[I].Width <> FParentColumnWidths[I] then
         AList.Column[I].Width := FParentColumnWidths[I];
@@ -15379,7 +16598,7 @@ begin
   EnsureListSubclass(AList);
   FFitColumns := True;
   try
-    for I := 1 to 3 do
+    for I := 1 to 4 do
       if FStableWidths[Side, I] > 0 then
       begin
         if AList.Column[I].Width <> FStableWidths[Side, I] then
@@ -15413,7 +16632,7 @@ begin
 
   HeaderHandle := SendMessage(AList.Handle, LVM_GETHEADER, 0, 0);
   if (HeaderHandle = 0) or
-     (SendMessage(HeaderHandle, HDM_GETITEMCOUNT, 0, 0) < 4) then
+     (SendMessage(HeaderHandle, HDM_GETITEMCOUNT, 0, 0) < 5) then
     Exit;
 
   if AList = LMDShellList1 then Side := 1 else Side := 2;
@@ -15423,7 +16642,7 @@ begin
   WidthsChanged := False;
   try
   OtherTotal := 0;
-  for I := 1 to 3 do
+  for I := 1 to 4 do
   begin
     if FStableWidths[Side, I] <= 0 then
       FStableWidths[Side, I] := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0);
@@ -15459,7 +16678,7 @@ begin
       if HeaderHandle <> 0 then SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
       RedrawLocked := True;
     end;
-    for I := 1 to 3 do
+    for I := 1 to 4 do
       if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FStableWidths[Side, I] then
         SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I, FStableWidths[Side, I]);
     if ActualNameWidth <> NameWidth then

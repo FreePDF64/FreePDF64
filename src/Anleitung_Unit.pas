@@ -1,11 +1,7 @@
-unit Anleitung_Unit;
-
+﻿unit Anleitung_Unit;
 interface
-
-uses
-  Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants, System.Classes, Vcl.Graphics,
-  Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.StdCtrls;
-
+uses Winapi.Windows, Winapi.RichEdit, Winapi.Messages, System.SysUtils, System.StrUtils, System.Classes, System.IniFiles, Vcl.Graphics, Vcl.Controls,
+  Vcl.Forms, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls;
 type
   TAnleitung_Form = class(TForm)
     Memo1: TMemo;
@@ -14,44 +10,346 @@ type
     procedure FormCreate(Sender: TObject);
     procedure FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
   private
-    { Private-Deklarationen }
+    FChapters, FContent: TStringList;
+    FNav: TListBox;
+    FText: TRichEdit;
+    FSearch: TEdit;
+    FSearching: Boolean;
+    FLastQuery: string;
+    FStatus: TLabel;
+    FHitChapter, FHitPos: Integer;
+    procedure SaveWindowSize(Sender: TObject; var Action: TCloseAction);
+    procedure FocusSearchOnShow(Sender: TObject);
+    procedure SelectChapter(Sender: TObject);
+    procedure SearchChanged(Sender: TObject);
+    procedure NextHit(Sender: TObject);
+    procedure PrevHit(Sender: TObject);
+    procedure FindHit(Direction: Integer);
+    procedure RenderChapter(Index: Integer);
   public
-    { Public-Deklarationen }
+    procedure PrepareForShow;
+    destructor Destroy; override;
   end;
-
-var
-  Anleitung_Form: TAnleitung_Form;
-
+var Anleitung_Form: TAnleitung_Form;
 implementation
-
 {$R *.dfm}
-
-procedure TAnleitung_Form.Button1Click(Sender: TObject);
-begin
-  Close;
-end;
-
 procedure TAnleitung_Form.FormCreate(Sender: TObject);
+var Bar: TPanel; B: TButton; Split: TSplitter;
 begin
   Position := poMainFormCenter;
+  Caption := 'FreePDF64 – Funktionsübersicht';
   KeyPreview := True;
-
-  // Scrollbares Memo
-  Memo1.ScrollBars := ssBoth;
-  Memo1.ReadOnly   := True;
-  Memo1.WordWrap   := False;
-
-  BorderStyle := bsSizeable;   // H�he darf ver�ndert werden
+  Color := RGB(231, 235, 240);
+  BorderStyle := bsSizeable;
+  ClientWidth := MulDiv(1000, CurrentPPI, 96);
+  ClientHeight := MulDiv(650, CurrentPPI, 96);
+  Constraints.MinWidth := MulDiv(650, CurrentPPI, 96);
+  Constraints.MinHeight := MulDiv(400, CurrentPPI, 96);
+  Memo1.Visible := False;
+  Memo1.Align := alNone;
+  FChapters := TStringList.Create;
+  FContent := TStringList.Create;
+  FChapters.Add('Einführung');
+  FContent.Add('FreePDF64 verbindet einen Zwei-Fenster-Dateimanager mit Werkzeugen zur PDF-Erstellung und -Bearbeitung.' + #10 + 'Dateien auswählen und das gewünschte Werkzeug im Menü oder in der Toolbar aufrufen.');
+  FChapters.Add('Funktionen');
+  FContent.Add('PDF-Dateien erzeugen, zusammenfügen, drucken, Seiten entnehmen, Bilder extrahieren, verschlüsseln und mit Wasserzeichen oder Stempeln versehen.' + #10 +
+    'Aus Windows-Anwendungen über den FreePDF64-Postscript-Drucker drucken. PDF-Dateien können bei entsprechender Explorer-Zuordnung direkt im Viewer geöffnet werden. Das Installationspaket enthält die benötigten Programme und voreingestellte Pfade.' + #10 +
+    '01: PS (Postscript) in PDF, BMP, JPEG, PNG, TIFF und TXT umwandeln.' + #10 +
+    '02: PDF in verschlüsselte PDF, PS, BMP, JPEG, PNG, TIFF, TXT und DOCX umwandeln.' + #10 +
+    '03: BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 +
+    '04: PDF vor oder nach der Erstellung verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).' + #10 +
+    '05: PDF-Passwortschutz entfernen.' + #10 +
+    '06: PDF-Informationen und Schriftarten anzeigen.' + #10 +
+    '07: PDF/A-1b bis PDF/A-3b zur Langzeitarchivierung erstellen.' + #10 +
+    '08: PDF/X-3 und PDF/X-4a für digitale Druckvorlagen erstellen.' + #10 +
+    '09: PDF-Metadaten (PDFMarks, Titel, Verfasser, Thema usw.) bei der Erstellung ändern.' + #10 +
+    '10: Mehrere PS/PDF-Dateien zu einer PDF zusammenfügen.' + #10 +
+    '11: Distiller-Parameter anpassen (Acrobat 5–8 kompatibel).' + #10 +
+    '12: TIFF-Formate auswählen und DPI für BMP, JPEG und TIFF einstellen.' + #10 +
+    '13: PDF, PS, TXT und TIFF nach der Erstellung mit dem zugewiesenen Anzeiger öffnen.' + #10 +
+    '14: Ausgewählte Seiten aus allen unterstützten Formaten entnehmen.' + #10 +
+    '15: Schnelle Webanzeige (PDF-Optimierung).' + #10 +
+    '16: PDF-Dateien komprimieren.' + #10 +
+    '17: PDF in HTML konvertieren.' + #10 +
+    '18: Wasserzeichen oder Stempel hinzufügen.' + #10 +
+    '19: PS- oder PDF-Datei vorne oder hinten an die zu erstellende PDF anfügen.' + #10 +
+    '20: Bilder extrahieren sowie PDF-Anlagen hinzufügen oder extrahieren.' + #10 +
+    '21: Dateien suchen, auch innerhalb von PDF-Dateien.' + #10 +
+    '22: PDF-Prüfbericht erstellen.' + #10 +
+    '23: Markierte Dateien per E-Mail versenden.' + #10 +
+    '24: Automatische Überwachung eingehender Dateien mit sofortiger Erstellung.' + #10 +
+    'Weitere Informationen: Hilfe – FreePDF64-HowTo.');
+  FChapters.Add('Dateifenster und Navigation');
+  FContent.Add('@Navigation' + #10 + 'Tab|Zwischen den Dateifenstern wechseln.' + #10 + 'Rücktaste|Eine Verzeichnisebene nach oben wechseln.' + #10 + 'Alt+F1 / Alt+F2|Laufwerk links bzw. rechts auswählen.' + #10 + 'Doppelklick|Datei oder Verzeichnis öffnen; die Erstellungsoptionen beachten.' + #10 + '@Dateien markieren' + #10 + 'Strg+A|Alle Einträge markieren.' + #10 + 'Strg+Klick|Rote Markierung umschalten.' + #10 + 'Umschalt+Klick|Einen Bereich markieren.' + #10 + 'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 + '@Dateiattribute' + #10 + 'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.');
+  FChapters.Add('Registerkarten');
+  FContent.Add('@Registerkarten öffnen und schließen' + #10 + 'Strg+T|Neue Registerkarte.' + #10 + 'Doppelklick|Auf die freie Fläche hinter den Registerkarten klicken, um eine neue Registerkarte zu öffnen (nicht in ZIP-Ansicht).' + #10 + 'Strg+Klick|Auf einen Laufwerksbuchstaben klicken, um dessen Stammverzeichnis in einer neuen Registerkarte des betreffenden Dateifensters zu öffnen (nicht in ZIP-Ansicht).' + #10 + 'Strg+W|Aktive Registerkarte schließen.' + #10 + 'Doppelklick|Angeklickte Registerkarte schließen (nicht bei gesperrten Tabs oder in ZIP-Ansichten).' + #10 + 'Strg+Tab|Nächste Registerkarte.' + #10 + 'Strg+Umschalt+Tab|Vorherige Registerkarte.' + #10 + '@Registerkarten verwalten' + #10 + 'Rechtsklick|Kontextmenü zum Öffnen, Duplizieren, Umbenennen und Schließen. Alle Tabs schließen lässt die aktive und alle gesperrten Registerkarten geöffnet. Ein leerer individueller Name stellt den Verzeichnisnamen wieder her. Eigene Namen werden über Alle Einstellungen speichern gesichert.' + #10 + 'Registerkarten lassen sich innerhalb derselben Leiste mit gedrückter linker Maustaste umsortieren.' + #10 + 'Über das Kontextmenü kann eine Registerkarte ins andere Dateifenster verschoben werden. Die letzte Registerkarte bleibt erhalten. In ZIP-Ansichten ist das Verschieben nicht verfügbar.' + #10 + 'Registerkarte sperren oder entsperren: Gesperrte Tabs tragen ein Sternchen (*) vor dem Namen, bleiben beim Schließen erhalten und öffnen bei Verzeichniswechsel einen neuen Tab. Der Sperrzustand wird über Alle Einstellungen speichern gesichert.' + #10 + 'Der Mauszeiger über einer Registerkarte zeigt den vollständigen Pfad. Beim Wechsel normaler Registerkarten werden Cursorposition, sichtbarer Listenbereich, Sortierung und rote Markierungen innerhalb der Sitzung gespeichert. ZIP-Archive können ebenfalls in Registerkarten geöffnet und beim Wechsel erneut angezeigt werden.');
+  FChapters.Add('Dateioperationen');
+  FContent.Add('@Dateien öffnen und umbenennen' + #10 + 'F2|Umbenennen.' + #10 + 'F3|PS/PDF/Bilder anzeigen.' + #10 + 'F4|Im Editor öffnen.' + #10 + '@Dateien und Ordner verwalten' + #10 + 'F5|Kopieren.' + #10 + 'F6|Bewegen.' + #10 + 'F7|Neuer Ordner.' + #10 + 'F8 / Entf|Löschen.' + #10 + 'Umschalt+Entf|Endgültig löschen.' + #10 + '@Weitere Befehle' + #10 + 'F9|Datei- oder Ordnerinformationen.');
+  FChapters.Add('ZIP-Archive');
+  FContent.Add('Alt+F5|Packen.' + #10 + 'Alt+F9|Entpacken.' + #10 + 'Enter|ZIP-Eintrag öffnen.' + #10 + 'F3 / F4|Vorschau bzw. Editor.' + #10 + 'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 + 'Strg+A|Archiveinträge markieren.' + #10 + 'F7|Neuen Ordner im Archiv erstellen.' + #10 + 'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen.' + #10 + 'Rücktaste|Eine Ebene nach oben wechseln.');
+  FChapters.Add('Suche');
+  FContent.Add('@Funktionsübersicht' + #10 + 'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 + 'F3 / Umschalt+F3|Nächste bzw. vorherige Fundstelle.' + #10 + '@Suchfenster' + #10 + 'Strg+F / Alt+F7|Suchfenster öffnen.' + #10 + '@Schnellsuche in der Dateiliste' + #10 + 'Strg+Umschalt+F|Schnellsuche in der Dateiliste.' + #10 + 'F3|Nächster Treffer bei aktiver Schnellsuche.' + #10 + 'Umschalt+F3|Vorheriger Treffer bei aktiver Schnellsuche.' + #10 + 'Esc|Schnellsuche schließen.' + #10 + '@Dateioperationen im Suchfenster' + #10 + 'F5|Kopieren.' + #10 + 'F6|Bewegen.' + #10 + 'F8 / Entf|Löschen.' + #10 + 'Bei ZIP-Treffern zusätzlich F3, F4 und F9.');
+  FChapters.Add('PDF-Erstellung');
+  FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 + 'Über den FreePDF64-Postscript-Drucker aus Windows-Anwendungen drucken.' + #10 + 'PDF/A-1b bis PDF/A-3b und PDF/X-3 bzw. PDF/X-4a erstellen. Metadaten, Distiller-Parameter, Auflösung und TIFF-Format einstellen.' + #10 + 'Seiten entnehmen, PS/PDF-Dateien vorne oder hinten anfügen, schnelle Webanzeige und Komprimierung nutzen.');
+  FChapters.Add('PDF-Werkzeuge');
+  FContent.Add('Alt+V|PS/PDF zusammenfügen.' + #10 + 'Alt+W|Wasserzeichen oder Stempel einfügen.' + #10 + 'Strg+X|PDF-Anlagen anzeigen und extrahieren.' + #10 + 'Alt+B|PDF-Bilder extrahieren.' + #10 + 'Strg+H|PDF zu HTML.' + #10 + 'Alt+P|PDF-Passwortschutz entfernen.' + #10 + 'Weitere Werkzeuge: Schriftarten auflisten, PDF komprimieren, PDF-Prüfbericht erstellen, Anlagen hinzufügen und PDF verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).');
+  FChapters.Add('Einstellungen und Ausgabe');
+  FContent.Add('Strg+E|Einstellungen öffnen.' + #10 + 'Strg+L|Logdatei ansehen.' + #10 + 'Strg+P|PortMonitor.log ansehen.' + #10 + 'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 + 'Strg+I|FreePDF64.ini bearbeiten.' + #10 + 'Strg+Z|Zielverzeichnis im Explorer öffnen.' + #10 + 'Alle Einstellungen speichern: Startverzeichnisse, Registerkarten und Zustand des unteren Ausgabebereichs sichern.' + #10 + 'Die Pfeilschaltfläche klappt den Ausgabebereich ein oder aus. Die automatische Überwachung kann eingehende Dateien verarbeiten.');
+  FChapters.Add('Weitere Befehle');
+  FContent.Add('Strg+N|Netzwerkverbindungen.' + #10 + 'Strg+S|Statusinformationen. Die Systemsteuerung ist über das Menü erreichbar.' + #10 + 'Strg+T|Neue Registerkarte.' + #10 + 'F1|Funktionsübersicht öffnen (auch in ZIP-Ansichten).' + #10 + 'Alt+S|Beenden.' + #10 + 'Weitere Menüfunktionen: Drucker, Netzlaufwerke, Papierkorb, externer Editor und Kommandozeile.');
+  Bar := TPanel.Create(Self); Bar.Parent := Self; Bar.Align := alTop;
+  Bar.Height := MulDiv(28, CurrentPPI, 96); Bar.BevelOuter := bvNone;
+  Bar.ParentBackground := False; Bar.Color := RGB(231, 235, 240);
+  FSearch := TEdit.Create(Self); FSearch.Parent := Bar; FSearch.Align := alClient;
+  FSearch.TextHint := 'Funktionsübersicht durchsuchen';
+  B := TButton.Create(Self); B.Parent := Bar; B.Align := alRight; B.Caption := 'Weiter'; B.OnClick := NextHit;
+  B.Width := MulDiv(72, CurrentPPI, 96);
+  B := TButton.Create(Self); B.Parent := Bar; B.Align := alRight; B.Caption := 'Zurück'; B.OnClick := PrevHit;
+  B.Width := MulDiv(72, CurrentPPI, 96);
+  FStatus := TLabel.Create(Self); FStatus.Parent := Self; FStatus.Align := alBottom;
+  FStatus.Caption := 'Kapitel auswählen oder Suchbegriff eingeben.';
+  FNav := TListBox.Create(Self); FNav.Parent := Self; FNav.Align := alLeft;
+  FNav.Color := RGB(221, 230, 240); FNav.Font.Color := RGB(32, 45, 60);
+  FNav.Width := MulDiv(230, CurrentPPI, 96); FNav.Items.Assign(FChapters); FNav.OnClick := SelectChapter;
+  Split := TSplitter.Create(Self); Split.Parent := Self; Split.Align := alLeft;
+  FText := TRichEdit.Create(Self); FText.Parent := Self; FText.Align := alClient;
+  FText.ReadOnly := True; FText.ScrollBars := ssVertical; FText.WordWrap := True;
+  FText.Font.Name := 'Segoe UI'; FText.Font.Size := 10;
+  FText.Color := RGB(245, 246, 248);
+  FText.Font.Color := RGB(32, 38, 46);
+  FText.HideSelection := False;
+  FText.Perform(EM_SETMARGINS, EC_LEFTMARGIN or EC_RIGHTMARGIN,
+    MakeLParam(MulDiv(12, CurrentPPI, 96), MulDiv(12, CurrentPPI, 96)));
+  FNav.ItemIndex := 0; RenderChapter(0); SearchChanged(nil);
+  FSearch.OnChange := SearchChanged;
+  OnClose := SaveWindowSize;
+  ActiveControl := FSearch;
 end;
-
-procedure TAnleitung_Form.FormKeyDown(Sender: TObject; var Key: Word;
-  Shift: TShiftState);
+procedure TAnleitung_Form.PrepareForShow;
 begin
-  if Key = VK_ESCAPE then
-  begin
-    Key := 0;   // verhindert Piepton
-    Close;
+  FocusSearchOnShow(nil);
+end;
+procedure TAnleitung_Form.FocusSearchOnShow(Sender: TObject);
+var Ini: TIniFile; W, H: Integer; Area: TRect;
+begin
+  Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+  try
+    W := Ini.ReadInteger('Funktionsuebersicht', 'Breite', 0);
+    H := Ini.ReadInteger('Funktionsuebersicht', 'Hoehe', 0);
+  finally
+    Ini.Free;
+  end;
+  if (W > 0) and (H > 0) then begin
+    Area := Monitor.WorkareaRect;
+    W := MulDiv(W, CurrentPPI, 96);
+    H := MulDiv(H, CurrentPPI, 96);
+    if W > Area.Right - Area.Left then W := Area.Right - Area.Left;
+    if H > Area.Bottom - Area.Top then H := Area.Bottom - Area.Top;
+    if W < Constraints.MinWidth then W := Constraints.MinWidth;
+    if H < Constraints.MinHeight then H := Constraints.MinHeight;
+    SetBounds(Area.Left + (Area.Right - Area.Left - W) div 2,
+      Area.Top + (Area.Bottom - Area.Top - H) div 2, W, H);
+  end;
+  FSearching := True;
+  try
+    FSearch.Clear;
+  finally
+    FSearching := False;
+  end;
+  FLastQuery := '';
+  FHitChapter := -1; FHitPos := -1;
+  RenderChapter(FNav.ItemIndex);
+  SearchChanged(nil);
+  ActiveControl := FSearch;
+end;
+procedure TAnleitung_Form.SaveWindowSize(Sender: TObject; var Action: TCloseAction);
+var Ini: TIniFile; Placement: TWindowPlacement; W, H: Integer;
+begin
+  W := Width; H := Height;
+  if WindowState <> wsNormal then begin
+    Placement.length := SizeOf(Placement);
+    if not GetWindowPlacement(Handle, @Placement) then Exit;
+    W := Placement.rcNormalPosition.Right - Placement.rcNormalPosition.Left;
+    H := Placement.rcNormalPosition.Bottom - Placement.rcNormalPosition.Top;
+  end;
+  try
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      Ini.WriteInteger('Funktionsuebersicht', 'Breite', MulDiv(W, 96, CurrentPPI));
+      Ini.WriteInteger('Funktionsuebersicht', 'Hoehe', MulDiv(H, 96, CurrentPPI));
+    finally
+      Ini.Free;
+    end;
+  except
+    on E: Exception do OutputDebugString(PChar('Funktionsuebersicht: ' + E.Message));
   end;
 end;
-
+destructor TAnleitung_Form.Destroy;
+begin
+  FContent.Free; FChapters.Free; inherited;
+end;
+procedure TAnleitung_Form.RenderChapter(Index: Integer);
+var Lines: TStringList; S, KeyText: string; P, I, RowStart: Integer;
+  WasShortcut, HasSection: Boolean;
+  procedure Add(const Value: string; Bold: Boolean; Size: Integer);
+  begin
+    FText.SelStart := FText.GetTextLen; FText.SelLength := 0;
+    FText.SelAttributes.Style := []; if Bold then FText.SelAttributes.Style := [fsBold];
+    if Size > 10 then FText.SelAttributes.Color := RGB(30, 65, 105)
+    else FText.SelAttributes.Color := RGB(32, 38, 46);
+    FText.SelAttributes.Size := Size; FText.SelText := Value;
+  end;
+  procedure Heading(const Value: string);
+  begin
+    Add(Value, True, 12); Add(#13#10, False, 10);
+  end;
+begin
+  if (Index < 0) or (Index >= FContent.Count) then Exit;
+  Lines := TStringList.Create;
+  try
+    Lines.Text := FContent[Index]; FText.Lines.BeginUpdate;
+    try
+      FText.Clear;
+      Add(FChapters[Index] + #13#10, True, 16);
+      Add(#13#10, False, 10);
+      WasShortcut := False;
+      HasSection := False;
+      for I := 0 to Lines.Count - 1 do begin
+        S := Lines[I];
+        if (S <> '') and (S[1] = '@') then begin
+          if I > 0 then Add(#13#10, False, 10);
+          Heading(Copy(S, 2, MaxInt));
+          WasShortcut := False;
+          HasSection := True;
+          Continue;
+        end;
+        P := Pos('|', S);
+        if P > 0 then begin
+          if not WasShortcut and not HasSection then begin
+            if I > 0 then Add(#13#10, False, 10);
+            Heading('Tastatur und Maus');
+          end;
+          KeyText := Copy(S, 1, P-1);
+          RowStart := FText.GetTextLen;
+          Add(KeyText, True, 10);
+          if Length(KeyText) <= 23 then begin
+            Add(#9 + Copy(S, P+1, MaxInt), False, 10);
+            // VCL paragraph distances are in points, not screen pixels.
+            FText.SelStart := RowStart;
+            FText.SelLength := FText.GetTextLen - RowStart;
+            FText.Paragraph.LeftIndent := 155;
+            FText.Paragraph.FirstIndent := -155;
+            FText.Paragraph.TabCount := 1;
+            FText.Paragraph.Tab[0] := 155;
+          end else begin
+            Add(#13#10, False, 10);
+            Add(Copy(S, P+1, MaxInt), False, 10);
+          end;
+          Add(#13#10, False, 10);
+          FText.SelStart := FText.GetTextLen;
+          FText.SelLength := 0;
+          FText.Paragraph.LeftIndent := 0;
+          FText.Paragraph.FirstIndent := 0;
+          FText.Paragraph.TabCount := 0;
+        end else begin
+          if WasShortcut then begin
+            Add(#13#10, False, 10); Heading('Weitere Hinweise');
+          end;
+          if FChapters[Index] = 'Funktionen' then begin
+            if Copy(S, 1, 3) = '01:' then begin
+              Add(#13#10, False, 10); Heading('Funktionsumfang');
+            end;
+            if (Length(S) >= 3) and (S[3] = ':') and
+              (S[1] in ['0'..'9']) and (S[2] in ['0'..'9']) then begin
+              Add(Copy(S, 1, 3), True, 10);
+              Add(Copy(S, 4, MaxInt), False, 10);
+            end else begin
+              if I > 0 then Add(#13#10, False, 10);
+              Add(S, False, 10);
+            end;
+          end else begin
+            if (I > 0) and not WasShortcut then Add(#13#10, False, 10);
+            Add(S, False, 10);
+          end;
+          Add(#13#10, False, 10);
+        end;
+        WasShortcut := P > 0;
+      end;
+      FText.SelStart := 0; FText.SelLength := 0;
+      FText.Perform(EM_SCROLLCARET,0,0);
+    finally FText.Lines.EndUpdate; end;
+  finally Lines.Free; end;
+end;
+procedure TAnleitung_Form.SelectChapter(Sender: TObject);
+begin
+  if FSearching then Exit;
+  RenderChapter(FNav.ItemIndex); SearchChanged(nil);
+end;
+procedure TAnleitung_Form.SearchChanged(Sender: TObject);
+begin
+  if FSearching or not Assigned(FText) or not Assigned(FStatus) then Exit;
+  FLastQuery := FSearch.Text;
+  FHitChapter := -1; FHitPos := -1;
+  FText.SelLength := 0;
+  if Trim(FSearch.Text) = '' then
+    FStatus.Caption := 'Kapitel auswählen oder Suchbegriff eingeben.'
+  else begin
+    FStatus.Caption := 'Suche …';
+    FindHit(1);
+  end;
+end;
+procedure TAnleitung_Form.FindHit(Direction: Integer);
+var C, I, P, Start, OriginalChapter: Integer; Q, S: string;
+begin
+  if FSearching then Exit;
+  Q := LowerCase(Trim(FSearch.Text)); if Q = '' then Exit;
+  FSearching := True;
+  try
+  OriginalChapter := FNav.ItemIndex;
+  C := FHitChapter; if C < 0 then C := FNav.ItemIndex;
+  if C < 0 then C := 0;
+  for I := 0 to FContent.Count do begin
+    FNav.ItemIndex := C; RenderChapter(C); S := LowerCase(StringReplace(FText.Text, #13#10, #13, [rfReplaceAll]));
+    if Direction > 0 then begin
+      Start := 1; if (I=0) and (C=FHitChapter) then Start := FHitPos+2;
+      P := PosEx(Q, S, Start);
+    end else begin
+      Start := Length(S)-Length(Q)+1;
+      if (I=0) and (C=FHitChapter) then Start := FHitPos;
+      P := Start; while (P>0) and (Copy(S,P,Length(Q))<>Q) do Dec(P);
+    end;
+    if P>0 then begin
+      FHitChapter := C; FHitPos := P-1; FText.SelStart := FHitPos;
+      FText.SelLength := Length(Q);
+      FText.Perform(EM_HIDESELECTION, 0, 0);
+      FText.Perform(EM_SCROLLCARET, 0, 0);
+      FText.Invalidate;
+      FStatus.Caption := 'Fundstelle: '+FChapters[C]; Exit;
+    end;
+    C := (C+Direction+FContent.Count) mod FContent.Count;
+  end;
+  FNav.ItemIndex := OriginalChapter;
+  RenderChapter(OriginalChapter);
+  FHitChapter := -1; FHitPos := -1;
+  FStatus.Caption := 'Keine Fundstelle.';
+  finally
+    FSearching := False;
+  end;
+end;
+procedure TAnleitung_Form.NextHit(Sender: TObject);
+begin
+  if FLastQuery <> FSearch.Text then SearchChanged(nil) else FindHit(1);
+end;
+procedure TAnleitung_Form.PrevHit(Sender: TObject);
+begin
+  if FLastQuery <> FSearch.Text then SearchChanged(nil) else FindHit(-1);
+end;
+procedure TAnleitung_Form.Button1Click(Sender: TObject); begin Close; end;
+procedure TAnleitung_Form.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key=VK_ESCAPE then begin Key:=0; Close; end
+  else if (Key=VK_F3) or ((Key=VK_RETURN) and FSearch.Focused) then begin
+    if ssShift in Shift then PrevHit(nil) else NextHit(nil); Key:=0;
+  end else if (Key=Ord('F')) and (Shift=[ssCtrl]) then begin FSearch.SetFocus; Key:=0; end;
+end;
 end.

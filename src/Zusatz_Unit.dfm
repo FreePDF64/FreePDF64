@@ -1,51 +1,55 @@
 object Zusatz_Form: TZusatz_Form
   Left = 0
   Top = 0
+  Margins.Left = 6
+  Margins.Top = 6
+  Margins.Right = 6
+  Margins.Bottom = 6
   BorderStyle = bsDialog
   Caption = 'Zeichenketten festlegen'
-  ClientHeight = 174
-  ClientWidth = 304
+  ClientHeight = 348
+  ClientWidth = 602
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
   Font.Color = clWindowText
-  Font.Height = -15
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
   KeyPreview = True
   OnKeyDown = FormKeyDown
   OnShow = FormShow
-  PixelsPerInch = 120
-  TextHeight = 20
+  PixelsPerInch = 240
+  TextHeight = 41
   object Label1: TLabel
-    Left = 35
-    Top = 46
-    Width = 236
-    Height = 60
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 66
+    Top = 85
+    Width = 480
+    Height = 164
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 
       'Die oben genannten Zeichenketten '#13#10'werden beim Drucken in eine P' +
       'DF-'#13#10'Datei aus den Dateinamen entfernt.'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     WordWrap = True
   end
   object Clear: TSpeedButton
-    Left = 246
-    Top = 119
-    Width = 29
-    Height = 27
+    Left = 492
+    Top = 238
+    Width = 58
+    Height = 54
     Hint = 'Alle Eintr'#228'ge l'#246'schen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     ImageIndex = 88
     ImageName = 'trashcan'
     Images = FreePDF64_Form.VirtualImageList1
@@ -55,19 +59,19 @@ object Zusatz_Form: TZusatz_Form
     OnClick = ClearClick
   end
   object BitBtn1: TBitBtn
-    Left = 88
-    Top = 119
-    Width = 132
-    Height = 44
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 176
+    Top = 238
+    Width = 264
+    Height = 88
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'OK'
     Default = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Glyph.Data = {
@@ -175,14 +179,14 @@ object Zusatz_Form: TZusatz_Form
     OnClick = BitBtn1Click
   end
   object ZusatzCB: TComboBox
-    Left = 15
-    Top = 10
-    Width = 272
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 30
+    Top = 20
+    Width = 544
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     TabOrder = 1
   end
 end

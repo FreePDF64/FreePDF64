@@ -1,25 +1,28 @@
 ﻿[Closed Files]
 File_0=TSourceModule,'D:\Delphi\FreePDF64\Favoriten_Unit.pas',0,1,1,1,1,0,0,,
-File_1=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Unit.pas',0,1,992,1,994,0,0,,
-File_2=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Hilfe_Unit.pas',0,1,1,1,1,0,0,,
-File_3=TSourceModule,'D:\Delphi\FreePDF64\Zusatz_Unit.pas',0,1,35,1,37,0,0,,
-File_4=TSourceModule,'D:\Delphi\FreePDF64\Anleitung_Unit.pas',0,1,13,1,36,0,0,,
-File_5=TSourceModule,'D:\Delphi\FreePDF64\Suche_Info_Unit.pas',0,1,1,1,1,0,0,,
-File_6=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
-File_7=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
+File_1=TSourceModule,'D:\Delphi\FreePDF64\Einstellungen_Hilfe_Unit.pas',0,1,1,1,1,0,0,,
+File_2=TSourceModule,'D:\Delphi\FreePDF64\Suche_Info_Unit.pas',0,1,1,1,1,0,0,,
+File_3=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
+File_4=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
 Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
-Module2=D:\Delphi\FreePDF64\Info_Unit.pas
-Module3=D:\Delphi\FreePDF64\uFreePDFZipList.pas
-Module4=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
-Module5=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
-Module6=D:\Delphi\FreePDF64\Suchen.pas
-Count=7
+Module1=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
+Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module3=D:\Delphi\FreePDF64\Info_Unit.pas
+Module4=D:\Delphi\FreePDF64\Zusatz_Unit.pas
+Module5=D:\Delphi\FreePDF64\Einstellungen_Unit.pas
+Module6=D:\Delphi\FreePDF64\Anleitung_Unit.pas
+Module7=D:\Delphi\FreePDF64\uFreePDFZipList.pas
+Module8=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
+Module9=D:\Delphi\FreePDF64\Suchen.pas
+Count=10
 EditWindowCount=1
 
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
+ModuleType=TSourceModule
+
+[D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
 ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
@@ -28,10 +31,16 @@ ModuleType=TBaseProject
 [D:\Delphi\FreePDF64\Info_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\uFreePDFZipList.pas]
+[D:\Delphi\FreePDF64\Zusatz_Unit.pas]
 ModuleType=TSourceModule
 
-[D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas]
+[D:\Delphi\FreePDF64\Einstellungen_Unit.pas]
+ModuleType=TSourceModule
+
+[D:\Delphi\FreePDF64\Anleitung_Unit.pas]
+ModuleType=TSourceModule
+
+[D:\Delphi\FreePDF64\uFreePDFZipList.pas]
 ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\uFreePDFFileConflict.pas]
@@ -41,7 +50,7 @@ ModuleType=TSourceModule
 ModuleType=TSourceModule
 
 [EditWindow0]
-ViewCount=7
+ViewCount=10
 CurrentEditView=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 View0=0
 View1=1
@@ -50,6 +59,9 @@ View3=3
 View4=4
 View5=5
 View6=6
+View7=7
+View8=8
+View9=9
 PercentageSizes=1
 Create=1
 Visible=1
@@ -86,15 +98,48 @@ BottomMiddelPanelData=0000080001020200000009000000446F636B5369746530100000004772
 [View0]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-CursorX=1
-CursorY=710
-TopLine=1
+CursorX=15
+CursorY=3389
+TopLine=3369
 LeftCol=1
 Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 
 [View1]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\Anleitung_Unit.pas
+CursorX=21
+CursorY=324
+TopLine=308
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=D:\Delphi\FreePDF64\Anleitung_Unit.pas
+
+[View2]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\Einstellungen_Unit.pas
+CursorX=1
+CursorY=481
+TopLine=479
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=D:\Delphi\FreePDF64\Einstellungen_Unit.pas
+
+[View3]
+CustomEditViewType=TEditView
+Module=D:\Delphi\FreePDF64\Zusatz_Unit.pas
+CursorX=1
+CursorY=37
+TopLine=35
+LeftCol=1
+Elisions=
+Bookmarks=
+EditViewName=Borland.FormDesignerView
+
+[View4]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\uFreePDFZipList.pas
 CursorX=1
@@ -105,7 +150,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\uFreePDFZipList.pas
 
-[View2]
+[View5]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Notify_Unit.pas
 CursorX=1
@@ -116,7 +161,7 @@ Elisions=
 Bookmarks=
 EditViewName=Borland.FormDesignerView
 
-[View3]
+[View6]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 CursorX=1
@@ -127,7 +172,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\uFreePDFFileConflict.pas
 
-[View4]
+[View7]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Info_Unit.pas
 CursorX=15
@@ -138,7 +183,7 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\Info_Unit.pas
 
-[View5]
+[View8]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Suchen.pas
 CursorX=59
@@ -149,12 +194,12 @@ Elisions=
 Bookmarks=
 EditViewName=D:\Delphi\FreePDF64\Suchen.pas
 
-[View6]
+[View9]
 CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64.dpr
 CursorX=30
 CursorY=36
-TopLine=38
+TopLine=17
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -283,11 +328,16 @@ ClientWidth=1896
 ClientHeight=2863
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
 SplitPos=111
+
+[PropInspDesignerSelection]
+ArrangeBy=Name
+SelectedItem=Action,
+ExpandedItems=Anchors=0,BorderIcons=0
 
 [frmDesignPreview]
 PercentageSizes=1
@@ -669,7 +719,7 @@ ClientWidth=1997
 ClientHeight=4525
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
@@ -695,7 +745,7 @@ ClientWidth=1896
 ClientHeight=3456
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
@@ -721,7 +771,7 @@ ClientWidth=1997
 ClientHeight=1794
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
