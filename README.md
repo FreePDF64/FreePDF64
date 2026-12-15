@@ -33,7 +33,7 @@ PDFs erstellen, bearbeiten, konvertieren und verwalten – mit integriertem Zwei
 
 ## Neu in Version 9.0.0
 
-- **Dateimanager:** Überarbeitete Zwei-Fenster-Bedienung mit Laufwerksleisten, Verzeichnisverlauf und dauerhaften Mehrfachmarkierungen.
+- **Dateimanager:** Überarbeitete Zwei-Fenster-Bedienung mit Laufwerksleisten, Registerkarten, Verzeichnisverlauf und dauerhaften Mehrfachmarkierungen.
 - **ZIP-Verwaltung:** Archive direkt durchsuchen, Dateien anzeigen, kopieren, verschieben, packen und entpacken.
 - **Dateioperationen:** Einheitliche Fortschritts- und Konfliktdialoge sowie komfortable Tastaturbedienung.
 - **Schnellsuche:** Dateien in Verzeichnissen und ZIP-Archiven schneller finden.
