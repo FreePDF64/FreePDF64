@@ -1981,11 +1981,7 @@ begin
 
   if FreePDF64_Form.Memo1.Lines.Count > 0 then
   begin
-    FreePDF64_Form.PDFPanel.Left   := 0;
-    FreePDF64_Form.PDFPanel.Top    := 0;
-    FreePDF64_Form.PDFPanel.Width  := FreePDF64_Form.ClientWidth;
-    FreePDF64_Form.PDFPanel.Height := FreePDF64_Form.ClientHeight - FreePDF64_Form.ToolBar1.Height;
-    FreePDF64_Form.PDFPanel.BringToFront;
+    FreePDF64_Form.ShowBottomPreview;
     // Buttons unsichtbar machen...
     FreePDF64_Form.PDF_Erstellung.Visible := False;
     FreePDF64_Form.FormatBtn.Visible := False;

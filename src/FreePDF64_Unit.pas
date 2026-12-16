@@ -750,6 +750,8 @@ type
       FDirectorySizePath1, FDirectorySizePath2: string;
       FBottomCollapsed: Boolean;
       FBottomSavedHeight: Integer;
+      FBottomPreviewActive: Boolean;
+      FBottomPreviewHeight: Integer;
       FBottomToggle: TSpeedButton;
       function MarkedItemKey(AFolder: TLMDShellFolder; AList: TLMDShellList;
         AIndex: Integer): string;
@@ -900,6 +902,7 @@ type
       procedure AllesSpeichern;
       procedure SaveCounter;
       procedure FavClose;
+      procedure ShowBottomPreview;
       procedure PlaySoundFile(FileName: string);
       procedure WMSysCommand(var Message: TWMSysCommand); message WM_SYSCOMMAND;
       procedure WMSettingChange(var Message: TMessage); message WM_SETTINGCHANGE;
@@ -3867,6 +3870,8 @@ begin
     WriteInteger('Position', 'Right Panel Width', PanelR.Width);
     if FBottomCollapsed then
       WriteInteger('Position', 'Memo Panel Height', FBottomSavedHeight)
+    else if FBottomPreviewActive then
+      WriteInteger('Position', 'Memo Panel Height', FBottomPreviewHeight)
     else
       WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
     WriteBool('Position', 'Bottom Collapsed', FBottomCollapsed);
@@ -4959,13 +4964,7 @@ begin
 
   if Memo1.Lines.Count > 0 then
   begin
-    PDFPanel.Parent := Self;
-    PDFPanel.Left   := 0;
-    PDFPanel.Top    := 0;
-    PDFPanel.Width  := ClientWidth;
-    ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-    PDFPanel.BringToFront;
+    ShowBottomPreview;
 
     // Buttons unsichtbar machen...
     PDF_Erstellung.Visible := False;
@@ -5055,13 +5054,7 @@ begin
   // Memo-Höhe anpassen
   if Memo1.Lines.Count > 0 then
   begin
-    PDFPanel.Parent := Self;
-    PDFPanel.Left   := 0;
-    PDFPanel.Top    := 0;
-    PDFPanel.Width  := ClientWidth;
-    ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-    PDFPanel.BringToFront;
+    ShowBottomPreview;
 
     // Buttons unsichtbar machen...
     PDF_Erstellung.Visible := False;
@@ -5681,16 +5674,7 @@ begin
     Memo1.Lines.Assign(Report);
     PDFReportActive := True;
     Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
-    PDFPanel.Parent := Self;
-    PDFPanel.Left := 0;
-    PDFPanel.Top := 0;
-    PDFPanel.Width := ClientWidth;
-    ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-    // Das Memofenster ausdrücklich sichtbar lassen. Es wird am Ende der
-    // Prüfung nicht automatisch ausgeblendet oder geleert.
-    PDFPanel.Visible := True;
-    PDFPanel.BringToFront;
+    ShowBottomPreview;
 
     // Wartefenster schließen, sobald der Prüfbericht angezeigt wird.
     if Assigned(WaitForm) then
@@ -5849,15 +5833,7 @@ begin
   end;
 
   PDFReportActive := True;
-  PDFPanel.Parent := Self;
-  PDFPanel.Left := 0;
-  PDFPanel.Top := 0;
-  PDFPanel.Width := ClientWidth;
-  PDFPanel.Height := ClientHeight - ToolBar1.Height;
-  if PDFPanel.Height <= PDFPanelH then
-    PDFPanel.Height := PDFPanelH + 1;
-  PDFPanel.Visible := True;
-  PDFPanel.BringToFront;
+  ShowBottomPreview;
   MemoBtn.Visible := True;
   PDF_Erstellung.Visible := False;
   FormatBtn.Visible := False;
@@ -7225,13 +7201,7 @@ begin
       PaneloverPrgB.Visible := True;
       PaneloverPrgB.Caption := P;
 
-      PDFPanel.Parent := Self;
-      PDFPanel.Left   := 0;
-      PDFPanel.Top    := 0;
-      PDFPanel.Width  := ClientWidth;
-      ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-      PDFPanel.BringToFront;
+      ShowBottomPreview;
 
       PDF_Erstellung.Visible := False;
       FormatBtn.Visible      := False;
@@ -7379,13 +7349,7 @@ begin
       PaneloverPrgB.Visible := True;
       PaneloverPrgB.Caption := OriginalPath;
 
-      PDFPanel.Parent := Self;
-      PDFPanel.Left   := 0;
-      PDFPanel.Top    := 0;
-      PDFPanel.Width  := ClientWidth;
-      ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-      PDFPanel.BringToFront;
+      ShowBottomPreview;
 
       PDF_Erstellung.Visible := False;
       FormatBtn.Visible      := False;
@@ -7399,13 +7363,9 @@ begin
     end
     else
     begin
-      if PDFPanel.Height > PDFPanelH then
-      begin
-        Memo1.Clear;
-        PDFPanel.Height       := PDFPanelH;
-        PaneloverPrgB.Visible := False;
-        MemoBtn.Visible       := False;
-      end;
+      if FBottomPreviewActive or
+         (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) then
+        MemoBtnClick(Sender);
     end;
   end;
   finally
@@ -13031,6 +12991,29 @@ begin
   end;
 end;
 
+// Vorschau nutzt das Ausgabepanel nur vorübergehend. Der normale
+// Ein-/Ausklappzustand bleibt unverändert.
+procedure TFreePDF64_Form.ShowBottomPreview;
+begin
+  if not FBottomPreviewActive then
+  begin
+    FBottomPreviewHeight := PDFPanel.Height;
+    FBottomPreviewActive := True;
+  end;
+  DisableAlign;
+  try
+    PDFPanel.Parent := Self;
+    PDFPanel.Left := 0;
+    PDFPanel.Top := 0;
+    PDFPanel.Width := ClientWidth;
+    PDFPanel.Height := ClientHeight - ToolBar1.Height;
+    PDFPanel.Visible := True;
+    PDFPanel.BringToFront;
+  finally
+    EnableAlign;
+  end;
+end;
+
 procedure TFreePDF64_Form.ExpandBottomDetails;
 begin
   if not FBottomCollapsed then Exit;
@@ -13043,6 +13026,7 @@ end;
 
 procedure TFreePDF64_Form.ToggleBottomDetails(Sender: TObject);
 begin
+  if FBottomPreviewActive then Exit;
   if FBottomCollapsed then ExpandBottomDetails
   else
   begin
@@ -16691,12 +16675,11 @@ begin
   // Den PDF-Prüfbericht nicht durch automatische Auswahlereignisse schließen.
   if not PDFReportActive and
      (not (Key in [VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT]) or
-      (PDFPanel.Height > PDFPanelH) or Assigned(FTextPreviewSource) or
+      FBottomPreviewActive or (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) or Assigned(FTextPreviewSource) or
       Assigned(FInfoPreviewSource) or (FInfoPreviewName <> '') or
       IsIconic(Suche_Form.Handle)) then
   begin
     MemoBtn.Click;
-    PDFPanel.Height := PDFPanelH;
   end;
 
   if (Key = VK_ESCAPE) then
@@ -16850,14 +16833,13 @@ begin
   if FRefreshDepth <> 0 then Exit;
   if TransferUIActive then Exit;
   // Ohne aktive Vorschau ist keine Shell-Objektabfrage erforderlich.
-  if not Image1.Visible and (PDFReportActive or (PDFPanel.Height <= PDFPanelH)) then Exit;
+  if not Image1.Visible and (PDFReportActive or not FBottomPreviewActive) then Exit;
   // Der Elternordner darf als einzelner Navigationseintrag markiert sein.
   if Selected and Assigned(Item) and (Item.Caption = '..') then Exit;
   // Den PDF-Prüfbericht nicht durch automatische Auswahlereignisse schließen.
-  if not PDFReportActive and (PDFPanel.Height > PDFPanelH) then
+  if not PDFReportActive and FBottomPreviewActive then
   begin
     MemoBtn.Click;
-    PDFPanel.Height := PDFPanelH;
   end;
 
   // Linkes Bild anzeigen durch KeyUp/Down - linke Maustaste wurde nicht gedrückt...
@@ -16883,14 +16865,13 @@ begin
   if FRefreshDepth <> 0 then Exit;
   if TransferUIActive then Exit;
   // Ohne aktive Vorschau ist keine Shell-Objektabfrage erforderlich.
-  if not Image2.Visible and (PDFReportActive or (PDFPanel.Height <= PDFPanelH)) then Exit;
+  if not Image2.Visible and (PDFReportActive or not FBottomPreviewActive) then Exit;
   // Der Elternordner darf als einzelner Navigationseintrag markiert sein.
   if Selected and Assigned(Item) and (Item.Caption = '..') then Exit;
   // Den PDF-Prüfbericht nicht durch automatische Auswahlereignisse schließen.
-  if not PDFReportActive and (PDFPanel.Height > PDFPanelH) then
+  if not PDFReportActive and FBottomPreviewActive then
   begin
     MemoBtn.Click;
-    PDFPanel.Height := PDFPanelH;
   end;
 
   // Rechtes Bild anzeigen durch KeyUp/Down - linke Maustaste wurde nicht gedrückt...
@@ -17008,13 +16989,7 @@ begin
 
     if Memo1.Lines.Count > 0 then
     begin
-      PDFPanel.Parent := Self;
-      PDFPanel.Left   := 0;
-      PDFPanel.Top    := 0;
-      PDFPanel.Width  := ClientWidth;
-      ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-      PDFPanel.BringToFront;
+      ShowBottomPreview;
 
       // Buttons unsichtbar machen...
       PDF_Erstellung.Visible := False;
@@ -17030,13 +17005,9 @@ begin
   else if Button = mbRight then
   begin
     // Panel offen? ? schließen
-    if PDFPanel.Height > PDFPanelH then
-    begin
-      PaneloverPrgB.Visible := False;
-      Memo1.Clear;
-      PDFPanel.Height := PDFPanelH;
-      MemoBtn.Visible := False;
-    end;
+    if FBottomPreviewActive or
+       (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) then
+      MemoBtnClick(Sender);
 
     // Externes Log-Programm
     if Einstellungen_Form.Edit2.Text = '' then
@@ -17073,13 +17044,7 @@ begin
 
     if Memo1.Lines.Count > 0 then
     begin
-      PDFPanel.Parent := Self;
-      PDFPanel.Left   := 0;
-      PDFPanel.Top    := 0;
-      PDFPanel.Width  := ClientWidth;
-      ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-      PDFPanel.BringToFront;
+      ShowBottomPreview;
 
       // Buttons unsichtbar machen...
       PDF_Erstellung.Visible := False;
@@ -17107,13 +17072,7 @@ begin
 
   if Memo1.Lines.Count > 0 then
   begin
-    PDFPanel.Parent := Self;
-    PDFPanel.Left   := 0;
-    PDFPanel.Top    := 0;
-    PDFPanel.Width  := ClientWidth;
-    ExpandBottomDetails;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
-    PDFPanel.BringToFront;
+    ShowBottomPreview;
 
     // Buttons unsichtbar machen...
     PDF_Erstellung.Visible := False;
@@ -17343,16 +17302,33 @@ begin
   if IsIconic(Suche_Form.Handle) then
     Suche_Form.WindowState := wsNormal;
 
-  // Wenn das Panel schon auf ist, wieder schließen...
-  if PDFPanel.Height > PDFPanelH then
+  // Vorschau schließen und den ursprünglichen Ausgabebereich wiederherstellen.
+  if FBottomPreviewActive or
+     (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) then
   begin
-    PaneloverPrgB.Visible := False;
-    Memo1.Clear;
-    PDFPanel.Height := PDFPanelH;
-    MemoBtn.Visible := False;
-    PDF_Erstellung.Visible := True;
-    FormatBtn.Visible := True;
-    PanelBottom.Visible := True;
+    DisableAlign;
+    try
+      PaneloverPrgB.Visible := False;
+      Memo1.Clear;
+      if FBottomPreviewActive then
+      begin
+        FBottomPreviewActive := False;
+        if FBottomCollapsed then
+        begin
+          Splitter3.Visible := False;
+          PDFPanel.Visible := False;
+        end;
+        PDFPanel.Height := FBottomPreviewHeight;
+      end
+      else
+        PDFPanel.Height := PDFPanelH;
+      MemoBtn.Visible := False;
+      PDF_Erstellung.Visible := True;
+      FormatBtn.Visible := True;
+      PanelBottom.Visible := True;
+    finally
+      EnableAlign;
+    end;
 
     // Tastaturfokus nach der Textvorschau an die ursprüngliche Liste zurückgeben.
     if Assigned(PreviewSource) and PreviewSource.CanFocus then
