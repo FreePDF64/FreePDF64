@@ -107,6 +107,9 @@ begin
         ForceMainMode := True;
         Continue;
       end;
+      // Die Sitzungsdaten sind kein Dateipfad (ggf. sehr lange Base64-Daten).
+      if (I = 2) and (ParamCount = 4) and ForceMainMode and
+         SameText(ParamStr(I), '--restart-state') then Break;
       if SameText(ParamStr(I), '--viewer-empty') then
       begin
         EmptyIndependentViewer := True;

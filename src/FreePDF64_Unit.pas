@@ -943,7 +943,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -10047,101 +10047,342 @@ begin
   finally CloseHandle(T); end;
 end;
 
-function RestartEncode(const S: string): string;
-var I: Integer;
+// Längenpräfixe erhalten auch leere Felder, Unicode und mehrzeilige ZIP-Namen.
+// Base64 vermeidet Anführungszeichen in der Kommandozeile und ist kompakter
+// als die bisherige doppelte Hex-Kodierung der Dateiauswahl.
+function RestartEncode(Fields: TStrings): string;
+var B: TStringBuilder; I: Integer;
 begin
-  Result := '';
-  for I := 1 to Length(S) do Result := Result + IntToHex(Ord(S[I]), 4);
+  B := TStringBuilder.Create;
+  try
+    for I := 0 to Fields.Count - 1 do
+      B.Append(Length(Fields[I])).Append(':').Append(Fields[I]);
+    Result := TNetEncoding.Base64.EncodeBytesToString(TEncoding.UTF8.GetBytes(B.ToString));
+    Result := StringReplace(Result, #13, '', [rfReplaceAll]);
+    Result := StringReplace(Result, #10, '', [rfReplaceAll]);
+  finally B.Free; end;
 end;
 
-function RestartDecode(const S: string): string;
-var I, V: Integer;
+procedure RestartDecode(const Encoded: string; Fields: TStrings);
+var Raw: string; P, Q, N: Integer;
 begin
-  if Length(S) mod 4 <> 0 then raise Exception.Create('Ungültiger Neustartzustand');
-  SetLength(Result, Length(S) div 4);
-  for I := 1 to Length(Result) do
+  Raw := TEncoding.UTF8.GetString(TNetEncoding.Base64.DecodeStringToBytes(Encoded));
+  P := 1;
+  while P <= Length(Raw) do
   begin
-    if not TryStrToInt('$' + Copy(S, I * 4 - 3, 4), V) then
+    Q := PosEx(':', Raw, P);
+    if (Q <= P) or not TryStrToInt(Copy(Raw, P, Q - P), N) or
+       (N < 0) or (N > Length(Raw) - Q) then
       raise Exception.Create('Ungültiger Neustartzustand');
-    Result[I] := Char(V);
+    Fields.Add(Copy(Raw, Q + 1, N));
+    P := Q + 1 + N;
   end;
 end;
 
-function RestartSelection(L: TLMDShellList): string;
-var I: Integer; S: TStringList;
-begin
-  S := TStringList.Create;
-  try
-    for I := 0 to L.Items.Count - 1 do
-      if L.Items[I].Selected then S.Add(L.Items[I].Caption);
-    Result := S.Text;
-  finally S.Free; end;
-end;
-
 function RestartArguments(Side: Integer; const Target: string): string;
-var S: TStringList; W: TWindowPlacement; F: TFreePDF64_Form;
+var S, State: TStringList; W: TWindowPlacement; F: TFreePDF64_Form;
+    Pane, I, J: Integer;
 begin
   F := FreePDF64_Form;
+  if F.FFolderTabBusy then
+    raise Exception.Create('Die Registerkarten werden gerade gewechselt.');
   S := TStringList.Create;
   try
-    S.Add(F.LMDShellFolder1.ActiveFolder.PathName);
-    S.Add(F.LMDShellFolder2.ActiveFolder.PathName);
-    S.Add(RestartEncode(RestartSelection(F.LMDShellList1)));
-    S.Add(RestartEncode(RestartSelection(F.LMDShellList2)));
-    if F.LMDShellList2.Focused then S.Add('2') else S.Add('1');
+    S.Add('2'); // Formatversion der Sitzungsdaten
+    S.Add(IntToStr(F.FActiveListSide));
     ZeroMemory(@W, SizeOf(W)); W.length := SizeOf(W);
     if not GetWindowPlacement(F.Handle, @W) then RaiseLastOSError;
     S.Add(IntToStr(W.rcNormalPosition.Left)); S.Add(IntToStr(W.rcNormalPosition.Top));
     S.Add(IntToStr(W.rcNormalPosition.Right)); S.Add(IntToStr(W.rcNormalPosition.Bottom));
     S.Add(IntToStr(W.showCmd));
-    S.Add(IntToStr(Side)); S.Add(Target); S.Add('END');
-    Result := '--main --restart-state ' + IntToStr(GetCurrentProcessId) + ' ' + RestartEncode(S.Text);
-    if Length(Result) > 28000 then raise Exception.Create('Zu viele markierte Dateien für den Neustart.');
+    S.Add(IntToStr(Side)); S.Add(Target);
+    for Pane := 1 to 2 do
+    begin
+      F.SyncFolderTab(Pane);
+      F.CaptureFolderTabState(Pane, F.FFolderTabIndex[Pane]);
+      S.Add(IntToStr(F.FFolderTabPaths[Pane].Count));
+      S.Add(IntToStr(F.FFolderTabIndex[Pane]));
+      for I := 0 to F.FFolderTabPaths[Pane].Count - 1 do
+      begin
+        S.Add(F.FFolderTabPaths[Pane][I]);
+        S.Add(F.FFolderTabNames[Pane][I]);
+        S.Add(IntToStr(Ord(F.FolderTabLocked(Pane, I))));
+        State := TStringList(F.FFolderTabPaths[Pane].Objects[I]);
+        if Assigned(State) then
+        begin
+          S.Add(IntToStr(State.Count));
+          for J := 0 to State.Count - 1 do S.Add(State[J]);
+        end
+        else
+          S.Add('0');
+      end;
+    end;
+    Result := '--main --restart-state ' + IntToStr(GetCurrentProcessId) + ' ' + RestartEncode(S);
+    // Windows begrenzt die Länge einer Prozesskommandozeile. Niemals einen
+    // unvollständigen Zustand übergeben oder die bisherige Instanz beenden.
+    if Length(Result) > 28000 then
+      raise Exception.Create('Zu viele Registerkarten oder Markierungen für den Neustart.');
   finally S.Free; end;
 end;
 
 procedure RestoreRestartState(F: TFreePDF64_Form);
-var S, Names: TStringList; W: TWindowPlacement; Side: Integer;
-  procedure RestoreList(L: TLMDShellList; Folder: TLMDShellFolder; N: Integer);
-  var J: Integer; P: string; H: THandle;
-  begin
-    P := S[N];
-    if Side = N + 1 then P := S[11];
-    H := CreateFile(PChar(P), FILE_LIST_DIRECTORY, FILE_SHARE_READ or FILE_SHARE_WRITE or
-      FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
-    if H = INVALID_HANDLE_VALUE then
-    begin
-      MessageDlgCenter('Ordner konnte nicht geöffnet werden: ' + P, mtWarning, [mbOK]);
-      Exit;
-    end;
-    CloseHandle(H);
-    Folder.ChDir(P);
-    if Side = N + 1 then Exit;
-    Names.Text := RestartDecode(S[N+2]);
-    L.ClearSelection;
-    for J := 0 to L.Items.Count - 1 do
-      if Names.IndexOf(L.Items[J].Caption) >= 0 then L.Items[J].Selected := True;
+type
+  TRestartTab = record
+    Path, Name: string;
+    Locked: Boolean;
+    State: TArray<string>;
   end;
-begin
-  S := nil; Names := nil;
-  try
-    S := TStringList.Create; Names := TStringList.Create;
-    S.Text := RestartDecode(ParamStr(4));
-    if S.Count < 12 then Exit;
-    Side := StrToIntDef(S[10], 0);
-    RestoreList(F.LMDShellList1, F.LMDShellFolder1, 0);
-    RestoreList(F.LMDShellList2, F.LMDShellFolder2, 1);
-    F.FStartupActiveListSide := StrToIntDef(S[4], 1);
-    if Side in [1,2] then F.FStartupActiveListSide := Side;
-    ZeroMemory(@W, SizeOf(W)); W.length := SizeOf(W);
-    if GetWindowPlacement(F.Handle, @W) then
+  TRestartPane = record
+    Active: Integer;
+    Tabs: TArray<TRestartTab>;
+  end;
+var S, Warnings: TStringList; W: TWindowPlacement;
+    Panes: array[1..2] of TRestartPane;
+    P, Side, ActiveSide, ShowCmd: Integer;
+    Target: string; Bounds: TRect;
+
+  function ReadField: string;
+  begin
+    if P >= S.Count then
+      raise Exception.Create('Unvollständiger Neustartzustand');
+    Result := S[P];
+    Inc(P);
+  end;
+
+  function ReadInt: Integer;
+  begin
+    if not TryStrToInt(ReadField, Result) then
+      raise Exception.Create('Ungültiger Neustartzustand');
+  end;
+
+  procedure ReadPanes;
+  var A, B, C, TabCount, StateCount, LockFlag: Integer;
+  begin
+    for A := 1 to 2 do
     begin
-      W.rcNormalPosition := Rect(StrToInt(S[5]), StrToInt(S[6]), StrToInt(S[7]), StrToInt(S[8]));
-      W.showCmd := SW_SHOWNORMAL;
-      if StrToIntDef(S[9], 0) = SW_SHOWMAXIMIZED then W.showCmd := SW_SHOWMAXIMIZED;
-      SetWindowPlacement(F.Handle, @W);
+      TabCount := ReadInt;
+      Panes[A].Active := ReadInt;
+      if (TabCount < 1) or (TabCount > (S.Count - P) div 4) or
+         (Panes[A].Active < 0) or (Panes[A].Active >= TabCount) then
+        raise Exception.Create('Ungültiger Registerkartenzustand');
+      SetLength(Panes[A].Tabs, TabCount);
+      for B := 0 to TabCount - 1 do
+      begin
+        Panes[A].Tabs[B].Path := ReadField;
+        Panes[A].Tabs[B].Name := ReadField;
+        LockFlag := ReadInt;
+        StateCount := ReadInt;
+        if not (LockFlag in [0, 1]) or (StateCount < 0) or
+           (StateCount > S.Count - P) then
+          raise Exception.Create('Ungültiger Registerkartenzustand');
+        Panes[A].Tabs[B].Locked := LockFlag = 1;
+        SetLength(Panes[A].Tabs[B].State, StateCount);
+        for C := 0 to StateCount - 1 do
+          Panes[A].Tabs[B].State[C] := ReadField;
+      end;
     end;
-  finally Names.Free; S.Free; end;
+    if P <> S.Count then
+      raise Exception.Create('Ungültiger Neustartzustand');
+  end;
+
+  procedure RestorePane(A: Integer);
+  var Folder: TLMDShellFolder; Tabs: TTabControl;
+      Paths, Names, State: TStringList;
+      B, Active, Index: Integer;
+      SavedPath, StartPath, CurrentPath, Candidate, ParentPath: string;
+      TargetOpened, SavedOpened: Boolean;
+      M: TMessage;
+
+    function OpenPath(const Value: string): Boolean;
+    var Path: string; H: THandle; IsZip: Boolean;
+    begin
+      Result := False;
+      if Value = '' then Exit;
+      Path := Value;
+      IsZip := SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') and
+        FileExists(ExcludeTrailingPathDelimiter(Path));
+      if IsZip then
+        Path := ExcludeTrailingPathDelimiter(Path)
+      else if not StartsWithColons(Path) then
+      begin
+        if not SameText(ExcludeTrailingPathDelimiter(Path), ExtractFileDrive(Path)) then
+          Path := ExcludeTrailingPathDelimiter(Path);
+        H := CreateFile(PChar(Path), FILE_LIST_DIRECTORY, FILE_SHARE_READ or
+          FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
+          FILE_FLAG_BACKUP_SEMANTICS, 0);
+        if H = INVALID_HANDLE_VALUE then Exit;
+        CloseHandle(H);
+      end;
+      try
+        F.ZipClosePane(A, False);
+        if not Assigned(Folder.ActiveFolder) or not SameText(
+          ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+          ExcludeTrailingPathDelimiter(Path)) then
+          Folder.ChDir(Path);
+        if not Assigned(Folder.ActiveFolder) or not SameText(
+          ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+          ExcludeTrailingPathDelimiter(Path)) then Exit;
+        if IsZip then
+        begin
+          M := Default(TMessage);
+          M.WParam := A;
+          F.WMZipPilot(M);
+          if not Assigned(F.FZipViews[A]) then Exit;
+        end;
+        Result := True;
+      except
+        // Bei nicht erreichbaren Verzeichnissen bleibt der gespeicherte Tab
+        // erhalten. Die andere Seite wird trotzdem wiederhergestellt.
+      end;
+    end;
+
+    procedure AddTab(const TabPath, TabName: string; Locked: Boolean;
+      const TabState: TArray<string>);
+    var Title, Value: string; SavedState: TStringList;
+    begin
+      Index := Paths.Add(TabPath);
+      Names.Add(TabName);
+      if Locked then Names.Objects[Index] := TObject(NativeInt(1));
+      if Length(TabState) > 0 then
+      begin
+        SavedState := TStringList.Create;
+        Paths.Objects[Index] := SavedState;
+        for Value in TabState do SavedState.Add(Value);
+      end;
+      Title := TabName;
+      if Title = '' then Title := F.FolderTabDefaultCaption(TabPath);
+      if Title = '' then Title := 'Verzeichnis';
+      if Locked then Title := '* ' + Title;
+      Tabs.Tabs.Add(F.FitFolderTabCaption(A, Title));
+    end;
+
+  begin
+    if A = 1 then Folder := F.LMDShellFolder1 else Folder := F.LMDShellFolder2;
+    Paths := F.FFolderTabPaths[A];
+    Names := F.FFolderTabNames[A];
+    Tabs := F.FFolderTabs[A];
+    StartPath := Paths[0];
+    Active := Panes[A].Active;
+    SavedPath := Panes[A].Tabs[Active].Path;
+
+    TargetOpened := False;
+    SavedOpened := False;
+    if Side = A then
+    begin
+      TargetOpened := OpenPath(Target);
+      if not TargetOpened then Warnings.Add('Ordner konnte nicht geöffnet werden: ' + Target);
+    end;
+    if not TargetOpened then SavedOpened := OpenPath(SavedPath);
+    if not TargetOpened and not SavedOpened then
+    begin
+      Warnings.Add('Registerkarte derzeit nicht erreichbar: ' + SavedPath);
+      // Z.B. beim Wechsel zurueck in den normalen Modus: den gesperrten
+      // Ordner als inaktiven Tab behalten und ein erreichbares Ziel anzeigen.
+      if not OpenPath(StartPath) then
+      begin
+        Candidate := SavedPath;
+        repeat
+          ParentPath := ExtractFileDir(ExcludeTrailingPathDelimiter(Candidate));
+          if (ParentPath = '') or SameText(ParentPath, Candidate) then Break;
+          Candidate := ParentPath;
+          if SameText(Candidate, ExtractFileDrive(Candidate)) then
+          begin
+            OpenPath(IncludeTrailingPathDelimiter(Candidate));
+            Break;
+          end;
+        until OpenPath(Candidate);
+      end;
+    end;
+
+    Paths.Clear;
+    Names.Clear;
+    Tabs.Tabs.Clear;
+    for B := 0 to High(Panes[A].Tabs) do
+      if TargetOpened and (B = Active) and not Panes[A].Tabs[B].Locked then
+        AddTab(Target, Panes[A].Tabs[B].Name, False, nil)
+      else
+        AddTab(Panes[A].Tabs[B].Path, Panes[A].Tabs[B].Name,
+          Panes[A].Tabs[B].Locked, Panes[A].Tabs[B].State);
+
+    if TargetOpened then
+    begin
+      // Eine gesperrte Registerkarte darf ihr Verzeichnis nicht verlieren.
+      if Panes[A].Tabs[Active].Locked then
+      begin
+        AddTab(Target, '', False, nil);
+        Active := Index;
+      end;
+    end
+    else if not SavedOpened then
+    begin
+      CurrentPath := StartPath;
+      if Assigned(Folder.ActiveFolder) then CurrentPath := Folder.ActiveFolder.PathName;
+      Active := -1;
+      for B := 0 to Paths.Count - 1 do
+        if SameText(ExcludeTrailingPathDelimiter(Paths[B]),
+          ExcludeTrailingPathDelimiter(CurrentPath)) then
+        begin
+          Active := B;
+          Break;
+        end;
+      if Active < 0 then
+      begin
+        AddTab(CurrentPath, '', False, nil);
+        Active := Index;
+      end;
+    end;
+    F.FFolderTabIndex[A] := Active;
+    Tabs.TabIndex := Active;
+    State := TStringList(Paths.Objects[Active]);
+    if (State <> nil) and (State.Count > 0) then
+      F.RestoreFolderTabState(A, Active);
+  end;
+
+begin
+  S := TStringList.Create;
+  try
+    Warnings := TStringList.Create;
+    try
+      try
+        RestartDecode(ParamStr(4), S);
+        P := 0;
+        if ReadField <> '2' then raise Exception.Create('Unbekannter Neustartzustand');
+        ActiveSide := ReadInt;
+        Bounds.Left := ReadInt; Bounds.Top := ReadInt;
+        Bounds.Right := ReadInt; Bounds.Bottom := ReadInt;
+        ShowCmd := ReadInt;
+        Side := ReadInt;
+        Target := ReadField;
+        if not (ActiveSide in [1, 2]) or not (Side in [0, 1, 2]) then
+          raise Exception.Create('Ungültiger Neustartzustand');
+        ReadPanes; // Vollständig prüfen, bevor die vorhandenen Tabs geändert werden.
+      except
+        // Bei ungültigen Sitzungsdaten wenigstens die gespeicherten Tabs laden.
+        F.LoadFolderTabs;
+        raise;
+      end;
+
+      F.FFolderTabBusy := True;
+      try
+        RestorePane(1);
+        RestorePane(2);
+      finally
+        F.FFolderTabBusy := False;
+      end;
+      F.FStartupActiveListSide := ActiveSide;
+      if Side in [1, 2] then F.FStartupActiveListSide := Side;
+      ZeroMemory(@W, SizeOf(W)); W.length := SizeOf(W);
+      if GetWindowPlacement(F.Handle, @W) then
+      begin
+        W.rcNormalPosition := Bounds;
+        W.showCmd := SW_SHOWNORMAL;
+        if ShowCmd = SW_SHOWMAXIMIZED then W.showCmd := SW_SHOWMAXIMIZED;
+        SetWindowPlacement(F.Handle, @W);
+      end;
+      if Warnings.Count > 0 then
+        MessageDlgCenter(Trim(Warnings.Text), mtWarning, [mbOK]);
+    finally Warnings.Free; end;
+  finally S.Free; end;
 end;
 
 procedure TFreePDF64_Form.RestartNormalClick(Sender: TObject);
@@ -13013,6 +13254,7 @@ begin
   end;
   S.Clear;
   I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED));
+  if I < 0 then I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED));
   if (I >= 0) and (I < L.Items.Count) then S.Add(L.Items[I].Caption) else S.Add('');
   I := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
   if (I >= 0) and (I < L.Items.Count) then S.Add(L.Items[I].Caption) else S.Add('');
@@ -14766,15 +15008,15 @@ begin
       LMDShellList2.ItemIndex := 0;
 
     FormLoaded := True;
+    InitDriveBars;
+    InitFolderTabs;
     if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
       try
         RestoreRestartState(Self);
       except
         on E: Exception do MessageDlgCenter('Neustartzustand konnte nicht vollständig wiederhergestellt werden: ' + E.Message, mtWarning, [mbOK]);
-      end;
-    InitDriveBars;
-    InitFolderTabs;
-    if not ((ParamCount = 4) and SameText(ParamStr(2), '--restart-state')) then
+      end
+    else
       LoadFolderTabs;
     FBottomToggle := TSpeedButton.Create(Self);
     FBottomToggle.Parent := PanelBottom;
@@ -14790,11 +15032,17 @@ begin
     // Spaetere Resize-Nachrichten bleiben unveraendert.
     Perform(WM_APP + 173, 0, 0);
 
-    // Zuletzt aktive Dateiliste wieder aktivieren.
-    if FStartupActiveListSide = 2 then
+    // Zuletzt aktive Dateiliste bzw. ZIP-Ansicht wieder aktivieren.
+    FActiveListSide := FStartupActiveListSide;
+    if Assigned(FZipViews[FActiveListSide]) then
+      FZipViews[FActiveListSide].ListView.SetFocus
+    else if FActiveListSide = 2 then
       LMDShellList2.SetFocus
     else
       LMDShellList1.SetFocus;
+    UpdateZipNormalCommands;
+    if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
+      DriveBarTick(nil);
 
     // Beim Start in den SysTray verschwinden?
     if InDenTray.Checked and not ((ParamCount = 4) and
