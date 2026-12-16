@@ -42,6 +42,7 @@ uses
   Winapi.Windows,
   Winapi.Messages,
   Winapi.CommCtrl,
+  Winapi.UxTheme,
   System.SysUtils,
   System.StrUtils,
   System.Math,
@@ -13059,6 +13060,7 @@ var
   R, TabR: TRect;
   I, TabBottom, TabRight: Integer;
   ScrollWnd: HWND;
+  SavedDC: Integer;
 begin
   inherited;
   if not HandleAllocated or (ClientHeight <= 0) then Exit;
@@ -13074,6 +13076,32 @@ begin
   if DC = 0 then DC := GetDC(Handle);
   if DC = 0 then Exit;
   try
+    // Nur den aktiven Tab ueberzeichnen; native Breiten und inaktive Tabs bleiben erhalten.
+    if Assigned(OnDrawTab) and (TabIndex >= 0) and
+       (SendMessage(Handle, TCM_GETITEMRECT, TabIndex, LPARAM(@TabR)) <> 0) then
+    begin
+      SavedDC := SaveDC(DC);
+      if SavedDC <> 0 then
+      try
+        IntersectClipRect(DC, 0, 0, ClientWidth, ClientHeight);
+        ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
+        if (ScrollWnd <> 0) and IsWindowVisible(ScrollWnd) then
+        begin
+          GetWindowRect(ScrollWnd, R);
+          Winapi.Windows.ScreenToClient(Handle, R.TopLeft);
+          Winapi.Windows.ScreenToClient(Handle, R.BottomRight);
+          ExcludeClipRect(DC, R.Left, R.Top, R.Right, R.Bottom);
+        end;
+        Canvas.Handle := DC;
+        try
+          OnDrawTab(Self, TabIndex, TabR, True);
+        finally
+          Canvas.Handle := 0;
+        end;
+      finally
+        RestoreDC(DC, SavedDC);
+      end;
+    end;
     // Inhaltsrahmen unterhalb der tatsaechlichen Registerkarten entfernen.
     R := ClientRect;
     R.Top := Min(R.Bottom, Max(R.Top, TabBottom));
@@ -13159,7 +13187,7 @@ begin
       // Registerkarte einzeln anhand von Text und Shell-Symbol.
       OwnerDraw := False;
       TabWidth := 0;
-      OnDrawTab := nil;
+      OnDrawTab := FolderTabDraw;
       ShowHint := True;
       OnMouseDown := FolderTabMouseDown;
       OnMouseMove := FolderTabMouseMove;
@@ -13642,6 +13670,7 @@ var
   S, Path, Prefix, Remainder: string;
   Inset, IconW, IconH, IconX, IconY, Gap, ImageIndex, Side: Integer;
   PrefixSize: TSize;
+  Theme: HTHEME;
 begin
   T := TTabControl(Control);
   if (TabIndex < 0) or (TabIndex >= T.Tabs.Count) then Exit;
@@ -13660,6 +13689,18 @@ begin
     T.Canvas.Font.Color := clBtnText;
   end;
   T.Canvas.FillRect(R);
+  if Active then
+  begin
+    // Flat-SpeedButton im gedrueckten Zustand: Toolbar / Button / Checked.
+    Theme := OpenThemeData(T.Handle, 'TOOLBAR');
+    if Theme <> 0 then
+    try
+      DrawThemeBackground(Theme, T.Canvas.Handle, 1, 5, R, nil);
+      T.Canvas.Font.Color := clBtnText;
+    finally
+      CloseThemeData(Theme);
+    end;
+  end;
   S := TrimRight(T.Tabs[TabIndex]);
   Side := T.Tag;
   Path := '';
