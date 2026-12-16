@@ -837,7 +837,6 @@ type
       procedure FillFolderTabList(Side: Integer; Menu: TMenuItem);
       procedure FolderTabListClick(Sender: TObject);
       procedure MoveFolderTabToOtherSide(Side, Index: Integer);
-      procedure FolderTabButton(Sender: TObject);
       procedure FolderTabCommand(Side, Command: Integer);
       function SwitchFolderTab(Side, Index: Integer): Boolean;
       procedure LayoutDriveBar(Side: Integer);
@@ -13087,16 +13086,110 @@ begin
   end;
 end;
 
+// Keep the native up-down scrolling behaviour, but draw a flat navigation strip.
+function FolderScrollSubclass(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
+  lParam: LPARAM; uIdSubclass, dwRefData: NativeUInt): LRESULT; stdcall;
+var
+  DC: HDC;
+  PS: TPaintStruct;
+  R, Cell: TRect;
+  P: TPoint;
+  I, X, Y, D: Integer;
+  Brush, OldBrush: HGDIOBJ;
+  OldPen: HGDIOBJ;
+  Points: array[0..2] of TPoint;
+  Track: TTrackMouseEvent;
+  LowPos, HighPos, ScrollPos: Integer;
+  CanScroll: Boolean;
+  ArrowBrush: HBRUSH;
+begin
+  if uMsg = WM_NCDESTROY then
+    FPRemoveWindowSubclass(hWnd, FolderScrollSubclass, uIdSubclass);
+  if uMsg = WM_PAINT then
+  begin
+    DC := BeginPaint(hWnd, PS);
+    try
+      GetClientRect(hWnd, R);
+      Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+      GetCursorPos(P);
+      Winapi.Windows.ScreenToClient(hWnd, P);
+      D := Max(2, MulDiv(3, GetDpiForWindow(hWnd), 96));
+      // Native up-down range and position (32-bit messages).
+      LowPos := 0;
+      HighPos := 0;
+      Winapi.Windows.SendMessage(hWnd, WM_USER + 112, NativeUInt(@LowPos), NativeInt(@HighPos));
+      ScrollPos := Integer(Winapi.Windows.SendMessage(hWnd, WM_USER + 114, 0, 0));
+      for I := 0 to 1 do
+      begin
+        Cell := R;
+        Cell.Left := R.Right * I div 2;
+        Cell.Right := R.Right * (I + 1) div 2;
+        if I = 0 then CanScroll := ScrollPos > LowPos
+        else CanScroll := ScrollPos < HighPos;
+        if CanScroll and PtInRect(Cell, P) then
+        begin
+          Brush := CreateSolidBrush(RGB(220, 236, 255));
+          Winapi.Windows.FillRect(DC, Cell, HBRUSH(Brush));
+          DeleteObject(Brush);
+        end;
+        X := (Cell.Left + Cell.Right) div 2;
+        Y := (Cell.Top + Cell.Bottom) div 2;
+        if I = 0 then D := -Abs(D) else D := Abs(D);
+        Points[0] := Point(X + D div 2, Y);
+        Points[1] := Point(X - D div 2, Y - Abs(D));
+        Points[2] := Point(X - D div 2, Y + Abs(D));
+        if CanScroll then ArrowBrush := CreateSolidBrush(RGB(0, 120, 212))
+        else ArrowBrush := CreateSolidBrush(RGB(184, 184, 184));
+        OldBrush := SelectObject(DC, ArrowBrush);
+        OldPen := SelectObject(DC, GetStockObject(NULL_PEN));
+        Winapi.Windows.Polygon(DC, Points, 3);
+        SelectObject(DC, OldPen);
+        SelectObject(DC, OldBrush);
+        DeleteObject(ArrowBrush);
+      end;
+    finally
+      EndPaint(hWnd, PS);
+    end;
+    Result := 0;
+    Exit;
+  end;
+  Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+  if uMsg = WM_MOUSEMOVE then
+  begin
+    FillChar(Track, SizeOf(Track), 0);
+    Track.cbSize := SizeOf(Track);
+    Track.dwFlags := TME_LEAVE;
+    Track.hwndTrack := hWnd;
+    TrackMouseEvent(Track);
+  end;
+  if (uMsg = WM_MOUSEMOVE) or (uMsg = WM_MOUSELEAVE) or
+     (uMsg = WM_LBUTTONDOWN) or (uMsg = WM_LBUTTONUP) or
+     (uMsg = WM_TIMER) or (uMsg = WM_SIZE) or
+     (uMsg = WM_USER + 101) or (uMsg = WM_USER + 103) or
+     (uMsg = WM_USER + 111) or (uMsg = WM_USER + 113) then
+    InvalidateRect(hWnd, nil, False);
+end;
+
 procedure TFolderStripTabControl.WMPaint(var Message: TWMPaint);
 var
   DC: HDC;
   R, TabR: TRect;
-  I, TabBottom, TabRight: Integer;
+  I, TabBottom, TabRight, ScrollLeft: Integer;
   ScrollWnd: HWND;
   SavedDC: Integer;
 begin
   inherited;
   if not HandleAllocated or (ClientHeight <= 0) then Exit;
+  ScrollLeft := ClientWidth;
+  ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
+  if (ScrollWnd <> 0) and IsWindowVisible(ScrollWnd) then
+  begin
+    FPSetWindowSubclass(ScrollWnd, FolderScrollSubclass, $F64004, 0);
+    InvalidateRect(ScrollWnd, nil, False);
+    GetWindowRect(ScrollWnd, R);
+    Winapi.Windows.ScreenToClient(Handle, R.TopLeft);
+    ScrollLeft := R.Left;
+  end;
   TabBottom := 0;
   TabRight := 0;
   for I := 0 to Tabs.Count - 1 do
@@ -13139,6 +13232,20 @@ begin
     R := ClientRect;
     R.Top := Min(R.Bottom, Max(R.Top, TabBottom));
     Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+    // Do not display a truncated tab underneath the navigation strip.
+    if ScrollLeft < ClientWidth then
+    begin
+      for I := 0 to Tabs.Count - 1 do
+        if (SendMessage(Handle, TCM_GETITEMRECT, I, LPARAM(@TabR)) <> 0) and
+           (TabR.Left < ScrollLeft) and (TabR.Right > ScrollLeft) then
+        begin
+          R := ClientRect;
+          R.Left := Max(0, TabR.Left);
+          R.Right := ScrollLeft;
+          Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+          Break;
+        end;
+    end;
     // Freie Flaeche rechts bereinigen, native Scrollpfeile jedoch erhalten.
     ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
     if (ScrollWnd = 0) or not IsWindowVisible(ScrollWnd) then
@@ -13153,7 +13260,7 @@ begin
 end;
 
 procedure TFreePDF64_Form.InitFolderTabs;
-var Side, Cmd: Integer; P: TPanel; B: TSpeedButton; M: TMenuItem;
+var Side, Cmd: Integer; P: TPanel; M: TMenuItem;
     Line: TPanel;
 begin
   if not Assigned(FFolderTabIconCache) then
@@ -13188,24 +13295,6 @@ begin
     Line.Height := Max(1, MulDiv(1, CurrentPPI, 96));
     Line.Top := 0;
     Line.Align := alTop;
-    for Cmd := 2 downto 1 do
-    begin
-      B := TSpeedButton.Create(P);
-      B.Parent := P;
-      B.Width := MulDiv(19, CurrentPPI, 96);
-      B.Left := 0;
-      B.AlignWithMargins := True;
-      B.Margins.Left := 0;
-      B.Margins.Right := MulDiv(1, CurrentPPI, 96);
-      B.Margins.Top := MulDiv(3, CurrentPPI, 96);
-      B.Margins.Bottom := MulDiv(3, CurrentPPI, 96);
-      B.Align := alRight;
-      B.Tag := Side * 10 + Cmd;
-      if Cmd = 1 then begin B.Caption := '+'; B.Hint := 'Neue Registerkarte (Strg+T)'; end
-      else begin B.Caption := '×'; B.Hint := 'Registerkarte schließen (Strg+W)'; end;
-      B.ShowHint := True;
-      B.OnClick := FolderTabButton;
-    end;
     FFolderTabs[Side] := TFolderStripTabControl.Create(P);
     with FFolderTabs[Side] do
     begin
@@ -14146,11 +14235,6 @@ begin
     FFolderTabIndex[Side] := Active;
     SourceTabs.TabIndex := Active;
   finally FFolderTabBusy := False; end;
-end;
-
-procedure TFreePDF64_Form.FolderTabButton(Sender: TObject);
-begin
-  FolderTabCommand(TSpeedButton(Sender).Tag div 10, TSpeedButton(Sender).Tag mod 10);
 end;
 
 procedure TFreePDF64_Form.FolderTabCommand(Side, Command: Integer);
