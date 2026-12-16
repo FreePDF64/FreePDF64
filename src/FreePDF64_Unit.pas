@@ -668,6 +668,7 @@ type
       FFolderTabIndex: array[1..2] of Integer;
       FFolderTabBusy: Boolean;
       FFolderTabMenu: array[1..2] of TPopupMenu;
+      FFolderTabListPopup: array[1..2] of TPopupMenu;
       FFolderTabMenuIndex: array[1..2] of Integer;
       FFolderTabDragIndex: array[1..2] of Integer;
       FStartupBottomCollapsed: Boolean;
@@ -721,7 +722,6 @@ type
       FCenterSearchResult: array[1..2] of Boolean;
       FMarkedPaths: array[1..2] of TDictionary<string, Byte>;
       FMarkedFolderPath: array[1..2] of string;
-      FMarkAnchorIndex: array[1..2] of Integer;
       FMouseDownFocusIndex: array[1..2] of Integer;
       FStatusUpdateSides: Integer;
       FActiveListSide: Integer;
@@ -827,6 +827,8 @@ type
       procedure FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMenuClick(Sender: TObject);
+      procedure FillFolderTabList(Side: Integer; Menu: TMenuItem);
+      procedure FolderTabListClick(Sender: TObject);
       procedure MoveFolderTabToOtherSide(Side, Index: Integer);
       procedure FolderTabButton(Sender: TObject);
       procedure FolderTabCommand(Side, Command: Integer);
@@ -8104,8 +8106,6 @@ begin
       for J := 0 to Names.Count - 1 do
         FreePDF64_Form.FMarkedPaths[Side].Remove(
           LowerCase(ExcludeTrailingPathDelimiter(Names[J])));
-      if FreePDF64_Form.FMarkedPaths[Side].Count = 0 then
-        FreePDF64_Form.FMarkAnchorIndex[Side] := -1;
       AList.Invalidate;
     end;
     Inc(FreePDF64_Form.FRefreshDepth);
@@ -9306,7 +9306,7 @@ begin
     end;
   end;
   // Freie Registerkartenfläche vor der nativen Tab-Nachrichtenverarbeitung erkennen.
-  if (Msg.message = WM_LBUTTONDBLCLK) and FormLoaded and
+  if ((Msg.message = WM_LBUTTONDBLCLK) or (Msg.message = WM_RBUTTONUP)) and FormLoaded and
      (Screen.ActiveForm = Self) and not FFolderTabBusy then
   begin
     for Side := 1 to 2 do
@@ -9320,7 +9320,10 @@ begin
       if not FolderTabEmptyAt(T, P.X, P.Y) then Continue;
       FFolderTabDragIndex[Side] := -1;
       Handled := True;
-      FolderTabCommand(Side, 1);
+      if Msg.message = WM_RBUTTONUP then
+        FolderTabMouseUp(T, mbRight, [], P.X, P.Y)
+      else
+        FolderTabCommand(Side, 1);
       Exit;
     end;
   end;
@@ -11441,8 +11444,6 @@ begin
   FZipKeyEvents.OnMessage := ZipApplicationMessage;
   FMarkedPaths[1] := TDictionary<string, Byte>.Create;
   FMarkedPaths[2] := TDictionary<string, Byte>.Create;
-  FMarkAnchorIndex[1] := -1;
-  FMarkAnchorIndex[2] := -1;
   FMouseDownFocusIndex[1] := -1;
   FMouseDownFocusIndex[2] := -1;
   RetryPendingZipCleanup;
@@ -13085,6 +13086,7 @@ end;
 
 procedure TFreePDF64_Form.InitFolderTabs;
 var Side, Cmd: Integer; P: TPanel; B: TSpeedButton; M: TMenuItem;
+    Line: TPanel;
 begin
   for Side := 1 to 2 do
   begin
@@ -13094,18 +13096,38 @@ begin
     FFolderTabPanel[Side] := P;
     if Side = 1 then P.Parent := PanelL else P.Parent := PanelLMDShellList2;
     P.BevelOuter := bvNone;
-    P.Height := MulDiv(27, CurrentPPI, 96);
+    P.Height := MulDiv(27, CurrentPPI, 96) + Max(1, MulDiv(1, CurrentPPI, 96));
     P.Top := FDriveBars[Side].Top + FDriveBars[Side].Height;
     P.Align := alTop;
     P.ParentFont := False;
     P.Font.Name := LMDShellList1.Font.Name;
     P.Font.Size := 10;
+    // Eigene deckende Trennleiste statt TShape: auch bei nur einem
+    // logischen Pixel Höhe zuverlässig sichtbar, unabhängig vom Theme.
+    Line := TPanel.Create(P);
+    Line.Parent := P;
+    Line.Caption := '';
+    Line.BevelOuter := bvNone;
+    Line.BevelInner := bvNone;
+    Line.ParentBackground := False;
+    Line.ParentColor := False;
+    Line.StyleElements := [];
+    Line.Color := RGB(190, 190, 190);
+    Line.TabStop := False;
+    Line.Height := Max(1, MulDiv(1, CurrentPPI, 96));
+    Line.Top := 0;
+    Line.Align := alTop;
     for Cmd := 2 downto 1 do
     begin
       B := TSpeedButton.Create(P);
       B.Parent := P;
-      B.Width := MulDiv(26, CurrentPPI, 96);
+      B.Width := MulDiv(19, CurrentPPI, 96);
       B.Left := 0;
+      B.AlignWithMargins := True;
+      B.Margins.Left := 0;
+      B.Margins.Right := MulDiv(1, CurrentPPI, 96);
+      B.Margins.Top := MulDiv(3, CurrentPPI, 96);
+      B.Margins.Bottom := MulDiv(3, CurrentPPI, 96);
       B.Align := alRight;
       B.Tag := Side * 10 + Cmd;
       if Cmd = 1 then begin B.Caption := '+'; B.Hint := 'Neue Registerkarte (Strg+T)'; end
@@ -13149,6 +13171,14 @@ begin
       if not (Cmd in [5, 7]) then M.OnClick := FolderTabMenuClick;
       FFolderTabMenu[Side].Items.Add(M);
     end;
+    M := TMenuItem.Create(FFolderTabMenu[Side]);
+    M.Caption := '-';
+    FFolderTabMenu[Side].Items.Add(M);
+    M := TMenuItem.Create(FFolderTabMenu[Side]);
+    M.Caption := 'Liste aller Tabs anzeigen';
+    M.Tag := Side;
+    FFolderTabMenu[Side].Items.Add(M);
+    FFolderTabListPopup[Side] := TPopupMenu.Create(P);
     FFolderTabPaths[Side].Add('');
     FFolderTabNames[Side].Add('');
     FFolderTabIndex[Side] := 0;
@@ -13278,7 +13308,6 @@ begin
     Exit;
   end;
   ClearMarkedItems(L, Side);
-  FMarkAnchorIndex[Side] := -1;
   if not Assigned(S) or (S.Count < 4) then Exit;
   FocusIndex := -1; TopIndex := -1;
   Inc(FRefreshDepth);
@@ -13580,6 +13609,7 @@ end;
 procedure TFreePDF64_Form.FolderTabMouseUp(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 var T: TTabControl; I, Side, FromIndex, Active: Integer; P: TPoint;
+    Menu: TPopupMenu;
 begin
   if Button = mbLeft then
   begin
@@ -13611,17 +13641,80 @@ begin
   Side := T.Tag;
   if FFolderTabBusy or TransferUIActive then Exit;
   I := FolderTabAt(T, X, Y);
-  if (I < 0) or (I >= T.Tabs.Count) then Exit;
+  if (I < 0) or (I >= T.Tabs.Count) then
+  begin
+    if not FolderTabEmptyAt(T, X, Y) then Exit;
+    I := -1;
+  end;
   FFolderTabMenuIndex[Side] := I;
-  FFolderTabMenu[Side].Items[5].Enabled := (T.Tabs.Count > 1);
-  if FolderTabLocked(Side, I) then
-    FFolderTabMenu[Side].Items[3].Caption := 'Registerkarte entsperren'
-  else FFolderTabMenu[Side].Items[3].Caption := 'Registerkarte sperren';
-  FFolderTabMenu[Side].Items[7].Enabled := (T.Tabs.Count > 1) and not FolderTabLocked(Side, I);
-  FFolderTabMenu[Side].Items[8].Enabled := T.Tabs.Count > 1;
+  if I < 0 then
+  begin
+    // Auf der freien Fläche die Registerkarten ohne Untermenü anzeigen.
+    Menu := FFolderTabListPopup[Side];
+    FillFolderTabList(Side, Menu.Items);
+  end
+  else
+  begin
+    Menu := FFolderTabMenu[Side];
+    Menu.Items[5].Enabled := (T.Tabs.Count > 1);
+    if FolderTabLocked(Side, I) then
+      Menu.Items[3].Caption := 'Registerkarte entsperren'
+    else Menu.Items[3].Caption := 'Registerkarte sperren';
+    Menu.Items[7].Enabled := (T.Tabs.Count > 1) and not FolderTabLocked(Side, I);
+    Menu.Items[8].Enabled := T.Tabs.Count > 1;
+    FillFolderTabList(Side, Menu.Items[10]);
+  end;
   Application.CancelHint;
   P := T.ClientToScreen(Point(X, Y));
-  FFolderTabMenu[Side].Popup(P.X, P.Y);
+  Menu.Popup(P.X, P.Y);
+end;
+
+procedure TFreePDF64_Form.FillFolderTabList(Side: Integer; Menu: TMenuItem);
+var I: Integer; M: TMenuItem; Name, Path, InnerPath: string; S: TStringList;
+begin
+  Menu.Clear;
+  Menu.Tag := Side;
+  for I := 0 to FFolderTabs[Side].Tabs.Count - 1 do
+  begin
+    Path := FFolderTabPaths[Side][I];
+    if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+    begin
+      InnerPath := '';
+      if (I = FFolderTabIndex[Side]) and Assigned(FZipViews[Side]) then
+        InnerPath := FZipViews[Side].InnerPath
+      else
+      begin
+        S := TStringList(FFolderTabPaths[Side].Objects[I]);
+        if Assigned(S) and (S.Count >= 5) then InnerPath := S[0];
+      end;
+      if InnerPath <> '' then
+        Path := IncludeTrailingPathDelimiter(Path) +
+          StringReplace(InnerPath, '/', '\', [rfReplaceAll]);
+    end;
+    Name := FFolderTabNames[Side][I];
+    if Name = '' then Name := Path
+    else if Path <> '' then Name := Name + ' – ' + Path;
+    if Name = '' then Name := FFolderTabs[Side].Tabs[I];
+    if FolderTabLocked(Side, I) then Name := '* ' + Name;
+    M := TMenuItem.Create(Menu);
+    M.Caption := StringReplace(Name, '&', '&&', [rfReplaceAll]);
+    M.Tag := I;
+    M.RadioItem := True;
+    M.Checked := I = FFolderTabIndex[Side];
+    M.OnClick := FolderTabListClick;
+    Menu.Add(M);
+  end;
+end;
+
+procedure TFreePDF64_Form.FolderTabListClick(Sender: TObject);
+var M: TMenuItem; Side: Integer;
+begin
+  if FFolderTabBusy or TransferUIActive then Exit;
+  M := TMenuItem(Sender);
+  if not Assigned(M.Parent) then Exit;
+  Side := M.Parent.Tag;
+  if Side in [1, 2] then
+    SwitchFolderTab(Side, M.Tag);
 end;
 
 procedure TFreePDF64_Form.FolderTabMenuClick(Sender: TObject);
@@ -16111,7 +16204,6 @@ begin
       end;
     if Changed then
     begin
-      if Marks.Count = 0 then FMarkAnchorIndex[Side] := -1;
       AList.Invalidate;
     end;
   finally
@@ -16132,7 +16224,6 @@ begin
     FMarkedPaths[ASide].Add(Key, 0)
   else
     FMarkedPaths[ASide].Remove(Key);
-  FMarkAnchorIndex[ASide] := AIndex;
   SendMessage(AList.Handle, LVM_REDRAWITEMS, AIndex, AIndex);
   AList.Invalidate;
 end;
@@ -16149,7 +16240,6 @@ begin
     Key := MarkedItemKey(AFolder, AList, I);
     if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
   end;
-  FMarkAnchorIndex[ASide] := -1;
   AList.Invalidate;
 end;
 
@@ -16166,7 +16256,6 @@ begin
   try
     if Assigned(FMarkedPaths[ASide]) then
       FMarkedPaths[ASide].Clear;
-    FMarkAnchorIndex[ASide] := -1;
 
     if AList.HandleAllocated then
     begin
@@ -16215,29 +16304,54 @@ end;
 procedure TFreePDF64_Form.MarkRange(AList: TLMDShellList;
   AFolder: TLMDShellFolder; ASide, ACurrentIndex, ATargetIndex: Integer);
 var
-  I, FirstIndex, LastIndex: Integer;
+  I, FirstIndex, LastIndex, FirstChanged, LastChanged: Integer;
   Key: string;
   State: TLVItem;
 begin
   if (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) then Exit;
   if (ACurrentIndex < 0) or (ACurrentIndex >= AList.Items.Count) then Exit;
-  if (ATargetIndex < 0) then ATargetIndex := 0;
-  if ATargetIndex >= AList.Items.Count then ATargetIndex := AList.Items.Count - 1;
-  if FMarkAnchorIndex[ASide] < 0 then
-    FMarkAnchorIndex[ASide] := ACurrentIndex;
-  FirstIndex := Min(FMarkAnchorIndex[ASide], ATargetIndex);
-  LastIndex := Max(FMarkAnchorIndex[ASide], ATargetIndex);
+  ATargetIndex := EnsureRange(ATargetIndex, 0, AList.Items.Count - 1);
+  // Rote Markierungen sind additiv. Bei Tastaturwiederholung muss nur
+  // der Weg vom aktuellen Cursor zum Ziel markiert werden.
+  FirstIndex := Min(ACurrentIndex, ATargetIndex);
+  LastIndex := Max(ACurrentIndex, ATargetIndex);
+  FirstChanged := -1;
+  LastChanged := -1;
   for I := FirstIndex to LastIndex do
   begin
     Key := MarkedItemKey(AFolder, AList, I);
-    if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+    if (Key = '') or FMarkedPaths[ASide].ContainsKey(Key) then Continue;
+    FMarkedPaths[ASide].Add(Key, 0);
+    if FirstChanged < 0 then FirstChanged := I;
+    LastChanged := I;
   end;
-  State := Default(TLVItem);
-  State.stateMask := LVIS_FOCUSED;
-  State.state := LVIS_FOCUSED;
-  SendMessage(AList.Handle, LVM_SETITEMSTATE, ATargetIndex, LPARAM(@State));
-  SendMessage(AList.Handle, LVM_ENSUREVISIBLE, ATargetIndex, LPARAM(False));
-  AList.Invalidate;
+  if ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED) <> ATargetIndex then
+  begin
+    State := Default(TLVItem);
+    State.stateMask := LVIS_FOCUSED;
+    State.state := LVIS_FOCUSED;
+    SendMessage(AList.Handle, LVM_SETITEMSTATE, ATargetIndex, LPARAM(@State));
+  end;
+  SendMessage(AList.Handle, LVM_ENSUREVISIBLE, ATargetIndex, 0);
+  // Alten und neuen Fokusrahmen ausdrücklich neu zeichnen,
+  // auch wenn diese Zeilen bereits rot markiert sind.
+  if Abs(ACurrentIndex - ATargetIndex) <= 1 then
+  begin
+    // Ein normaler Pfeiltastenschritt benötigt nur eine Invalidation.
+    if (FirstChanged >= 0) or (ACurrentIndex <> ATargetIndex) then
+      SendMessage(AList.Handle, LVM_REDRAWITEMS, FirstIndex, LastIndex);
+  end
+  else
+  begin
+    if FirstChanged >= 0 then
+      SendMessage(AList.Handle, LVM_REDRAWITEMS, FirstChanged, LastChanged);
+    if (FirstChanged < 0) or (ACurrentIndex < FirstChanged) or
+       (ACurrentIndex > LastChanged) then
+      SendMessage(AList.Handle, LVM_REDRAWITEMS, ACurrentIndex, ACurrentIndex);
+    if (FirstChanged < 0) or (ATargetIndex < FirstChanged) or
+       (ATargetIndex > LastChanged) then
+      SendMessage(AList.Handle, LVM_REDRAWITEMS, ATargetIndex, ATargetIndex);
+  end;
 end;
 
 procedure TFreePDF64_Form.ApplyMarkedItemDraw(AList: TLMDShellList;
@@ -16286,7 +16400,6 @@ var
   FocusIndex, TargetIndex, PageCount: Integer;
 begin
   FActiveListSide := ASide;
-  if not (ssShift in Shift) then FMarkAnchorIndex[ASide] := -1;
 
   if not AList.IsEditing and (Shift = [ssCtrl]) and (Key = Ord('A')) then
   begin
@@ -16453,7 +16566,6 @@ begin
         ItemState.stateMask := LVIS_FOCUSED;
         ItemState.state := LVIS_FOCUSED;
         SendMessage(AList.Handle, LVM_SETITEMSTATE, HitIndex, LPARAM(@ItemState));
-        FMarkAnchorIndex[ASide] := FocusIndex;
         MarkRange(AList, Folder, ASide, FocusIndex, HitIndex);
         SendMessage(AList.Handle, LVM_REDRAWITEMS, HitIndex, HitIndex);
       end
