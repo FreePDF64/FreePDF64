@@ -1,4 +1,4 @@
-15.12.2026 V9.0.0
+16.12.2026 V9.0.0
 Neu -> Registerkartenverwaltung: Mehrere Verzeichnisse und ZIP-Archive in beiden Dateifenstern öffnen, Registerkarten umbenennen, duplizieren, sperren und per Drag & Drop sortieren.
 Neu -> Neue Funktionsübersicht - eine Integrierte Hilfe mit Live-Suche.
 Neu -> Ausführliche Dokumentation mit zahlreichen Abbildungen und Praxisbeispielen.
