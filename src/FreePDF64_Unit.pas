@@ -8591,8 +8591,8 @@ var
 begin
   with FavLbL do
   begin
-    I := ItemAtPos(Point(X, Y), False);
-    if (I <= Items.Count - 1) then
+    I := ItemAtPos(Point(X, Y), True);
+    if (I >= 0) and (I < Items.Count) then
       FavLbL.Selected[I] := True;
   end;
 end;
@@ -8657,8 +8657,8 @@ var
 begin
   with FavLbR do
   begin
-    I := ItemAtPos(Point(X, Y), False);
-    if (I <= Items.Count - 1) then
+    I := ItemAtPos(Point(X, Y), True);
+    if (I >= 0) and (I < Items.Count) then
       FavLbR.Selected[I] := True;
   end;
 end;
@@ -8666,20 +8666,39 @@ end;
 // Favoriten an der aktuellen Dateiliste ausrichten, nicht an der Leistenhoehe.
 procedure LayoutFavorites(Box: TListBox; FileList: TWinControl; PPI: Integer);
 var
-  I, W, H, Padding: Integer;
+  I, W, H, TextWidth, RowHeight, Border, VScroll, HScroll: Integer;
   Pt: TPoint;
 begin
-  Padding := MulDiv(6, PPI, 96);
+  if (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
+  if PPI <= 0 then PPI := 96;
   Box.Canvas.Font.Assign(Box.Font);
-  W := MulDiv(60, PPI, 96);
+  TextWidth := MulDiv(60, PPI, 96);
   for I := 0 to Box.Items.Count - 1 do
-    W := Max(W, Box.Canvas.TextWidth(Box.Items[I]) + Padding);
-  H := Box.Items.Count * Box.ItemHeight + MulDiv(2, PPI, 96);
-  if H > FileList.Height then
-    W := W + MulDiv(18, PPI, 96);
+    TextWidth := Max(TextWidth, Box.Canvas.TextWidth(Box.Items[I]) +
+      MulDiv(12, PPI, 96));
+
+  // Die Standard-Listbox bestimmt die Zeilenhoehe aus der aktuellen Schrift.
+  RowHeight := Integer(Box.Perform(LB_GETITEMHEIGHT, 0, 0));
+  if RowHeight <= 0 then
+    RowHeight := Max(1, Box.Canvas.TextHeight('Ag') + MulDiv(2, PPI, 96));
+  Border := Max(MulDiv(2, PPI, 96), 2 * GetSystemMetricsForDpi(SM_CXEDGE, PPI));
+  VScroll := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
+  HScroll := GetSystemMetricsForDpi(SM_CYHSCROLL, PPI);
+  W := TextWidth + Border;
+  H := Box.Items.Count * RowHeight + Border;
+  if H > FileList.Height then Inc(W, VScroll);
+  if W > FileList.Width then
+  begin
+    // Lange Favoritennamen bleiben per horizontaler Scrollleiste erreichbar.
+    Inc(H, HScroll);
+    if (H > FileList.Height) and (W = TextWidth + Border) then
+      Inc(W, VScroll);
+    Box.ScrollWidth := TextWidth;
+  end
+  else
+    Box.ScrollWidth := 0;
   W := Min(W, FileList.Width);
   H := Min(H, FileList.Height);
-  // Die rechte Kante und Oberkante folgen der Dateiliste inklusive Laufwerksleiste.
   Pt := Box.Parent.ScreenToClient(FileList.Parent.ClientToScreen(
     Point(FileList.Left, FileList.Top)));
   Box.SetBounds(Pt.X + FileList.Width - W, Pt.Y, W, H);
@@ -8710,11 +8729,41 @@ begin
   end;
 end;
 
+// Dialog direkt am Plus-Symbol des jeweiligen Dateifensters öffnen.
+procedure PositionFavoriteDialog(ADialog: TForm; AButton: TSpeedButton);
+var
+  P, Above: TPoint;
+  Work: TRect;
+  X, Y, Gap, PPI: Integer;
+begin
+  ADialog.Caption := 'Verzeichnis hinzufügen';
+  ADialog.Position := poDesigned;
+  PPI := AButton.Parent.CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  if ADialog.CurrentPPI <> PPI then
+    ADialog.ScaleForPPI(PPI);
+
+  Gap := Max(1, MulDiv(4, PPI, 96));
+  P := AButton.Parent.ClientToScreen(Point(AButton.Left + AButton.Width,
+    AButton.Top + AButton.Height));
+  Above := AButton.Parent.ClientToScreen(Point(AButton.Left, AButton.Top));
+  Work := Screen.MonitorFromPoint(P).WorkareaRect;
+
+  // Rechte Dialogkante am Plus-Symbol; bei Platzmangel nach oben ausweichen.
+  X := Max(Work.Left, Min(P.X - ADialog.Width, Work.Right - ADialog.Width));
+  Y := P.Y + Gap;
+  if (Y + ADialog.Height > Work.Bottom) and
+     (Above.Y - Gap - ADialog.Height >= Work.Top) then
+    Y := Above.Y - Gap - ADialog.Height;
+  Y := Max(Work.Top, Min(Y, Work.Bottom - ADialog.Height));
+  ADialog.SetBounds(X, Y, ADialog.Width, ADialog.Height);
+end;
+
 // Favoriten hinzufügen links
 procedure TFreePDF64_Form.FavSpLClick(Sender: TObject);
 begin
   FavClose;
-  Favoriten_Form.Position := poMainFormCenter;
+  PositionFavoriteDialog(Favoriten_Form, FavSpL);
   Favoriten_Form.ShowModal;
   Favoritenspeichern1.Click;
 end;
@@ -8723,7 +8772,7 @@ end;
 procedure TFreePDF64_Form.FavSpRClick(Sender: TObject);
 begin
   FavClose;
-  Favoriten2_Form.Position := poMainFormCenter;
+  PositionFavoriteDialog(Favoriten2_Form, FavSpR);
   Favoriten2_Form.ShowModal;
   Favoritenspeichern1.Click;
 end;
@@ -14764,6 +14813,30 @@ begin
   LMDShellList2.Font.Style := [];
   LMDShellList1.Font.Size := 10;
   LMDShellList2.Font.Size := 10;
+
+  // Die Verzeichnis-History verwendet dieselbe Schrift wie die Dateilisten.
+  ComboBoxL.ParentFont := False;
+  ComboBoxR.ParentFont := False;
+  ComboBoxL.Font.Name := ListFontName;
+  ComboBoxR.Font.Name := ListFontName;
+  ComboBoxL.Font.Style := [];
+  ComboBoxR.Font.Style := [];
+  ComboBoxL.Font.Size := 10;
+  ComboBoxR.Font.Size := 10;
+
+  // Favoriten: native Textzeichnung mit Systemkontrast und passender Schrift.
+  FavLbL.Style := lbStandard;
+  FavLbR.Style := lbStandard;
+  FavLbL.IntegralHeight := False;
+  FavLbR.IntegralHeight := False;
+  FavLbL.ParentFont := False;
+  FavLbR.ParentFont := False;
+  FavLbL.Font.Assign(LMDShellList1.Font);
+  FavLbR.Font.Assign(LMDShellList2.Font);
+  FavLbL.Color := clBtnFace;
+  FavLbR.Color := clBtnFace;
+  FavLbL.Font.Color := clBtnText;
+  FavLbR.Font.Color := clBtnText;
 
   // Einheitliche Schrift fuer die Statuszeilen (auch im ZIP-Modus).
   StatusBar_Left.UseSystemFont := False;
