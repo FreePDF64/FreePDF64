@@ -17180,6 +17180,10 @@ begin
     );
   end;
 
+  if (Button = mbLeft) and FBottomPreviewActive and
+     (Memo1.Lines.Count > 0) and Memo1.CanFocus then
+    Memo1.SetFocus;
+
   // Memo zur letzten Zeile scrollen
   Memo1.Perform(EM_LineScroll, 0, Memo1.Lines.Count - 1);
 end;
@@ -17212,6 +17216,9 @@ begin
     MemoBtn.Visible := True;
   end;
 
+  if FBottomPreviewActive and (Memo1.Lines.Count > 0) and Memo1.CanFocus then
+    Memo1.SetFocus;
+
   // Memo zur letzten Zeile scrollen
   Memo1.Perform(EM_LineScroll, 0, Memo1.Lines.Count - 1);
 end;
@@ -17237,6 +17244,9 @@ begin
     PanelBottom.Visible    := False;
   end;
   MemoBtn.Visible := True;
+
+  if FBottomPreviewActive and (Memo1.Lines.Count > 0) and Memo1.CanFocus then
+    Memo1.SetFocus;
 
   // zur letzen Zeile:
   Memo1.Perform(EM_LineScroll, 0, Memo1.Lines.Count - 1);
@@ -17445,7 +17455,9 @@ var
   InfoName: string;
   I, ZipSide: Integer;
   Item: TListItem;
+  MemoHadFocus: Boolean;
 begin
+  MemoHadFocus := Memo1.Focused;
   ZipSide := FZipTextPreviewSide;
   FZipTextPreviewSide := 0;
   PreviewSource := FTextPreviewSource;
@@ -17525,6 +17537,23 @@ begin
         end;
       end;
     end;
+
+    // Protokolle und Prüfberichte haben keine eigene gespeicherte Quellliste.
+    if MemoHadFocus and not Assigned(PreviewSource) and not Assigned(InfoSource) and
+       (ZipSide = 0) and (FActiveListSide in [1, 2]) then
+    begin
+      if Assigned(FZipViews[FActiveListSide]) then
+      begin
+        if FZipViews[FActiveListSide].ListView.CanFocus then
+          FZipViews[FActiveListSide].ListView.SetFocus;
+      end
+      else if FActiveListSide = 1 then
+      begin
+        if LMDShellList1.CanFocus then LMDShellList1.SetFocus;
+      end
+      else if LMDShellList2.CanFocus then
+        LMDShellList2.SetFocus;
+    end;
   end;
 
   StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
@@ -17534,7 +17563,22 @@ end;
 
 procedure TFreePDF64_Form.Memo1KeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
+var
+  TextPos: Integer;
 begin
+  // Pos1 und Ende ohne Zusatztaste springen im gesamten Text.
+  if (Shift = []) and (Key in [VK_HOME, VK_END]) then
+  begin
+    if Key = VK_HOME then
+      TextPos := 0
+    else
+      TextPos := Memo1.GetTextLen;
+    Memo1.Perform(EM_SETSEL, TextPos, TextPos);
+    Memo1.Perform(EM_SCROLLCARET, 0, 0);
+    Key := 0;
+    Exit;
+  end;
+
   if Key = VK_ESCAPE then
   begin
     Key := 0;
