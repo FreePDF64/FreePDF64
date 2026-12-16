@@ -664,6 +664,8 @@ type
       FFolderTabPanel: array[1..2] of TPanel;
       FFolderTabs: array[1..2] of TTabControl;
       FFolderTabPaths: array[1..2] of TStringList;
+      FFolderTabIconCache: TDictionary<string, Integer>;
+      FSystemSmallImageList: HIMAGELIST;
       FFolderTabNames: array[1..2] of TStringList;
       FFolderTabIndex: array[1..2] of Integer;
       FFolderTabBusy: Boolean;
@@ -819,6 +821,8 @@ type
       procedure FolderTabChange(Sender: TObject);
       procedure FolderTabDraw(Control: TCustomTabControl; TabIndex: Integer;
         const Rect: TRect; Active: Boolean);
+      function FolderTabImageIndex(const Path: string): Integer;
+      procedure UpdateFolderTabImages(Side: Integer);
       function FitFolderTabCaption(Side: Integer; const Caption: string): string;
       function FolderTabDefaultCaption(const Path: string): string;
       function FolderTabAt(T: TTabControl; X, Y: Integer): Integer;
@@ -2609,6 +2613,8 @@ begin
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
+  FreeAndNil(FFolderTabIconCache);
+  FSystemSmallImageList := 0; // Die Windows-Shell-Bildliste ist systemverwaltet.
   for I := 1 to 2 do
   begin
     FFolderTabs[I] := nil;
@@ -13014,6 +13020,7 @@ begin
         end;
         FFolderTabIndex[Side] := Target;
         FFolderTabs[Side].TabIndex := Target;
+        UpdateFolderTabImages(Side);
       finally
         FFolderTabBusy := False;
       end;
@@ -13088,6 +13095,9 @@ procedure TFreePDF64_Form.InitFolderTabs;
 var Side, Cmd: Integer; P: TPanel; B: TSpeedButton; M: TMenuItem;
     Line: TPanel;
 begin
+  if not Assigned(FFolderTabIconCache) then
+    FFolderTabIconCache := TDictionary<string, Integer>.Create;
+  FSystemSmallImageList := 0;
   for Side := 1 to 2 do
   begin
     FFolderTabPaths[Side] := TStringList.Create(True);
@@ -13145,8 +13155,11 @@ begin
       Tabs.Add('Verzeichnis');
       TabIndex := 0;
       OnChange := FolderTabChange;
-      OwnerDraw := True;
-      OnDrawTab := FolderTabDraw;
+      // Native Zeichnung: Windows berechnet bei TabWidth=0 jede
+      // Registerkarte einzeln anhand von Text und Shell-Symbol.
+      OwnerDraw := False;
+      TabWidth := 0;
+      OnDrawTab := nil;
       ShowHint := True;
       OnMouseDown := FolderTabMouseDown;
       OnMouseMove := FolderTabMouseMove;
@@ -13196,34 +13209,60 @@ end;
 
 function TFreePDF64_Form.FitFolderTabCaption(Side: Integer; const Caption: string): string;
 const
-  MAX_FOLDER_TAB_CAPTION_LENGTH = 40;
+  // Total Commander: DirTabLimit=32 (Zeichen), sofern die Begrenzung
+  // aktiviert ist. Gleich breite Tabs sind dabei NICHT aktiviert.
+  MAX_TAB_TITLE_CHARS = 32;
+var
+  Title, Prefix: string;
+  PrefixLength: Integer;
 begin
-  // Registerkartentitel auf maximal 32 Zeichen begrenzen.
-  // Kein Auslassungszeichen anhängen; Laufwerkspräfix und Sperrkennzeichnung
-  // sind Bestandteil des sichtbaren Titels und zählen zur Begrenzung.
-  Result := Copy(Caption, 1, MAX_FOLDER_TAB_CAPTION_LENGTH);
+  Title := Caption;
+  if Length(Title) > MAX_TAB_TITLE_CHARS then
+  begin
+    // Laufwerksbuchstabe (und ggf. Sperrkennzeichen) immer erhalten.
+    PrefixLength := 0;
+    if Copy(Title, 1, 2) = '* ' then
+      PrefixLength := 2;
+    if (Length(Title) >= PrefixLength + 2) and
+       (Title[PrefixLength + 2] = ':') then
+      Inc(PrefixLength, 2);
+
+    if PrefixLength > MAX_TAB_TITLE_CHARS - 3 then
+      PrefixLength := 0;
+    Prefix := Copy(Title, 1, PrefixLength);
+    Title := Prefix +
+      Copy(Title, PrefixLength + 1,
+        MAX_TAB_TITLE_CHARS - PrefixLength - 3) + '...';
+  end;
+
+  // Das native Tab-Control reserviert den Platz fuer das Shell-Symbol
+  // selbst. Keine kuenstlichen Leerzeichen an den Titel anhaengen.
+  Result := Title;
 end;
 
 function TFreePDF64_Form.FolderTabDefaultCaption(const Path: string): string;
 var
-  Drive, FolderName: string;
+  Drive, FolderName, NormalizedPath: string;
 begin
   Drive := ExtractFileDrive(Path);
-  FolderName := ExtractFileName(ExcludeTrailingPathDelimiter(Path));
-  if FolderName = '' then
-    FolderName := ExcludeTrailingPathDelimiter(Path);
-  if FolderName = '' then
-    FolderName := Path;
+  NormalizedPath := ExcludeTrailingPathDelimiter(Path);
+  FolderName := ExtractFileName(NormalizedPath);
 
-  // Wie beim Total Commander wird bei automatisch benannten Tabs
-  // das Laufwerk vor den Verzeichnisnamen gesetzt (z. B. C:TEMP).
-  if (Length(Drive) = 2) and (Drive[2] = ':') and
-     (FolderName <> '') and (Length(FolderName) > Length(Drive)) then
-    Result := Drive + FolderName
-  else if Drive <> '' then
-    Result := Drive + PathDelim
+  // Total-Commander-Stil:
+  // Laufwerkswurzel: C:
+  // C:\Dokumente:   C:Dokumente
+  // C:\Tools\PDF:  C:PDF
+  if (Length(Drive) = 2) and (Drive[2] = ':') then
+  begin
+    if SameText(NormalizedPath, Drive) or (FolderName = '') then
+      Result := Drive
+    else
+      Result := Drive + FolderName;
+  end
+  else if FolderName <> '' then
+    Result := FolderName
   else
-    Result := FolderName;
+    Result := Path;
 end;
 
 procedure TFreePDF64_Form.SyncFolderTab(Side: Integer);
@@ -13264,6 +13303,8 @@ begin
   if Name = '' then Name := Path;
   if Name = '' then Name := 'Verzeichnis';
   FFolderTabs[Side].Tabs[I] := FitFolderTabCaption(Side, Name);
+  UpdateFolderTabImages(Side);
+  FFolderTabs[Side].Invalidate;
 end;
 
 procedure TFreePDF64_Form.CaptureFolderTabState(Side, Index: Integer);
@@ -13479,6 +13520,7 @@ begin
     FFolderTabBusy := False;
   end;
   SyncFolderTab(Side);
+  UpdateFolderTabImages(Side);
   if Assigned(FZipViews[Side]) then
   begin
     if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
@@ -13498,13 +13540,108 @@ begin
   end;
 end;
 
+function TFreePDF64_Form.FolderTabImageIndex(const Path: string): Integer;
+var
+  LookupPath, CacheKey: string;
+  Info: TSHFileInfo;
+  ImageListHandle: DWORD_PTR;
+begin
+  Result := -1;
+  if Path = '' then Exit;
+
+  // ZIP-Registerkarten zeigen das dem Archiv zugeordnete Shell-Symbol.
+  // Normale Registerkarten erhalten das Symbol des Laufwerksstamms.
+  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') and
+     FileExists(Path) then
+  begin
+    LookupPath := Path;
+    CacheKey := 'ZIP|' + AnsiLowerCase(Path);
+  end
+  else
+  begin
+    LookupPath := ExtractFileDrive(Path);
+    if LookupPath = '' then LookupPath := Path;
+    if (Length(LookupPath) = 2) and (LookupPath[2] = ':') then
+      LookupPath := IncludeTrailingPathDelimiter(LookupPath);
+    if (Length(LookupPath) > 2) and (LookupPath[1] = '\\') then
+      LookupPath := IncludeTrailingPathDelimiter(LookupPath);
+    CacheKey := 'DRIVE|' + AnsiLowerCase(LookupPath);
+  end;
+
+  if Assigned(FFolderTabIconCache) and
+     FFolderTabIconCache.TryGetValue(CacheKey, Result) then Exit;
+
+  FillChar(Info, SizeOf(Info), 0);
+  ImageListHandle := SHGetFileInfo(PChar(LookupPath), 0, Info, SizeOf(Info),
+    SHGFI_SYSICONINDEX or SHGFI_SMALLICON);
+  if ImageListHandle <> 0 then
+  begin
+    if FSystemSmallImageList = 0 then
+      FSystemSmallImageList := HIMAGELIST(ImageListHandle);
+    Result := Info.iIcon;
+  end;
+  // Fehlende/offline Symbole nicht dauerhaft cachen: nach erneutem
+  // Verbinden des Laufwerks kann das Symbol beim nÃ¤chsten Zeichnen erscheinen.
+  if (Result >= 0) and Assigned(FFolderTabIconCache) then
+    FFolderTabIconCache.AddOrSetValue(CacheKey, Result);
+end;
+
+procedure TFreePDF64_Form.UpdateFolderTabImages(Side: Integer);
+type
+  TFolderTabItem = record
+    mask: UINT;
+    dwState: UINT;
+    dwStateMask: UINT;
+    pszText: PWideChar;
+    cchTextMax: Integer;
+    iImage: Integer;
+    lParam: LPARAM;
+  end;
+const
+  // TCM-Nachrichten beginnen bei TCM_FIRST ($1300), nicht bei WM_USER.
+  TCM_FIRST_LOCAL = $1300;
+  TCM_SETIMAGELIST_LOCAL = TCM_FIRST_LOCAL + 3;
+  TCM_SETITEMW_LOCAL = TCM_FIRST_LOCAL + 61;
+  TCIF_IMAGE_LOCAL = $0002;
+var
+  T: TTabControl;
+  I, ImageIndex: Integer;
+  Item: TFolderTabItem;
+  Path: string;
+begin
+  if (Side < 1) or (Side > 2) or not Assigned(FFolderTabs[Side]) or
+     not Assigned(FFolderTabPaths[Side]) then Exit;
+  T := FFolderTabs[Side];
+  if not T.HandleAllocated then Exit;
+
+  // Zuerst die Windows-System-ImageList ermitteln und am nativen Tab-Control setzen.
+  if FFolderTabPaths[Side].Count > 0 then
+    FolderTabImageIndex(FFolderTabPaths[Side][0]);
+  if FSystemSmallImageList <> 0 then
+    SendMessage(T.Handle, TCM_SETIMAGELIST_LOCAL, 0,
+      LPARAM(FSystemSmallImageList));
+
+  // Jedem nativen Tab das passende Windows-Shell-Symbol zuweisen.
+  for I := 0 to FFolderTabPaths[Side].Count - 1 do
+  begin
+    Path := FFolderTabPaths[Side][I];
+    ImageIndex := FolderTabImageIndex(Path);
+    FillChar(Item, SizeOf(Item), 0);
+    Item.mask := TCIF_IMAGE_LOCAL;
+    Item.iImage := ImageIndex;
+    SendMessage(T.Handle, TCM_SETITEMW_LOCAL, I, LPARAM(@Item));
+  end;
+  T.Invalidate;
+end;
+
 procedure TFreePDF64_Form.FolderTabDraw(Control: TCustomTabControl;
   TabIndex: Integer; const Rect: TRect; Active: Boolean);
 var
   T: TTabControl;
-  R: TRect;
-  S: string;
-  Inset: Integer;
+  R, TextR, PrefixR: TRect;
+  S, Path, Prefix, Remainder: string;
+  Inset, IconW, IconH, IconX, IconY, Gap, ImageIndex, Side: Integer;
+  PrefixSize: TSize;
 begin
   T := TTabControl(Control);
   if (TabIndex < 0) or (TabIndex >= T.Tabs.Count) then Exit;
@@ -13523,11 +13660,54 @@ begin
     T.Canvas.Font.Color := clBtnText;
   end;
   T.Canvas.FillRect(R);
-  InflateRect(R, -Inset, 0);
-  S := T.Tabs[TabIndex];
+  S := TrimRight(T.Tabs[TabIndex]);
+  Side := T.Tag;
+  Path := '';
+  if (Side >= Low(FFolderTabPaths)) and (Side <= High(FFolderTabPaths)) and
+     Assigned(FFolderTabPaths[Side]) and
+     (TabIndex < FFolderTabPaths[Side].Count) then
+    Path := FFolderTabPaths[Side][TabIndex];
+
+  ImageIndex := FolderTabImageIndex(Path);
+  IconW := 0;
+  IconH := 0;
+  if (ImageIndex >= 0) and (FSystemSmallImageList <> 0) and
+     ImageList_GetIconSize(FSystemSmallImageList, IconW, IconH) then
+  begin
+    IconX := R.Left + Inset;
+    IconY := R.Top + (R.Height - IconH) div 2;
+    ImageList_Draw(FSystemSmallImageList, ImageIndex, T.Canvas.Handle,
+      IconX, IconY, ILD_TRANSPARENT);
+  end
+  else
+    IconW := 0;
+
+  Gap := MulDiv(5, CurrentPPI, 96);
+  TextR := R;
+  TextR.Left := Min(TextR.Right, TextR.Left + Inset + IconW);
+  if IconW > 0 then Inc(TextR.Left, Gap);
+  TextR.Right := Max(TextR.Left, TextR.Right - Inset);
   SetBkMode(T.Canvas.Handle, TRANSPARENT);
-  Winapi.Windows.DrawText(T.Canvas.Handle, PChar(S), Length(S), R,
-    DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+
+  // Keep the drive prefix including its backslash visible.
+  // Only the directory name may be shortened with an ellipsis.
+  if (Length(S) >= 3) and (S[2] = ':') and (S[3] = '\') then
+  begin
+    Prefix := Copy(S, 1, 3);
+    Remainder := Copy(S, 4, MaxInt);
+    GetTextExtentPoint32(T.Canvas.Handle, PChar(Prefix), Length(Prefix), PrefixSize);
+    PrefixR := TextR;
+    PrefixR.Right := Min(TextR.Right, PrefixR.Left + PrefixSize.cx);
+    DrawText(T.Canvas.Handle, PChar(Prefix), Length(Prefix), PrefixR,
+      DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+    TextR.Left := Min(TextR.Right, TextR.Left + PrefixSize.cx);
+    if Remainder <> '' then
+      DrawText(T.Canvas.Handle, PChar(Remainder), Length(Remainder), TextR,
+        DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+  end
+  else
+    DrawText(T.Canvas.Handle, PChar(S), Length(S), TextR,
+      DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
 end;
 
 procedure TFreePDF64_Form.FolderTabChange(Sender: TObject);
@@ -13694,7 +13874,7 @@ begin
     Name := FFolderTabNames[Side][I];
     if Name = '' then Name := Path
     else if Path <> '' then Name := Name + ' â€“ ' + Path;
-    if Name = '' then Name := FFolderTabs[Side].Tabs[I];
+    if Name = '' then Name := TrimRight(FFolderTabs[Side].Tabs[I]);
     if FolderTabLocked(Side, I) then Name := '* ' + Name;
     M := TMenuItem.Create(Menu);
     M.Caption := StringReplace(Name, '&', '&&', [rfReplaceAll]);
@@ -13732,12 +13912,12 @@ begin
     if FolderTabLocked(Side, I) then
     begin
       FFolderTabNames[Side].Objects[I] := nil;
-      T.Tabs[I] := FitFolderTabCaption(Side, Copy(T.Tabs[I], 3, MaxInt));
+      T.Tabs[I] := FitFolderTabCaption(Side, TrimRight(Copy(T.Tabs[I], 3, MaxInt)));
     end
     else
     begin
       FFolderTabNames[Side].Objects[I] := TObject(NativeInt(1));
-      T.Tabs[I] := FitFolderTabCaption(Side, '* ' + T.Tabs[I]);
+      T.Tabs[I] := FitFolderTabCaption(Side, '* ' + TrimRight(T.Tabs[I]));
     end;
     Exit;
   end;
@@ -13770,7 +13950,7 @@ begin
     Name := FFolderTabNames[Side][I];
     if Name = '' then
     begin
-      Name := T.Tabs[I];
+      Name := TrimRight(T.Tabs[I]);
       if FolderTabLocked(Side, I) then Name := Copy(Name, 3, MaxInt);
     end;
     if not UniInputQuery('Registerkarte umbenennen', 'Name (leer = Verzeichnisname):', Name, '', False, False, T, -1, 150, True) then Exit;
@@ -13791,7 +13971,7 @@ begin
   begin
     if Cmd = 1 then I := Active;
     Path := FFolderTabPaths[Side][I];
-    Name := T.Tabs[I];
+    Name := TrimRight(T.Tabs[I]);
     if FolderTabLocked(Side, I) then Name := Copy(Name, 3, MaxInt);
     if Cmd = 1 then
     begin
@@ -13847,7 +14027,7 @@ begin
   SyncFolderTab(Other);
   Path := FFolderTabPaths[Side][Index];
   Name := FFolderTabNames[Side][Index];
-  Caption := SourceTabs.Tabs[Index];
+  Caption := TrimRight(SourceTabs.Tabs[Index]);
   Active := FFolderTabIndex[Side];
   // Vor dem Entfernen eines aktiven Tabs muss ein Nachbartab erreichbar sein.
   if Index = Active then
