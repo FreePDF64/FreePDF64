@@ -7449,7 +7449,7 @@ begin
       end;
       if Paths.Count = 0 then Exit;
       if MessageDlg('Ausgewählte Einträge endgültig aus dem ZIP-Archiv löschen?',
-        mtWarning, [mbYes, mbNo], 0, mbNo) <> mrYes then Exit;
+        mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
       try
         SearchZipRemove(Paths);
         RefreshBtClick(Sender);
@@ -12174,7 +12174,7 @@ begin
         V.SelectedTransferPaths(Paths);
         if Paths.Count = 0 then Exit;
         if MessageDlg(Format('%d ausgewählte Einträge einschließlich Unterordner endgültig aus dem ZIP-Archiv löschen?', [Paths.Count]),
-          mtWarning, [mbYes, mbNo], 0, mbNo) <> mrYes then Exit;
+          mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
         Action := 'ZIP-Einträge löschen';
       end;
       RunArchiveProgress(Self, Action, procedure

@@ -703,7 +703,7 @@ begin
   if FZipResults then
   begin
     if ListBox1.SelCount = 0 then Exit;
-    if MessageDlg('Markierte ZIP-Einträge einschließlich Unterverzeichnissen endgültig löschen?', mtWarning, [mbYes,mbNo],0,mbNo) <> mrYes then Exit;
+    if MessageDlg('Markierte ZIP-Einträge einschließlich Unterverzeichnissen endgültig löschen?', mtWarning, [mbYes,mbNo],0,mbYes) <> mrYes then Exit;
     Paths := TStringList.Create;
     try
       for I := 0 to ListBox1.Count-1 do
