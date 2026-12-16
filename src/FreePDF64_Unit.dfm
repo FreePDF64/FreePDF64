@@ -812,6 +812,7 @@
         end>
       ParentShowHint = False
       ShowHint = False
+      SizeGrip = False
     end
     object Memo1: TMemo
       Left = 0
