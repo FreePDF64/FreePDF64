@@ -2404,7 +2404,6 @@
       end
       object TaskManager1: TMenuItem
         Caption = 'Task-Manager'
-        ShortCut = 16468
         OnClick = TaskManager1Click
       end
     end

@@ -3459,7 +3459,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '15.12.2026';
+  Datum := '16.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -4594,7 +4594,7 @@ end;
 
 procedure TFreePDF64_Form.TaskManager1Click(Sender: TObject);
 begin
-  // Ehemaliger Menüeintrag bleibt aus Kompatibilitätsgründen im DFM.
+  ShellExecute(Handle, 'open', 'taskmgr.exe', nil, nil, SW_SHOWNORMAL);
 end;
 
 // Fenster angleichen
@@ -11188,10 +11188,10 @@ begin
   Anleitung1.Caption := 'Funktionsübersicht';
   FreePDFHowTo1.ShortCut := 0;
   Anleitung1.ShortCut := Vcl.Menus.ShortCut(VK_F1, []);
-  // Task-Manager nicht mehr im Menü oder per Shortcut anbieten.
+  // Task-Manager ohne Tastenkombination anbieten.
   TaskManager1.ShortCut := 0;
-  TaskManager1.Visible := False;
-  TaskManager1.Enabled := False;
+  TaskManager1.Visible := True;
+  TaskManager1.Enabled := True;
   // Doppelte Menue-Shortcuts entfernen; sichtbare Hauptbefehle behalten.
   Systemsteuerungaufrufen1.ShortCut := 0;
   PDFInfoanzeigen1.ShortCut := 0;
