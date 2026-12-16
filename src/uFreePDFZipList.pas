@@ -6,9 +6,7 @@ uses System.SysUtils, System.Classes, System.Zip, System.Generics.Collections,
 type
   TZipSelectionList = class(TListView)
   private
-    FSelectionCheckPending: Boolean;
     FMouseDownFocusIndex: Integer;
-    procedure CheckParentSelection;
   protected
     procedure WndProc(var Message: TMessage); override;
   public
@@ -39,6 +37,8 @@ type
     FLastBuiltPath: string;
     FMarkAnchorIndex: Integer;
     function MarkedKey(AIndex: Integer): string;
+    function NativeSelectedIndex: Integer;
+    function IsTransferSelected(AIndex, ANativeIndex: Integer): Boolean;
     procedure ToggleMarkedEntry(AIndex: Integer);
     procedure MarkAllEntries;
     procedure ClearMarkedEntries;
@@ -166,26 +166,12 @@ begin
     InvalidateRect(H, nil, False);
 end;
 
-const WM_ZIP_CHECK_SELECTION = WM_APP + 73;
-
-procedure TZipSelectionList.CheckParentSelection;
-begin
-  // Der Navigationseintrag steht stets an Index 0.
-  if HandleAllocated and (Items.Count > 0) and (SelCount > 1) then
-    if (ListView_GetItemState(Handle, 0, LVIS_SELECTED) and LVIS_SELECTED) <> 0 then
-      ListView_SetItemState(Handle, 0, 0, LVIS_SELECTED);
-end;
-
 procedure TZipSelectionList.WndProc(var Message: TMessage);
-var SelectionChanged: Boolean;
 begin
-  // Fokus des Ausgangseintrags sichern, bevor die native ListView ihn ändert.
+  // Fokus des Ausgangseintrags sichern, bevor die native Liste ihn aendert.
   if Message.Msg = WM_LBUTTONDOWN then
-  begin
-    FMouseDownFocusIndex := -1;
-    if Assigned(ItemFocused) then FMouseDownFocusIndex := ItemFocused.Index;
-  end;
-  // Strg+A direkt am nativen Listenfenster behandeln, auch bei gesperrtem Menue.
+    FMouseDownFocusIndex := ListView_GetNextItem(Handle, -1, LVNI_FOCUSED);
+  // Strg+A wird im RAM verarbeitet, nie als native Mehrfachauswahl.
   if (Message.Msg = WM_KEYDOWN) and (Message.WParam = Ord('A')) and
      ((GetKeyState(VK_MENU) and $8000) = 0) and
      ((GetKeyState(VK_CONTROL) and $8000) <> 0) and
@@ -196,25 +182,10 @@ begin
     Message.Result := 0;
     Exit;
   end;
-  if Message.Msg = WM_ZIP_CHECK_SELECTION then
-  begin
-    FSelectionCheckPending := False;
-    CheckParentSelection;
-    Message.Result := 0;
-    Exit;
-  end;
-  SelectionChanged := False;
-  if (Message.Msg = CN_NOTIFY) and (Message.LParam <> 0) then
-    SelectionChanged := (PNMHdr(Message.LParam)^.code = LVN_ITEMCHANGED) or
-      (PNMHdr(Message.LParam)^.code = LVN_ODSTATECHANGED);
   inherited WndProc(Message);
   if Owner is TFreePDFZipList then
     DrawSortHeader(Self, TFreePDFZipList(Owner).SortIndex,
       TFreePDFZipList(Owner).Ascending, Message);
-  // Erst nach Abschluss der nativen Bereichsauswahl korrigieren.
-  if SelectionChanged and not FSelectionCheckPending and HandleAllocated and
-     not (csDestroying in ComponentState) then
-    FSelectionCheckPending := PostMessage(Handle, WM_ZIP_CHECK_SELECTION, 0, 0);
 end;
 
 function ZipSizeText(Bytes: UInt64): string;
@@ -249,7 +220,8 @@ begin
   Ascending := True;
   List := TZipSelectionList.Create(Self); List.Parent := Self; List.Align := alClient;
   List.ViewStyle := vsReport; List.OwnerData := True; List.ReadOnly := True;
-  List.RowSelect := True; List.MultiSelect := True; List.HideSelection := False;
+  // Windows verwaltet lediglich den Cursor; rote Markierungen sind separat.
+  List.RowSelect := True; List.MultiSelect := False; List.HideSelection := False;
   List.SmallImages := Images;
   List.DoubleBuffered := True;
   List.OnDblClick := ListDblClick; List.OnKeyDown := ListKeyDown;
@@ -274,16 +246,18 @@ begin
 end;
 procedure TFreePDFZipList.OpenArchive(const AFileName: string);
 var Z: TZipFile; I: Integer; N: string; E: TEntry;
-  H: TZipHeader; Temp: TList<TEntry>;
+  H: TZipHeader; Temp: TList<TEntry>; Names: TArray<string>;
 begin
   Z := TZipFile.Create;
   try
     Temp := TList<TEntry>.Create;
     try
         Z.Open(AFileName, zmRead);
-        for I := 0 to Z.FileCount-1 do
+        Names := Z.FileNames;
+        Temp.Capacity := Length(Names);
+        for I := 0 to High(Names) do
         begin
-          N := StringReplace(Z.FileNames[I], '\', '/', [rfReplaceAll]);
+          N := StringReplace(Names[I], '\', '/', [rfReplaceAll]);
           if N = '' then Continue;
           E := Default(TEntry);
           E.Folder := N[Length(N)] = '/';
@@ -291,7 +265,7 @@ begin
           if E.Kind = '' then E.Kind := 'Datei';
           if not E.Folder then
           begin
-            H := Z.FileInfo[I]; E.Size := H.UncompressedSize;
+            H := Z.FileInfo[I]; E.Size := H.UncompressedSize64;
             try E.Modified := FileDateToDateTime(Integer(H.ModifiedDateTime)); except E.Modified := 0; end;
           end;
           Temp.Add(E);
@@ -394,40 +368,43 @@ begin
   if E.Modified = 0 then Item.SubItems.Add('') else Item.SubItems.Add(FormatDateTime('dd.mm.yyyy hh:nn:ss', E.Modified));
 end;
 procedure TFreePDFZipList.ColumnClick(Sender: TObject; Column: TListColumn);
-var Selected: TDictionary<string,Boolean>; FocusName, K: string; I: Integer; E: TEntry;
+var FocusName, SelectedName, K: string; I, FocusIndex, SelectedIndex: Integer;
   function KeyOf(const A: TEntry): string;
   begin
     if A.IsParent then Result := 'parent:'
     else Result := IntToStr(Ord(A.Folder)) + ':' + A.Name;
   end;
 begin
-  Selected := TDictionary<string,Boolean>.Create;
+  FocusName := ''; SelectedName := '';
+  FocusIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  SelectedIndex := NativeSelectedIndex;
+  if (FocusIndex >= 0) and (FocusIndex < Entries.Count) then
+    FocusName := KeyOf(Entries[FocusIndex]);
+  if (SelectedIndex >= 0) and (SelectedIndex < Entries.Count) then
+    SelectedName := KeyOf(Entries[SelectedIndex]);
+  if SortIndex = Column.Index then Ascending := not Ascending
+  else begin SortIndex := Column.Index; Ascending := True; end;
+  List.Items.BeginUpdate;
   try
-    FocusName := '';
+    List.Items.Count := 0; SortEntries; List.Items.Count := Entries.Count;
     for I := 0 to Entries.Count-1 do
     begin
       K := KeyOf(Entries[I]);
-      if List.Items[I].Selected then Selected.AddOrSetValue(K,True);
-      if List.Items[I].Focused then FocusName := K;
-    end;
-    if SortIndex = Column.Index then Ascending := not Ascending
-    else begin SortIndex := Column.Index; Ascending := True; end;
-    List.Items.BeginUpdate;
-    try
-      List.Items.Count := 0; SortEntries; List.Items.Count := Entries.Count;
-      for I := 0 to Entries.Count-1 do
+      if K = SelectedName then ListView_SetItemState(List.Handle, I, LVIS_SELECTED, LVIS_SELECTED);
+      if K = FocusName then
       begin
-        E := Entries[I]; K := KeyOf(E);
-        if Selected.ContainsKey(K) then List.Items[I].Selected := True;
-        if K = FocusName then begin List.Items[I].Focused := True; List.Items[I].MakeVisible(False); end;
+        ListView_SetItemState(List.Handle, I, LVIS_FOCUSED, LVIS_FOCUSED);
+        List.Items[I].MakeVisible(False);
       end;
-    finally List.Items.EndUpdate; end;
-    List.Invalidate;
-    InvalidateSortHeader(List);
-  finally Selected.Free; end;
+    end;
+  finally List.Items.EndUpdate; end;
+  FMarkAnchorIndex := -1;
+  List.Invalidate;
+  InvalidateSortHeader(List);
 end;
 procedure TFreePDFZipList.Rebuild(const FocusName: string);
-var A,E: TEntry; N: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
+var A,E: TEntry; N, K: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
+  ValidMarks: TDictionary<string, Byte>;
 begin
   // Markierungen gelten nur innerhalb des aktuellen ZIP-Verzeichnisses.
   // Rebuilds durch Sortierung oder Refresh im selben Pfad behalten sie.
@@ -459,6 +436,23 @@ begin
       end else E.Name := N;
       if (E.Name = '.') or (E.Name = '..') then Continue;
       Entries.Add(E);
+    end;
+    // Beim Neuladen eines veraenderten Archivs nur existierende rote
+    // Eintraege behalten, sonst koennte ein geloeschter Eintrag F5 blockieren.
+    if FMarkedEntries.Count > 0 then
+    begin
+      ValidMarks := TDictionary<string, Byte>.Create;
+      try
+        for I := 0 to Entries.Count - 1 do
+        begin
+          K := MarkedKey(I);
+          if (K <> '') and FMarkedEntries.ContainsKey(K) then
+            ValidMarks.AddOrSetValue(K, 0);
+        end;
+        FMarkedEntries.Clear;
+        for K in ValidMarks.Keys do FMarkedEntries.AddOrSetValue(K, 0);
+      finally ValidMarks.Free; end;
+      FMarkAnchorIndex := -1;
     end;
     SortEntries; List.Items.Count := Entries.Count;
     if Entries.Count > 0 then
@@ -506,6 +500,25 @@ begin
   Result := LowerCase(ArchiveName + '|' + CurrentPath + Entries[AIndex].Name);
 end;
 
+function TFreePDFZipList.NativeSelectedIndex: Integer;
+begin
+  Result := -1;
+  if List.HandleAllocated then
+    Result := ListView_GetNextItem(List.Handle, -1, LVNI_SELECTED);
+end;
+
+function TFreePDFZipList.IsTransferSelected(AIndex, ANativeIndex: Integer): Boolean;
+begin
+  Result := False;
+  if (AIndex < 0) or (AIndex >= Entries.Count) or Entries[AIndex].IsParent then Exit;
+  // Rote Mehrfachmarkierung hat Vorrang. Der Cursor ist nur die Einzelauswahl,
+  // wenn keine roten Eintraege vorhanden sind.
+  if FMarkedEntries.Count > 0 then
+    Result := FMarkedEntries.ContainsKey(MarkedKey(AIndex))
+  else
+    Result := AIndex = ANativeIndex;
+end;
+
 procedure TFreePDFZipList.ToggleMarkedEntry(AIndex: Integer);
 var K: string;
 begin
@@ -514,10 +527,9 @@ begin
   if FMarkedEntries.ContainsKey(K) then FMarkedEntries.Remove(K)
   else FMarkedEntries.Add(K, 0);
   FMarkAnchorIndex := AIndex;
-  // Aktiven Eintrag unmittelbar neu zeichnen, damit die rote Markierung
-  // auch bei gleichzeitigem ListView-Fokus sofort sichtbar ist.
-  List.Items[AIndex].Update;
+  // Nur sichtbare Zeilen werden beim naechsten Paint gezeichnet.
   List.Invalidate;
+  if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
 procedure TFreePDFZipList.MarkAllEntries;
@@ -529,7 +541,6 @@ begin
     if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
   end;
   FMarkAnchorIndex := -1;
-  List.Invalidate;
 end;
 
 procedure TFreePDFZipList.ClearMarkedEntries;
@@ -538,6 +549,7 @@ begin
   FMarkedEntries.Clear;
   FMarkAnchorIndex := -1;
   List.Invalidate;
+  if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
 procedure TFreePDFZipList.MarkEntryRange(AFromIndex, AToIndex: Integer);
@@ -557,9 +569,11 @@ begin
     K := MarkedKey(I);
     if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
   end;
-  List.Items[AToIndex].Focused := True;
+  ListView_SetItemState(List.Handle, AToIndex, LVIS_FOCUSED or LVIS_SELECTED,
+    LVIS_FOCUSED or LVIS_SELECTED);
   List.Items[AToIndex].MakeVisible(False);
   List.Invalidate;
+  if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
 procedure TFreePDFZipList.ListMouseDown(Sender: TObject; Button: TMouseButton;
@@ -578,14 +592,10 @@ begin
     begin
       if ssShift in Shift then
       begin
-        // Der Eintrag unter dem Mauszeiger wird zuerst aktiv gesetzt.
-        // Anschließend wird der Bereich einschließlich des Zieleintrags rot.
+        // Bereich ab bisherigem Cursor einschliesslich des Zieleintrags.
         if FocusIndex < 0 then FocusIndex := HitIndex;
-        List.Items[HitIndex].Focused := True;
-        List.Items[HitIndex].MakeVisible(False);
         FMarkAnchorIndex := FocusIndex;
         MarkEntryRange(FMarkAnchorIndex, HitIndex);
-        List.Items[HitIndex].Update;
       end
       else if ssCtrl in Shift then
       begin
@@ -599,8 +609,9 @@ begin
             K := MarkedKey(FocusIndex);
             if K <> '' then FMarkedEntries.AddOrSetValue(K, 0);
           end;
+          ListView_SetItemState(List.Handle, HitIndex, LVIS_FOCUSED or LVIS_SELECTED,
+            LVIS_FOCUSED or LVIS_SELECTED);
           ToggleMarkedEntry(HitIndex);
-          List.Update;
         end;
       end
       else
@@ -657,15 +668,17 @@ begin
       StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
 end;
 function TFreePDFZipList.StatusText: string;
-var I, F, D, SF, SD: Integer; B, SB: UInt64; E: TEntry;
+var I, F, D, SF, SD, NativeIndex: Integer; B, SB: UInt64; E: TEntry;
 begin
   F := 0; D := 0; SF := 0; SD := 0; B := 0; SB := 0;
+  NativeIndex := -1;
+  if FMarkedEntries.Count = 0 then NativeIndex := NativeSelectedIndex;
   for I := 0 to Entries.Count - 1 do
   begin
     E := Entries[I];
     if E.IsParent then Continue;
     if E.Folder then Inc(D) else begin Inc(F); Inc(B, E.Size); end;
-    if List.HandleAllocated and ((ListView_GetItemState(List.Handle, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0) then
+    if IsTransferSelected(I, NativeIndex) then
       if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
   end;
   Result := Format('Datei(en)/Verzeichnis(se): %d/%d - %d Datei(en) in %s', [F,D,F,ZipSizeText(B)]);
@@ -673,23 +686,23 @@ begin
 end;
 
 procedure TFreePDFZipList.SelectedTransferPaths(Paths: TStrings);
-var I: Integer;
+var I, NativeIndex: Integer;
 begin
+  NativeIndex := -1;
+  if FMarkedEntries.Count = 0 then NativeIndex := NativeSelectedIndex;
   for I := 0 to Entries.Count - 1 do
-    if not Entries[I].IsParent and
-       (((ListView_GetItemState(List.Handle, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0) or
-        FMarkedEntries.ContainsKey(MarkedKey(I))) then
+    if IsTransferSelected(I, NativeIndex) then
       Paths.Add(IncludeTrailingPathDelimiter(ArchiveName) +
         StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]));
 end;
 
 procedure TFreePDFZipList.SelectedFilePaths(Paths: TStrings);
-var I: Integer;
+var I, NativeIndex: Integer;
 begin
+  NativeIndex := -1;
+  if FMarkedEntries.Count = 0 then NativeIndex := NativeSelectedIndex;
   for I := 0 to Entries.Count - 1 do
-    if not Entries[I].Folder and not Entries[I].IsParent and
-       (((ListView_GetItemState(List.Handle, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0) or
-        FMarkedEntries.ContainsKey(MarkedKey(I))) then
+    if not Entries[I].Folder and IsTransferSelected(I, NativeIndex) then
       Paths.Add(IncludeTrailingPathDelimiter(ArchiveName) +
         StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]));
 end;
@@ -735,7 +748,7 @@ end;
 
 procedure TFreePDFZipList.ClearTransferredSelection(Paths: TStrings;
   const Completed: TArray<Boolean>);
-var I, J: Integer; P: string; Names: TStringList;
+var I, J, NativeIndex: Integer; P, Prefix: string; Names: TStringList;
 begin
   Names := TStringList.Create;
   try
@@ -745,80 +758,49 @@ begin
     for J := 0 to High(Completed) do
       if Completed[J] and (J < Paths.Count) then Names.Add(Paths[J]);
     if Names.Count = 0 then Exit;
+    Prefix := IncludeTrailingPathDelimiter(ArchiveName);
+    NativeIndex := NativeSelectedIndex;
     for I := 0 to Entries.Count - 1 do
       if not Entries[I].IsParent then
       begin
-        P := IncludeTrailingPathDelimiter(ArchiveName) +
-          StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
+        P := Prefix + StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
         if Names.IndexOf(P) >= 0 then
         begin
           FMarkedEntries.Remove(MarkedKey(I));
-          ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
+          // Nur den einzelnen nativen Eintrag abwaehlen, Fokus bleibt stehen.
+          if I = NativeIndex then
+            ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
         end;
       end;
   finally Names.Free; end;
   if FMarkedEntries.Count = 0 then FMarkAnchorIndex := -1;
   List.Invalidate;
-  InvalidateSortHeader(List);
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
 procedure TFreePDFZipList.KeepSingleSelection;
-var I, KeepIndex: Integer; State: TLVItem;
+var KeepIndex: Integer;
 begin
   FMarkedEntries.Clear;
-  KeepIndex := -1;
   if List.HandleAllocated then
   begin
-    KeepIndex := SendMessage(List.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED);
-    if KeepIndex < 0 then
-      KeepIndex := SendMessage(List.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED);
-    State := Default(TLVItem);
-    State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
-    SendMessage(List.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
-    if (KeepIndex >= 0) and (KeepIndex < Entries.Count) and not Entries[KeepIndex].IsParent then
-    begin
-      State.state := LVIS_SELECTED or LVIS_FOCUSED;
-      SendMessage(List.Handle, LVM_SETITEMSTATE, WPARAM(KeepIndex), LPARAM(@State));
-    end;
+    KeepIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+    if KeepIndex < 0 then KeepIndex := NativeSelectedIndex;
+    if (KeepIndex >= 0) and (KeepIndex < Entries.Count) then
+      ListView_SetItemState(List.Handle, KeepIndex, LVIS_SELECTED or LVIS_FOCUSED,
+        LVIS_SELECTED or LVIS_FOCUSED);
   end;
   FMarkAnchorIndex := -1;
   List.Invalidate;
-  InvalidateSortHeader(List);
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
 procedure TFreePDFZipList.SelectArchiveItems;
-var I, RealCount, SelectedCount: Integer; H: HWND; State: TLVItem;
 begin
-  if not List.HandleAllocated then Exit;
-  H := List.Handle;
-  RealCount := 0;
-  SelectedCount := 0;
-  for I := 0 to Entries.Count - 1 do
-    if not Entries[I].IsParent then
-    begin
-      Inc(RealCount);
-      if (SendMessage(H, LVM_GETITEMSTATE, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0 then
-        Inc(SelectedCount);
-    end;
-  FillChar(State, SizeOf(State), 0);
-  State.stateMask := LVIS_SELECTED;
-  if (RealCount > 0) and (SelectedCount <> RealCount) then
-    State.state := LVIS_SELECTED;
-  // Strg+A setzt die dauerhafte Markierung immer auf alle realen Eintraege.
+  // Keine Windows-Mehrfachauswahl, keine LVM_SETITEMSTATE-Nachrichten.
+  // Nur RAM-Markierungen, eine Invalidation und eine Statusberechnung.
   MarkAllEntries;
-  SendMessage(H, WM_SETREDRAW, 0, 0);
-  try
-    SendMessage(H, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
-    State.state := 0;
-    for I := 0 to Entries.Count - 1 do
-      if Entries[I].IsParent then
-        SendMessage(H, LVM_SETITEMSTATE, I, LPARAM(@State));
-  finally
-    SendMessage(H, WM_SETREDRAW, 1, 0);
-    List.Invalidate;
-  end;
+  List.Invalidate;
   if Assigned(FOnPathChanged) then FOnPathChanged(Self);
 end;
 
@@ -832,7 +814,7 @@ begin
   else if (Key = VK_INSERT) and (Shift = []) then
   begin Key := 0; ToggleMarkedEntry(FocusIndex); end
   else if (Key = VK_ESCAPE) and (FMarkedEntries.Count > 0) then
-  begin Key := 0; ClearMarkedEntries; end
+  begin Key := 0; KeepSingleSelection; end
   else if (ssShift in Shift) and (Key in [VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT]) then
   begin
     TargetIndex := FocusIndex;

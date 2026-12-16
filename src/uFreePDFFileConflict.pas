@@ -14,7 +14,8 @@ function TransferPreparationCancelled: Boolean;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
   out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
-  const Prepare: TTransferPrepare = nil);
+  const Prepare: TTransferPrepare = nil; const Finish: TProc = nil;
+  const FinishUI: TProc = nil);
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean);
@@ -28,7 +29,11 @@ type
     Info, TotalInfo: TLabel;
     Timer: TTimer;
     Worker: TThread;
-    StopFlag, FinishedFlag, ItemPercent, ItemIndex: Integer;
+    StopFlag, FinishedFlag, ItemPercent, ItemIndex, CleanupFlag: Integer;
+    CleanupCount: Integer;
+    StopButton: TButton;
+    CompleteUI: TProc;
+    CompletingUI: Boolean;
     Total: Integer;
     ArchiveMode: Boolean;
     Paths: TStrings;
@@ -70,13 +75,15 @@ end;
 
 procedure TTransferProgress.StopClick(Sender: TObject);
 begin
+  if CompletingUI or (InterlockedCompareExchange(CleanupFlag, 0, 0) <> 0) then Exit;
   InterlockedExchange(StopFlag, 1);
   Info.Caption := 'Abbruch wird durchgeführt ...';
 end;
 
 procedure TTransferProgress.CheckClose(Sender: TObject; var CanClose: Boolean);
 begin
-  CanClose := (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
+  CanClose := not CompletingUI and not Assigned(CompleteUI) and
+    (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
     (WaitForSingleObject(Worker.Handle, 0) = WAIT_OBJECT_0);
   if not CanClose then StopClick(Sender);
 end;
@@ -173,7 +180,34 @@ var I, P, NewPosition, TotalPosition: Integer; F, NewCaption: string; IsDir: Boo
 begin
   if (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
     (WaitForSingleObject(Worker.Handle, 0) = WAIT_OBJECT_0) then
-  begin Timer.Enabled := False; ModalResult := mrOk; Exit; end;
+  begin
+    Timer.Enabled := False;
+    if Assigned(CompleteUI) then
+    begin
+      CompletingUI := True;
+      StopButton.Enabled := False;
+      Info.Caption := 'Zielverzeichnis wird aktualisiert ...';
+      Info.Update;
+      try
+        CollectShellMessages;
+        CompleteUI();
+      finally
+        CompleteUI := nil;
+        CompletingUI := False;
+      end;
+    end;
+    ModalResult := mrOk;
+    Exit;
+  end;
+  if InterlockedCompareExchange(CleanupFlag, 0, 0) <> 0 then
+  begin
+    StopButton.Enabled := False;
+    Info.Caption := 'Temporäre Dateien werden entfernt ...';
+    TotalInfo.Caption := Format('Bearbeitet: %d von %d', [CleanupCount, Total]);
+    if Total > 0 then
+      TotalBar.Position := EnsureRange(Trunc(Int64(CleanupCount) * 1000 / Total), 0, 1000);
+    Exit;
+  end;
   if not System.TMonitor.TryEnter(Self) then Exit;
   try
     I := InterlockedCompareExchange(ItemIndex, 0, 0);
@@ -695,6 +729,7 @@ begin
   D.TotalBar.Position := 0;
 
   B := TButton.Create(D);
+  D.StopButton := B;
   B.Parent := D;
   B.Caption := 'Abbruch';
   B.SetBounds(S(360), S(145), S(144), S(30));
@@ -710,7 +745,7 @@ end;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
   out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
-  const Prepare: TTransferPrepare);
+  const Prepare: TTransferPrepare; const Finish: TProc; const FinishUI: TProc);
 var
   D: TTransferProgress;
   PPI: Integer;
@@ -733,6 +768,20 @@ begin
     D.Paths := Snapshot; D.Total := Snapshot.Count;
     D.HandleNeeded; PPI := D.CurrentPPI; if PPI <= 0 then PPI := 96;
     BuildProgressControls(D, AOwner, ActionName, PPI);
+    if Assigned(FinishUI) then
+      D.CompleteUI := procedure
+        begin
+          if (DC = 0) and (FC = 0) and not C then Exit;
+          try
+            FinishUI();
+          except
+            on E: Exception do
+            begin
+              if Failure <> '' then Failure := Failure + sLineBreak;
+              Failure := Failure + 'Zielansicht: ' + E.Message;
+            end;
+          end;
+        end;
     D.Worker := TThread.CreateAnonymousThread(procedure
       var I, BeforeDone: Integer; SA, SC, RA, M: Boolean; Source: string;
       begin
@@ -766,8 +815,28 @@ begin
             end;
           except on E: Exception do begin Failure := E.Message; C := True; end; end;
         finally
-          ActiveProgress := nil;
-          InterlockedExchange(D.FinishedFlag, 1);
+          // Der Abschluss gehoert zum Worker, nicht zum VCL-Hauptthread.
+          // Auch nach Abbruch/Fehler bleibt der Dialog bis zur Bereinigung aktiv.
+          try
+            if Assigned(Finish) then
+            begin
+              D.CleanupCount := DC + CC + FC;
+              InterlockedExchange(D.CleanupFlag, 1);
+              try
+                Finish();
+              except
+                on E: Exception do
+                begin
+                  if Failure <> '' then Failure := Failure + sLineBreak;
+                  Failure := Failure + E.Message;
+                  C := True;
+                end;
+              end;
+            end;
+          finally
+            ActiveProgress := nil;
+            InterlockedExchange(D.FinishedFlag, 1);
+          end;
         end;
       end);
     D.Worker.FreeOnTerminate := False;
