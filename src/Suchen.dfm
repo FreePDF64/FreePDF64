@@ -1200,14 +1200,14 @@ object Suche_Form: TSuche_Form
       Top = 1
       Width = 240
       Height = 55
-      Hint = 'PDF/Bilder anzeigen im FreePDF64-Viewer'
+      Hint = 'PDF/Bilder im Viewer, andere Dateien im Ausgabebereich anzeigen'
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
       Margins.Bottom = 8
       Align = alLeft
       BiDiMode = bdLeftToRight
-      Caption = 'F3 PDF/Bild anz.'
+      Caption = 'F3 Anzeigen'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
       Font.Height = -30

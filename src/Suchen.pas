@@ -139,9 +139,13 @@ type
       { Public-Deklarationen }
       procedure PlaySoundFile(FileName: string);
       procedure FileFieldChange(Sender: TObject);
+      procedure SuspendForMemoPreview;
+      procedure RestoreAfterPreview;
     private
       { Private-Deklarationen }
       flbHorzScrollWidth: Integer;
+      FHorzExtentPending: Boolean;
+      FLastLiveResultsUpdate: UInt64;
       BrowseHook: HHOOK;
       FLastPersistent: string;
       FWaitForm: TForm;
@@ -149,6 +153,7 @@ type
       FSearchResults: TStringList;
       FSearchResultsLower: TStringList;
       FSearchEditBusy: Boolean;
+      FPreviewSuspended: Boolean;
       SearchStopwatch: TStopwatch;
       // Kandidaten der letzten Suche. Bei erweitertem Suchtext
       // wird nur diese verkleinerte Menge weiter geprüft.
@@ -156,6 +161,9 @@ type
       FSearchCandidates: TArray<Integer>;
       FSearchDebounceTimer: TTimer;
       FPendingSearchText: string;
+      procedure EnableResultBufferedPainting;
+      function PublishLiveSearchResults: Boolean;
+      procedure WMApplySearchExtent(var Msg: TMessage); message WM_APP + 210;
       procedure ExecuteResultSearch;
       procedure SearchDebounceTimer(Sender: TObject);
       procedure ListBox1Data(Control: TWinControl; Index: Integer; var Data: string);
@@ -172,6 +180,8 @@ type
       function IsShortCut(var Message: TWMKey): Boolean; override;
       procedure PositioniereSucheControls;
       procedure FormatiereText(const AText: string; AStyle: TFontStyles);
+    public
+      property PreviewSuspended: Boolean read FPreviewSuspended;
     end;
 
 var
@@ -186,7 +196,7 @@ implementation
 
 {$R *.dfm}
 
-uses System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
+uses Winapi.Dwmapi, System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
 
 // Gemeinsamer Verlauf fuer alle drei Such-ComboBoxen.
 // Der zuletzt verwendete Wert steht oben; gleiche Werte erscheinen nur einmal.
@@ -286,7 +296,7 @@ begin
   if ListBox1.Focused and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
     case Message.CharCode of
-      VK_F3: if FZipResults then begin Btn_8.Click; Exit(True); end;
+      VK_F3: begin Btn_8.Click; Exit(True); end;
       VK_F4: if FZipResults then begin Btn_1.Click; Exit(True); end;
       VK_F9: if FZipResults then begin Btn_0.Click; Exit(True); end;
       VK_F5: begin Btn_2.Click; Exit(True); end;
@@ -386,6 +396,53 @@ begin
   end;
 end;
 
+// Zeichenpuffer nur für das Trefferpanel, nicht für das gesamte Suchfenster.
+procedure TSuche_Form.EnableResultBufferedPainting;
+var
+  Wnd: HWND;
+  ExStyle: Longint;
+begin
+  Wnd := Suchpanel.Handle;
+  ExStyle := GetWindowLong(Wnd, GWL_EXSTYLE);
+  if (ExStyle and WS_EX_COMPOSITED) <> 0 then Exit;
+  if (GetClassLong(Wnd, GCL_STYLE) and
+     (CS_OWNDC or CS_CLASSDC or CS_PARENTDC)) <> 0 then Exit;
+  SetWindowLong(Wnd, GWL_EXSTYLE, ExStyle or WS_EX_COMPOSITED);
+  SetWindowPos(Wnd, 0, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or
+    SWP_NOZORDER or SWP_NOACTIVATE or SWP_FRAMECHANGED);
+end;
+
+// Die ersten Treffer weiter sofort bzw. in kurzen Intervallen anzeigen,
+// ohne für jeden einzelnen Treffer das virtuell gezeichnete ListBox-Fenster
+// neu aufzubauen.
+function TSuche_Form.PublishLiveSearchResults: Boolean;
+var
+  NowTick: UInt64;
+begin
+  Result := False;
+  if ListBox1.Count = FSearchResults.Count then Exit;
+  NowTick := GetTickCount64;
+  if (FLastLiveResultsUpdate <> 0) and
+     (NowTick - FLastLiveResultsUpdate < 100) then Exit;
+  FLastLiveResultsUpdate := NowTick;
+  ListBox1.Count := FSearchResults.Count;
+  Result := True;
+end;
+
+// Eine Änderung des horizontalen Scrollbereichs erst nach Abschluss
+// des Zeichenvorgangs anwenden, damit DrawItem kein Neuzeichnen auslöst.
+procedure TSuche_Form.WMApplySearchExtent(var Msg: TMessage);
+var
+  Extent: Integer;
+begin
+  if not FHorzExtentPending then Exit;
+  FHorzExtentPending := False;
+  if not ListBox1.HandleAllocated or (flbHorzScrollWidth <= 0) then Exit;
+  Extent := MulDiv(flbHorzScrollWidth, 96, ListBox1.CurrentPPI);
+  if ListBox1.Perform(LB_GETHORIZONTALEXTENT, 0, 0) <> Extent then
+    ListBox1.Perform(LB_SETHORIZONTALEXTENT, Extent, 0);
+end;
+
 procedure TSuche_Form.FormCreate(Sender: TObject);
 var
   Laenge: Integer;
@@ -418,6 +475,7 @@ begin
   ListBox1.OnData := ListBox1Data;
   ListBox1.OnDataFind := ListBox1DataFind;
   ListBox1.OnDrawItem := ListBox1DrawItem;
+  EnableResultBufferedPainting;
 
   // Sicherheitshalber direkt verbinden, damit jeder Tastendruck in
   // SucheEdit sofort die Suche im aktuellen Ergebnis auslöst.
@@ -457,10 +515,58 @@ begin
   Btn_5.Width := Laenge;
 end;
 
+// Während einer Memo-Vorschau bleibt das Suchformular in seiner normalen
+// Größe erhalten. Hide/Show ersetzt die Windows-Minimierungsanimation.
+procedure TSuche_Form.SuspendForMemoPreview;
+begin
+  if FPreviewSuspended then Exit;
+  FPreviewSuspended := True;
+  Hide;
+end;
+
+procedure TSuche_Form.RestoreAfterPreview;
+const
+  SearchCloakAttribute = 13; // DWMWA_CLOAK
+var
+  Wnd: HWND;
+  Cloaked: Boolean;
+  CloakValue: BOOL;
+begin
+  if FPreviewSuspended or IsIconic(Handle) then
+  begin
+    Wnd := Handle;
+    CloakValue := True;
+    Cloaked := DwmSetWindowAttribute(Wnd, SearchCloakAttribute,
+      @CloakValue, SizeOf(CloakValue)) >= 0;
+    try
+      // FPreviewSuspended bleibt während Show gesetzt: OnShow darf
+      // die bestehende Ergebnisliste nicht neu initialisieren.
+      if IsIconic(Wnd) then WindowState := wsNormal;
+      if not Visible then Show;
+      Realign;
+      RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or
+        RDW_FRAME or RDW_ALLCHILDREN or RDW_UPDATENOW);
+      if Cloaked then DwmFlush;
+    finally
+      FPreviewSuspended := False;
+      if Cloaked and IsWindow(Wnd) then
+      begin
+        CloakValue := False;
+        DwmSetWindowAttribute(Wnd, SearchCloakAttribute,
+          @CloakValue, SizeOf(CloakValue));
+      end;
+    end;
+  end;
+  BringToFront;
+  SetForegroundWindow(Handle);
+  if ListBox1.CanFocus and not ListBox1.Focused then ListBox1.SetFocus;
+end;
+
 procedure TSuche_Form.FormResize(Sender: TObject);
 var
   Laenge: Integer;
 begin
+  if WindowState = wsMinimized then Exit;
   PositioniereSucheControls;
 
   // Die Buttons werden dargestellt und ausgerichtet!
@@ -509,6 +615,7 @@ begin
 
   // Horizontaler Scrollbalken wird wieder entfernt
   flbHorzScrollWidth := 0;
+  FHorzExtentPending := False;
   Listbox1.Perform(LB_SETHORIZONTALEXTENT, 0, 0);
 
   // Nachfolgender Abschnitt wird leider für Constraints benötigt
@@ -847,50 +954,67 @@ begin // ExeFileName = caption or cmd path
     PostMessage(h, WM_CLOSE, 0, 0);
 end;
 
-// Button: F3 Anzeigen
-// Alle markierten PDF- und Bilddateien gemeinsam an den portablen Viewer übergeben.
+// F3: PDF/Bilder im Viewer, Textdateien im Memo des Hauptprogramms.
 procedure TSuche_Form.Btn_8Click(Sender: TObject);
 var
   I: Integer;
   S, Ext: string;
-  Dateien: TStringList;
+  Dateien, MemoDateien: TStringList;
+  ViewerSelected: Boolean;
 begin
-
   if ListBox1.SelCount = 0 then Exit;
   Dateien := TStringList.Create;
+  MemoDateien := TStringList.Create;
   try
+    ViewerSelected := False;
     for I := 0 to ListBox1.Count - 1 do
     begin
       if not ListBox1.Selected[I] then Continue;
       S := FSearchResults[I];
-      if (Length(S) > 0) and (S[1] = '[') then Delete(S, 1, 1);
-      if (Length(S) > 0) and (S[Length(S)] = ']') then
-        Delete(S, Length(S), 1);
+      if S = '' then Continue;
+      if (S[1] = '[') and (S[Length(S)] = ']') then Continue;
+      if not FZipResults and not FileExists(S) then Continue;
       Ext := LowerCase(ExtractFileExt(S));
-      if FZipResults then
+      if MatchText(Ext, ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
       begin
-        if FSearchResults[I][1] = '[' then Continue;
-        try
-          if Ext = '.pdf' then SearchZipPDF(S)
-          else if (Ext = '.bmp') or (Ext = '.jpg') or (Ext = '.jpeg') or
-            (Ext = '.png') or (Ext = '.tif') or (Ext = '.tiff') then
-          begin
-            SearchZipImage(S);
-          end;
-        except on E: Exception do MessageDlgCenter(E.Message, mtError, [mbOk]); end;
-        Continue;
-      end;
-      if ((Ext = '.pdf') or (Ext = '.bmp') or (Ext = '.jpg') or
-          (Ext = '.jpeg') or (Ext = '.png') or (Ext = '.tif') or
-          (Ext = '.tiff')) and FileExists(S) then
-        Dateien.Add(ExpandFileName(S));
+        ViewerSelected := True;
+        if FZipResults then
+          try
+            if Ext = '.pdf' then SearchZipPDF(S)
+            else SearchZipImage(S);
+          except
+            on E: Exception do MessageDlgCenter(E.Message, mtError, [mbOk]);
+          end
+        else
+          Dateien.Add(ExpandFileName(S));
+      end
+      else
+        // Alle übrigen Dateien direkt im Memo anzeigen.
+        MemoDateien.Add(S);
     end;
-    if FZipResults and (Dateien.Count = 0) then Exit;
-    if Dateien.Count = 0 then
-      ShowMessage('Es wurden keine unterstützten PDF- oder Bilddateien ausgewählt!')
-    else
-      OpenPDFsPortable(Dateien);
+
+    // Bestehende Mehrfachanzeige im Viewer bleibt unverändert.
+    if ViewerSelected then
+    begin
+      if Dateien.Count > 0 then OpenPDFsPortable(Dateien);
+      Exit;
+    end;
+
+    // Wie im Dateifenster jeweils eine Datei im Memo anzeigen.
+    for S in MemoDateien do
+      try
+        if FreePDF64_Form.PreviewSearchText(S) then Exit;
+      except
+        on E: Exception do
+        begin
+          MessageDlgCenter(E.Message, mtError, [mbOk]);
+          Exit;
+        end;
+      end;
+    MessageDlgCenter('Keine Datei zur Anzeige ausgewählt oder Datei nicht verfügbar!',
+      mtInformation, [mbOk]);
   finally
+    MemoDateien.Free;
     Dateien.Free;
   end;
 end;
@@ -1161,7 +1285,6 @@ begin
   FWaitForm.Show;
   FWaitForm.BringToFront;
   FWaitForm.Update;
-  FWaitForm.Repaint;
 
   // Das Fenster einmal zeichnen lassen, bevor die Suche weiterläuft.
   Application.ProcessMessages;
@@ -1578,7 +1701,7 @@ begin
   end;
   if ListBox1.Focused and (Shift = []) then
     case Key of
-      VK_F3: if FZipResults then begin Key := 0; Btn_8.Click; Exit; end;
+      VK_F3: begin Key := 0; Btn_8.Click; Exit; end;
       VK_F4: if FZipResults then begin Key := 0; Btn_1.Click; Exit; end;
       VK_F9: if FZipResults then begin Key := 0; Btn_0.Click; Exit; end;
       VK_F5: begin Key := 0; Btn_2.Click; Exit; end;
@@ -1619,6 +1742,7 @@ var
   IniDat: TIniFile;
   IniFile: String;
 begin
+  if FPreviewSuspended then Exit;
   s := Suche_Form.Height;
   try
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.ini';
@@ -1786,8 +1910,8 @@ begin
     '- Doppelklick mit der Maus geht direkt im Hauptfenster zur markierten Datei/Verzeichnis.' + #13 +
     '  Handelt es sich um eine PDF-Datei, wird diese im FreePDF64-Viewer angezeigt. Mit F10' + #13 +
     '  geht man auch bei PDF-Dateien im Hauptfenster zur markierten Datei.' + #13 +
-    '- F3 zeigt markierte PDF- und Bilddateien (BMP, JPG, JPEG, PNG, TIF, TIFF) im FreePDF64-' + #13 +
-    '  Viewer an.' + #13 +
+    '- F3 zeigt markierte PDF- und Bilddateien im FreePDF64-Viewer an.' + #13 +
+    '  Textdateien (z. B. TXT, LOG, INI) werden im Ausgabebereich des Hauptfensters angezeigt.' + #13 +
     '- Strg+A markiert alle Dateien des Suchergebnisses.';
 
   // Gesamten Text in das RichEdit schreiben.
@@ -1972,7 +2096,7 @@ begin
 
   FreePDF64_Form.Show;
   FreePDF64_Form.BringToFront;
-  Suche_Form.WindowState := wsMinimized;
+  SuspendForMemoPreview;
 
   // DOS-Ausgabe nach Memo1
   GetDosOutput(FreePDF64_Form.Memo1, Befehlszeile, Work);
@@ -2517,7 +2641,8 @@ begin
   // =========================================================
   if not StartSearchButton.Enabled then
   begin
-    StatusBar1.Panels[0].Text := Anzeige;
+    if StatusBar1.Panels[0].Text <> Anzeige then
+      StatusBar1.Panels[0].Text := Anzeige;
 
     // Timer wieder aktivieren, damit der nächste
     // aktuelle Suchpfad angezeigt werden kann.
@@ -2850,6 +2975,7 @@ var
   ResultsPublishedOnStop: Boolean;
 
   LastStatusUpdate: UInt64;
+  LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
 
   procedure PublishResults;
@@ -2886,8 +3012,6 @@ var
     finally
       List.EndUpdate;
     end;
-
-    Application.ProcessMessages;
   end;
 
   procedure PublishResultsOnStop;
@@ -2911,14 +3035,25 @@ var
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
       Suche_Form.Timer1.Enabled := True;
+      if not ResultsPublishedOnStop then
+        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
   function SearchShouldStop(const CurrentDirectory: string): Boolean;
+  var
+    NowTick: UInt64;
   begin
     UpdateSearchStatus(CurrentDirectory);
 
-    Application.ProcessMessages;
+    // Nachrichten regelmäßig, aber nicht pro Dateisystemeintrag verarbeiten.
+    // Abbrechen bleibt auch bei großen Ergebnislisten ansprechbar.
+    NowTick := GetTickCount64;
+    if (LastMessagePump = 0) or (NowTick - LastMessagePump >= 50) then
+    begin
+      LastMessagePump := NowTick;
+      Application.ProcessMessages;
+    end;
 
     Result := StopSuche;
 
@@ -2959,9 +3094,11 @@ var
     List.Add(S);
 
     if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      Suche_Form.ListBox1.Count := List.Count;
-
-    Application.ProcessMessages;
+      if Suche_Form.PublishLiveSearchResults then
+      begin
+        LastMessagePump := GetTickCount64;
+        Application.ProcessMessages;
+      end;
 
     if StopSuche then
       PublishResultsOnStop;
@@ -3257,6 +3394,7 @@ begin
   FirstResultsShown := 0;
   ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
+  LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
   DirectoryResults := nil;
@@ -3305,6 +3443,7 @@ var
   ResultsPublishedOnStop: Boolean;
 
   LastStatusUpdate: UInt64;
+  LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
 
   procedure PublishResults;
@@ -3341,8 +3480,6 @@ var
     finally
       List.EndUpdate;
     end;
-
-    Application.ProcessMessages;
   end;
 
   procedure PublishResultsOnStop;
@@ -3366,14 +3503,25 @@ var
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
       Suche_Form.Timer1.Enabled := True;
+      if not ResultsPublishedOnStop then
+        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
   function SearchShouldStop(const CurrentDirectory: string): Boolean;
+  var
+    NowTick: UInt64;
   begin
     UpdateSearchStatus(CurrentDirectory);
 
-    Application.ProcessMessages;
+    // Nachrichten regelmäßig, aber nicht pro Dateisystemeintrag verarbeiten.
+    // Abbrechen bleibt auch bei großen Ergebnislisten ansprechbar.
+    NowTick := GetTickCount64;
+    if (LastMessagePump = 0) or (NowTick - LastMessagePump >= 50) then
+    begin
+      LastMessagePump := NowTick;
+      Application.ProcessMessages;
+    end;
 
     Result := StopSuche;
 
@@ -3445,9 +3593,11 @@ var
     List.Add(S);
 
     if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      Suche_Form.ListBox1.Count := List.Count;
-
-    Application.ProcessMessages;
+      if Suche_Form.PublishLiveSearchResults then
+      begin
+        LastMessagePump := GetTickCount64;
+        Application.ProcessMessages;
+      end;
 
     if StopSuche then
       PublishResultsOnStop;
@@ -3838,6 +3988,7 @@ begin
   FirstResultsShown := 0;
   ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
+  LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
   DirectoryResults := nil;
@@ -3885,6 +4036,7 @@ var
   ResultsPublishedOnStop: Boolean;
 
   LastStatusUpdate: UInt64;
+  LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
 
   procedure PublishResults;
@@ -3921,8 +4073,6 @@ var
     finally
       List.EndUpdate;
     end;
-
-    Application.ProcessMessages;
   end;
 
   procedure PublishResultsOnStop;
@@ -3946,14 +4096,25 @@ var
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
       Suche_Form.Timer1.Enabled := True;
+      if not ResultsPublishedOnStop then
+        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
   function SearchShouldStop(const CurrentDirectory: string): Boolean;
+  var
+    NowTick: UInt64;
   begin
     UpdateSearchStatus(CurrentDirectory);
 
-    Application.ProcessMessages;
+    // Nachrichten regelmäßig, aber nicht pro Dateisystemeintrag verarbeiten.
+    // Abbrechen bleibt auch bei großen Ergebnislisten ansprechbar.
+    NowTick := GetTickCount64;
+    if (LastMessagePump = 0) or (NowTick - LastMessagePump >= 50) then
+    begin
+      LastMessagePump := NowTick;
+      Application.ProcessMessages;
+    end;
 
     Result := StopSuche;
 
@@ -3980,9 +4141,11 @@ var
     List.Add(S);
 
     if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      Suche_Form.ListBox1.Count := List.Count;
-
-    Application.ProcessMessages;
+      if Suche_Form.PublishLiveSearchResults then
+      begin
+        LastMessagePump := GetTickCount64;
+        Application.ProcessMessages;
+      end;
 
     if StopSuche then
       PublishResultsOnStop;
@@ -4347,6 +4510,7 @@ begin
   FirstResultsShown := 0;
   ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
+  LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
   DirectoryResults := nil;
@@ -4565,7 +4729,7 @@ end;
 procedure TSuche_Form.StartSearchButtonClick(Sender: TObject);
 var
   Path, Mask, ZipArchive, ZipPrefix: String;
-  IsZip: Boolean;
+  IsZip, UseWaitWindow: Boolean;
   MinMaxFileSize: Int64;
   i: Integer;
 begin
@@ -4576,9 +4740,11 @@ begin
   // Ende: wird später im Timer1Timer behandelt
   // =========================================================
   SearchStopwatch := TStopwatch.StartNew;
+  FLastLiveResultsUpdate := 0;
 
   // Horizontaler Scrollbalken wird entfernt...
   flbHorzScrollWidth := 0;
+  FHorzExtentPending := False;
   Listbox1.Perform(LB_SETHORIZONTALEXTENT, 0, 0);
   MinMaxFileSize := 0;
 
@@ -4602,6 +4768,9 @@ begin
 
     Exit;
   end;
+
+  // Auch nach einer DPI-bedingten Handle-Neuerzeugung wieder puffern.
+  EnableResultBufferedPainting;
 
   // Aufhebung der Größenbeschränkung
   Suche_Form.Constraints.MinHeight := Suche_Form.Height - Suchpanel.Height + PanelBottom.Height + StatusBar1.Height;
@@ -4637,8 +4806,7 @@ begin
   FileField.Text   := Trim(FileField.Text);
   SearchField.Text := Trim(SearchField.Text);
 
-  Application.ProcessMessages;
-
+  // Erst nach dem vollständigen Startlayout wieder Nachrichten verarbeiten.
   Mask := Trim(FileField.Text);
   ExactMatch := False;
 
@@ -4763,6 +4931,9 @@ begin
       Mask := '*';
 
     Zaehler := 0;
+    // Das vollständige Startlayout samt Abbrechen-Schaltfläche zeichnen,
+    // bevor die erste (gegebenenfalls langsamere) Dateisystemabfrage beginnt.
+    Application.ProcessMessages;
     try
       // -------------------------------------------------------
       // Suche nach Alter
@@ -4876,18 +5047,24 @@ begin
       // Erst jetzt darf der Hinweis erscheinen. Die eigentliche
       // Dateisuche ist bereits abgeschlossen; der Hinweis gilt nur
       // noch für die Aufbereitung und Anzeige des Ergebnisses.
-      ShowSearchWait;
+      // Bei kleinen Listen ist die Aufbereitung praktisch sofort beendet.
+      // Kein kurz aufblitzendes Wartefenster für diese Suchen.
+      UseWaitWindow := FSearchResults.Count >= 50000;
+      if UseWaitWindow then ShowSearchWait;
       try
         // Die Kleinbuchstaben-Versionen werden einmalig erzeugt.
         // Dadurch muss SucheEditChange nicht bei jedem Tastendruck
         // für jeden Treffer erneut LowerCase() ausführen.
         RebuildSearchLowerCache;
-        ListBox1.Count := FSearchResults.Count;
-        ListBox1.Update;
+        if ListBox1.Count <> FSearchResults.Count then
+          ListBox1.Count := FSearchResults.Count;
+        // Auch bei gleicher Anzahl kann sich die endgültige Reihenfolge
+        // geändert haben. Nur invalidieren, nicht sofort wieder zeichnen.
+        ListBox1.Invalidate;
         StartSearchButton.Enabled := True;
         StopSearchButton.Caption  := 'Abbrechen';
       finally
-        HideSearchWait;
+        if UseWaitWindow then HideSearchWait;
       end;
     end;
   end
@@ -5315,6 +5492,13 @@ var
   TextPx: Integer;
   Len: Integer;
 begin
+  if not Assigned(FSearchResults) or (Index < 0) or
+     (Index >= FSearchResults.Count) then
+  begin
+    ListBox1.Canvas.Brush.Color := clWindow;
+    ListBox1.Canvas.FillRect(Rect);
+    Exit;
+  end;
   S := FSearchResults[Index];
   Scale := ListBox1.CurrentPPI / 96;
 
@@ -5357,11 +5541,9 @@ begin
     begin
       flbHorzScrollWidth := Len;
 
-      ListBox1.Perform(
-        LB_SETHORIZONTALEXTENT,
-        Round(flbHorzScrollWidth / Scale),
-        0
-      );
+      if not FHorzExtentPending and HandleAllocated and
+         not (csDestroying in ComponentState) then
+        FHorzExtentPending := PostMessage(Handle, WM_APP + 210, 0, 0);
     end;
 
     if FreePDF64_Form.Gitternetzlinien1.Checked then
