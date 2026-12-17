@@ -358,11 +358,9 @@ type
     QuellBtn: TSpeedButton;
     ComboBoxL: TComboBox;
     Quelllabel: TPanel;
-    FavSpL: TSpeedButton;
     FavLinks: TSpeedButton;
     Panel4: TPanel;
     ComboBoxR: TComboBox;
-    FavSpR: TSpeedButton;
     FavRechts: TSpeedButton;
     ZielBtn: TSpeedButton;
     Ziellabel: TPanel;
@@ -426,7 +424,7 @@ type
     procedure LogdateiClick(Sender: TObject);
     procedure Logdateiansehen1Click(Sender: TObject);
     procedure FormResize(Sender: TObject);
-    procedure FavSpLClick(Sender: TObject);
+    procedure AddFavoriteLClick(Sender: TObject);
     procedure FavLinksClick(Sender: TObject);
     procedure MarkEntfClick(Sender: TObject);
     procedure Allelschen1Click(Sender: TObject);
@@ -450,7 +448,7 @@ type
     procedure Beenden2Click(Sender: TObject);
     procedure FavLbLClick(Sender: TObject);
     procedure VerbindenBtClick(Sender: TObject);
-    procedure FavSpRClick(Sender: TObject);
+    procedure AddFavoriteRClick(Sender: TObject);
     procedure FavRechtsClick(Sender: TObject);
     procedure FavLbRClick(Sender: TObject);
     procedure FavLbLMouseDown(Sender: TObject; Button: TMouseButton;
@@ -662,6 +660,8 @@ type
       FQuickList: TLMDShellList;
       FQuickZip: TFreePDFZipList;
       FQuickClosing: Boolean;
+      FFavoritePopup, FFavoriteFooter, FFavoriteSeparator: array[1..2] of TPanel;
+      FFavoriteAdd: array[1..2] of TSpeedButton;
       FDriveBars: array[1..2] of TScrollBox;
       FFolderTabPanel: array[1..2] of TPanel;
       FFolderTabs: array[1..2] of TTabControl;
@@ -934,6 +934,11 @@ type
       procedure AllesSpeichern;
       procedure SaveCounter;
       procedure FavClose;
+      procedure InitFavoritePopups;
+      function FavoritePopupVisible(Side: Integer): Boolean;
+      procedure HideFavoritePopup(Side: Integer);
+      procedure LayoutFavorites(Side: Integer);
+      procedure ToggleFavoritePopup(Side: Integer);
       procedure ShowBottomPreview;
       function PreviewSearchText(const Source: string): Boolean;
       procedure PlaySoundFile(FileName: string);
@@ -3517,7 +3522,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '16.12.2026';
+  Datum := '17.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -3861,14 +3866,11 @@ begin
   ShellExecute(Handle, NIL, PChar('explorer'), PChar(APath), NIL, SW_Show);
 end;
 
-// Schnellzugriffsliste schließen!
+// Favoritenliste schließen!
 procedure TFreePDF64_Form.FavClose;
 begin
-  if FreePDF64_Form.FavLbL.Visible then
-    FreePDF64_Form.FavLbL.Visible := False;
-
-  if FreePDF64_Form.FavLbR.Visible then
-    FreePDF64_Form.FavLbR.Visible := False;
+  HideFavoritePopup(1);
+  HideFavoritePopup(2);
 end;
 
 // Alle wichtigen Einstellungen in die FreePDF64.ini abspeichern...
@@ -3979,7 +3981,7 @@ begin
   if FileExists(IncludeTrailingBackslash(ExtractFilePath(Application.ExeName)) +
     'FreePDF64.ini') then
     if MessageDlgCenter('Alle Einstellungen speichern?' + #13 + #13 +
-      'Gespeichert wird alles, außer dem Schnellzugriff und der History!' + #13
+      'Gespeichert wird alles, außer den Favoriten und der History!' + #13
       + 'Diese werden automatisch beim Beenden von FreePDF64 gespeichert.',
       mtInformation, [mbYes, mbNo]) = mrYes then
       // AllesSpeichern aufrufen...
@@ -8727,6 +8729,11 @@ var
   I, j, L: Integer;
   k, s: String;
 begin
+  if FavLbL.ItemIndex < 0 then
+  begin
+    HideFavoritePopup(1);
+    Exit;
+  end;
   for I := 0 to FavLbL.Items.Count - 1 do
     if FavLbL.Selected[I] then
       for L := 1 to Length(ListBoxL.Items[I]) do
@@ -8734,7 +8741,7 @@ begin
         j := Pos('*|*', ListBoxL.Items[I]);
         if j > 0 then
         begin
-          FavLbL.Visible := False;
+          HideFavoritePopup(1);
           k := Copy(ListBoxL.Items[I], 0, j - 1);
           s := ListBoxL.Items[I];
           Delete(s, 1, Length(k) + 3);
@@ -8761,26 +8768,36 @@ begin
           end;
         end;
       end;
-  FavLbL.Visible := False;
+  HideFavoritePopup(1);
+end;
+
+// Beim Ueberfahren eines Eintrags darf die native Auswahl nicht scrollen.
+procedure SelectFavoriteAtPos(Box: TListBox; X, Y: Integer; ClearOnEmpty: Boolean);
+var
+  I, OldTop: Integer;
+begin
+  I := Box.ItemAtPos(Point(X, Y), True);
+  if (I < 0) or (I >= Box.Items.Count) then
+  begin
+    if ClearOnEmpty then Box.ItemIndex := -1;
+    Exit;
+  end;
+  if Box.Selected[I] then Exit;
+  OldTop := Box.TopIndex;
+  Box.Selected[I] := True;
+  if Box.TopIndex <> OldTop then Box.TopIndex := OldTop;
 end;
 
 procedure TFreePDF64_Form.FavLbLMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  FavLbL.ItemIndex := FavLbL.ItemAtPos(Point(X, Y), True);
+  SelectFavoriteAtPos(FavLbL, X, Y, True);
 end;
 
 procedure TFreePDF64_Form.FavLbLMouseMove(Sender: TObject; Shift: TShiftState;
   X, Y: Integer);
-var
-  I: Integer;
 begin
-  with FavLbL do
-  begin
-    I := ItemAtPos(Point(X, Y), True);
-    if (I >= 0) and (I < Items.Count) then
-      FavLbL.Selected[I] := True;
-  end;
+  SelectFavoriteAtPos(FavLbL, X, Y, False);
 end;
 
 procedure TFreePDF64_Form.FavLbRClick(Sender: TObject);
@@ -8788,6 +8805,11 @@ var
   I, j, L: Integer;
   k, s: String;
 begin
+  if FavLbR.ItemIndex < 0 then
+  begin
+    HideFavoritePopup(2);
+    Exit;
+  end;
   for I := 0 to FavLbR.Items.Count - 1 do
     if FavLbR.Selected[I] then
       for L := 1 to Length(ListBoxR.Items[I]) do
@@ -8795,7 +8817,7 @@ begin
         j := Pos('*|*', ListBoxR.Items[I]);
         if j > 0 then
         begin
-          FavLbR.Visible := False;
+          HideFavoritePopup(2);
           k := Copy(ListBoxR.Items[I], 0, j - 1);
           s := ListBoxR.Items[I];
           Delete(s, 1, Length(k) + 3);
@@ -8822,100 +8844,256 @@ begin
           end;
         end;
       end;
-  FavLbR.Visible := False;
+  HideFavoritePopup(2);
   Ziel := IncludeTrailingBackslash(s);
   Ziellabel.Caption := 'Ziel - ' + MinimizeName(IncludeTrailingBackslash(Ziel) +
     '*.*', FreePDF64_Form.Canvas,
-    Ziellabel.Width - (FavSpR.Width + FavRechts.Width + ZielBtn.Width +
+    Ziellabel.Width - (FavRechts.Width + ZielBtn.Width +
     ComboBoxR.Width))
 end;
 
 procedure TFreePDF64_Form.FavLbRMouseDown(Sender: TObject; Button: TMouseButton;
   Shift: TShiftState; X, Y: Integer);
 begin
-  FavLbR.ItemIndex := FavLbR.ItemAtPos(Point(X, Y), True);
+  SelectFavoriteAtPos(FavLbR, X, Y, True);
 end;
 
 procedure TFreePDF64_Form.FavLbRMouseMove(Sender: TObject; Shift: TShiftState;
   X, Y: Integer);
-var
-  I: Integer;
 begin
-  with FavLbR do
+  SelectFavoriteAtPos(FavLbR, X, Y, False);
+end;
+
+// Die sortierte native Listbox enthaelt weiterhin nur echte Favoriten.
+procedure TFreePDF64_Form.InitFavoritePopups;
+var
+  Side: Integer;
+  Box: TListBox;
+  Popup, Footer, Line: TPanel;
+  AddButton: TSpeedButton;
+begin
+  for Side := 1 to 2 do
   begin
-    I := ItemAtPos(Point(X, Y), True);
-    if (I >= 0) and (I < Items.Count) then
-      FavLbR.Selected[I] := True;
+    if Assigned(FFavoritePopup[Side]) then Continue;
+    if Side = 1 then Box := FavLbL else Box := FavLbR;
+
+    Popup := TPanel.Create(Self);
+    FFavoritePopup[Side] := Popup;
+    Popup.Visible := False;
+    // Das Popup darf bis zum unteren Fensterrand reichen, auch wenn
+    // der Ausgabebereich (Memo) den Dateibereich verkleinert.
+    Popup.Parent := Self;
+    Popup.Align := alNone;
+    Popup.Anchors := [akLeft, akTop];
+    Popup.Caption := '';
+    Popup.BevelOuter := bvNone;
+    Popup.BorderStyle := bsSingle;
+    Popup.ParentBackground := False;
+    Popup.ParentColor := False;
+    Popup.Color := clBtnFace;
+
+    Footer := TPanel.Create(Popup);
+    FFavoriteFooter[Side] := Footer;
+    Footer.Parent := Popup;
+    Footer.Caption := '';
+    Footer.BevelOuter := bvNone;
+    Footer.ParentBackground := False;
+    Footer.ParentColor := False;
+    Footer.Color := clBtnFace;
+    Footer.Align := alBottom;
+
+    Line := TPanel.Create(Footer);
+    FFavoriteSeparator[Side] := Line;
+    Line.Parent := Footer;
+    Line.Caption := '';
+    Line.BevelOuter := bvNone;
+    Line.ParentBackground := False;
+    Line.ParentColor := False;
+    Line.StyleElements := [];
+    Line.Color := clBtnShadow;
+    Line.Height := Max(1, MulDiv(1, CurrentPPI, 96));
+    Line.Align := alTop;
+
+    AddButton := TSpeedButton.Create(Footer);
+    FFavoriteAdd[Side] := AddButton;
+    AddButton.Parent := Footer;
+    AddButton.Align := alClient;
+    AddButton.Caption := 'Hinzufügen zu Favoriten';
+    AddButton.Flat := True;
+    AddButton.Layout := blGlyphLeft;
+    AddButton.ParentFont := False;
+    AddButton.Font.Assign(Box.Font);
+    AddButton.Font.Color := clBtnText;
+    AddButton.Margin := MulDiv(8, CurrentPPI, 96);
+    if Side = 1 then AddButton.OnClick := AddFavoriteLClick
+    else AddButton.OnClick := AddFavoriteRClick;
+
+    // Die vorhandenen Favoritenlisten und deren Kontextmenues bleiben erhalten.
+    Box.Parent := Popup;
+    Box.BorderStyle := bsNone;
+    Box.Align := alClient;
   end;
 end;
 
-// Favoriten an der aktuellen Dateiliste ausrichten, nicht an der Leistenhoehe.
-procedure LayoutFavorites(Box: TListBox; FileList: TWinControl; PPI: Integer);
-var
-  I, W, H, TextWidth, RowHeight, Border, VScroll, HScroll: Integer;
-  Pt: TPoint;
+function TFreePDF64_Form.FavoritePopupVisible(Side: Integer): Boolean;
 begin
-  if (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
-  if PPI <= 0 then PPI := 96;
-  Box.Canvas.Font.Assign(Box.Font);
-  TextWidth := MulDiv(60, PPI, 96);
-  for I := 0 to Box.Items.Count - 1 do
-    TextWidth := Max(TextWidth, Box.Canvas.TextWidth(Box.Items[I]) +
-      MulDiv(12, PPI, 96));
+  Result := Assigned(FFavoritePopup[Side]) and FFavoritePopup[Side].Visible;
+end;
 
-  // Die Standard-Listbox bestimmt die Zeilenhoehe aus der aktuellen Schrift.
-  RowHeight := Integer(Box.Perform(LB_GETITEMHEIGHT, 0, 0));
-  if RowHeight <= 0 then
-    RowHeight := Max(1, Box.Canvas.TextHeight('Ag') + MulDiv(2, PPI, 96));
-  Border := Max(MulDiv(2, PPI, 96), 2 * GetSystemMetricsForDpi(SM_CXEDGE, PPI));
-  VScroll := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
-  HScroll := GetSystemMetricsForDpi(SM_CYHSCROLL, PPI);
-  W := TextWidth + Border;
-  H := Box.Items.Count * RowHeight + Border;
-  if H > FileList.Height then Inc(W, VScroll);
-  if W > FileList.Width then
+procedure TFreePDF64_Form.HideFavoritePopup(Side: Integer);
+begin
+  if FavoritePopupVisible(Side) then
+    FFavoritePopup[Side].Visible := False;
+end;
+
+// Die Abschlusszeile bleibt auch beim Scrollen und bei leerer Liste erreichbar.
+procedure TFreePDF64_Form.LayoutFavorites(Side: Integer);
+var
+  Box: TListBox;
+  FileList: TWinControl;
+  Star, AddButton: TSpeedButton;
+  Popup, Footer, Line: TPanel;
+  PPI, I, W, H, TextWidth, ListWidth, RowHeight, FooterHeight,
+    Border, VScroll, HScroll, MaxWidth, MaxHeight, RightX, DropTop,
+    ScrollHeight, VisibleRows, ExtraHeight, MissingHeight, MaxTop: Integer;
+  Pt, DropPoint: TPoint;
+  HasItems, NeedVScroll, NeedHScroll: Boolean;
+begin
+  if not Assigned(FFavoritePopup[Side]) then Exit;
+  if Side = 1 then
   begin
-    // Lange Favoritennamen bleiben per horizontaler Scrollleiste erreichbar.
-    Inc(H, HScroll);
-    if (H > FileList.Height) and (W = TextWidth + Border) then
-      Inc(W, VScroll);
-    Box.ScrollWidth := TextWidth;
+    Box := FavLbL;
+    FileList := LMDShellList1;
+    Star := FavLinks;
   end
   else
-    Box.ScrollWidth := 0;
-  W := Min(W, FileList.Width);
-  H := Min(H, FileList.Height);
-  Pt := Box.Parent.ScreenToClient(FileList.Parent.ClientToScreen(
+  begin
+    Box := FavLbR;
+    FileList := LMDShellList2;
+    Star := FavRechts;
+  end;
+  if FileList.Width <= 0 then Exit;
+
+  Popup := FFavoritePopup[Side];
+  Footer := FFavoriteFooter[Side];
+  Line := FFavoriteSeparator[Side];
+  AddButton := FFavoriteAdd[Side];
+  PPI := CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+
+  // Direkt unter dem Stern oeffnen. Die Fensterhoehe steht auch bei
+  // geoeffnetem Memo zur Verfuegung; das Popup verandert kein Panel-Layout.
+  Pt := ScreenToClient(FileList.Parent.ClientToScreen(
     Point(FileList.Left, FileList.Top)));
-  Box.SetBounds(Pt.X + FileList.Width - W, Pt.Y, W, H);
-  Box.BringToFront;
+  DropPoint := ScreenToClient(Star.Parent.ClientToScreen(
+    Point(Star.Left, Star.Top + Star.Height)));
+  DropTop := Max(0, DropPoint.Y);
+  RightX := Min(ClientWidth, Pt.X + FileList.Width);
+  MaxWidth := RightX - Max(0, Pt.X);
+  MaxHeight := ClientHeight - DropTop;
+  if (MaxWidth <= 0) or (MaxHeight <= 0) then Exit;
+
+  HasItems := Box.Items.Count > 0;
+  Box.Canvas.Font.Assign(Box.Font);
+  AddButton.Font.Assign(Box.Font);
+  AddButton.Margin := MulDiv(8, PPI, 96);
+  ListWidth := MulDiv(60, PPI, 96);
+  for I := 0 to Box.Items.Count - 1 do
+    ListWidth := Max(ListWidth, Box.Canvas.TextWidth(Box.Items[I]) +
+      MulDiv(24, PPI, 96));
+  TextWidth := Max(MulDiv(230, PPI, 96), Max(ListWidth,
+    Box.Canvas.TextWidth(AddButton.Caption) + MulDiv(24, PPI, 96)));
+
+  // Die tatsaechliche Zeilenhoehe des nativen Listbox-Handles verwenden.
+  RowHeight := Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0));
+  if RowHeight <= 0 then
+    RowHeight := Max(1, Box.Canvas.TextHeight('Ag') + MulDiv(2, PPI, 96));
+  FooterHeight := Max(RowHeight, Box.Canvas.TextHeight('Ag')) +
+    MulDiv(6, PPI, 96);
+  Line.Height := Max(1, MulDiv(1, PPI, 96));
+  if HasItems then Inc(FooterHeight, Line.Height);
+
+  Border := Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI));
+  ExtraHeight := 0;
+  if HasItems then ExtraHeight := Max(2, MulDiv(2, PPI, 96));
+  VScroll := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
+  HScroll := GetSystemMetricsForDpi(SM_CYHSCROLL, PPI);
+
+  // Erst beide Scrollbalken beruecksichtigen, dann auf volle Zeilen begrenzen.
+  H := Box.Items.Count * RowHeight + FooterHeight + Border + ExtraHeight;
+  NeedVScroll := HasItems and (H > MaxHeight);
+  NeedHScroll := HasItems and ((ListWidth + Border > MaxWidth) or
+    (NeedVScroll and (ListWidth + Border + VScroll > MaxWidth)));
+  ScrollHeight := 0;
+  if NeedHScroll then ScrollHeight := HScroll;
+  if HasItems and (H + ScrollHeight > MaxHeight) then NeedVScroll := True;
+  if NeedVScroll and (ListWidth + Border + VScroll > MaxWidth) then
+  begin
+    NeedHScroll := True;
+    ScrollHeight := HScroll;
+  end;
+
+  W := TextWidth + Border;
+  if NeedVScroll then W := Max(TextWidth, ListWidth + VScroll) + Border;
+  W := Min(W, MaxWidth);
+
+  VisibleRows := Min(Box.Items.Count,
+    Max(0, (MaxHeight - FooterHeight - Border - ScrollHeight - ExtraHeight) div RowHeight));
+  H := FooterHeight + Border + VisibleRows * RowHeight + ScrollHeight + ExtraHeight;
+  if HasItems and (VisibleRows = 0) then H := MaxHeight;
+  H := Min(H, MaxHeight);
+
+  Popup.DisableAlign;
+  try
+    if NeedHScroll then Box.ScrollWidth := ListWidth
+    else Box.ScrollWidth := 0;
+    Popup.SetBounds(RightX - W, DropTop, W, H);
+    Footer.Height := FooterHeight;
+    Line.Visible := HasItems;
+    Box.Visible := HasItems;
+  finally
+    Popup.EnableAlign;
+  end;
+
+  if HasItems then
+  begin
+    // Nach dem Ausrichten die wirkliche Clienthoehe kontrollieren. Auch bei
+    // anderer DPI, Rahmenbreite oder Scrollleiste muss jede Zielzeile passen.
+    MissingHeight := VisibleRows * RowHeight - Box.ClientHeight;
+    if (MissingHeight > 0) and (Popup.Height < MaxHeight) then
+      Popup.Height := Min(MaxHeight, Popup.Height + MissingHeight + 1);
+
+    // Wenn alle Eintraege hineinpassen, muss der erste oben sichtbar sein.
+    // Bei langen Listen nur einen zu weit verschobenen Listenanfang korrigieren.
+    MaxTop := Max(0, Box.Items.Count - Max(1, Box.ClientHeight div RowHeight));
+    if Box.TopIndex > MaxTop then Box.TopIndex := MaxTop;
+  end;
+end;
+
+procedure TFreePDF64_Form.ToggleFavoritePopup(Side: Integer);
+begin
+  if FavoritePopupVisible(Side) then
+  begin
+    HideFavoritePopup(Side);
+    Exit;
+  end;
+  HideFavoritePopup(3 - Side);
+  LayoutFavorites(Side);
+  FFavoritePopup[Side].BringToFront;
+  FFavoritePopup[Side].Visible := True;
 end;
 
 procedure TFreePDF64_Form.FavLinksClick(Sender: TObject);
 begin
-  FavLbR.Visible := False;
-  if FavLbL.Visible then
-    FavLbL.Visible := False
-  else if FavLbL.Items.Count > 0 then
-  begin
-    LayoutFavorites(FavLbL, LMDShellList1, CurrentPPI);
-    FavLbL.Visible := True;
-  end;
+  ToggleFavoritePopup(1);
 end;
 
 procedure TFreePDF64_Form.FavRechtsClick(Sender: TObject);
 begin
-  FavLbL.Visible := False;
-  if FavLbR.Visible then
-    FavLbR.Visible := False
-  else if FavLbR.Items.Count > 0 then
-  begin
-    LayoutFavorites(FavLbR, LMDShellList2, CurrentPPI);
-    FavLbR.Visible := True;
-  end;
+  ToggleFavoritePopup(2);
 end;
 
-// Dialog direkt am Plus-Symbol des jeweiligen Dateifensters öffnen.
+// Dialog direkt am Sternsymbol des jeweiligen Dateifensters öffnen.
 procedure PositionFavoriteDialog(ADialog: TForm; AButton: TSpeedButton);
 var
   P, Above: TPoint;
@@ -8935,7 +9113,7 @@ begin
   Above := AButton.Parent.ClientToScreen(Point(AButton.Left, AButton.Top));
   Work := Screen.MonitorFromPoint(P).WorkareaRect;
 
-  // Rechte Dialogkante am Plus-Symbol; bei Platzmangel nach oben ausweichen.
+  // Rechte Dialogkante am Sternsymbol; bei Platzmangel nach oben ausweichen.
   X := Max(Work.Left, Min(P.X - ADialog.Width, Work.Right - ADialog.Width));
   Y := P.Y + Gap;
   if (Y + ADialog.Height > Work.Bottom) and
@@ -8946,19 +9124,19 @@ begin
 end;
 
 // Favoriten hinzufügen links
-procedure TFreePDF64_Form.FavSpLClick(Sender: TObject);
+procedure TFreePDF64_Form.AddFavoriteLClick(Sender: TObject);
 begin
   FavClose;
-  PositionFavoriteDialog(Favoriten_Form, FavSpL);
+  PositionFavoriteDialog(Favoriten_Form, FavLinks);
   Favoriten_Form.ShowModal;
   Favoritenspeichern1.Click;
 end;
 
 // Favoriten hinzufügen rechts
-procedure TFreePDF64_Form.FavSpRClick(Sender: TObject);
+procedure TFreePDF64_Form.AddFavoriteRClick(Sender: TObject);
 begin
   FavClose;
-  PositionFavoriteDialog(Favoriten2_Form, FavSpR);
+  PositionFavoriteDialog(Favoriten2_Form, FavRechts);
   Favoriten2_Form.ShowModal;
   Favoritenspeichern1.Click;
 end;
@@ -9704,7 +9882,7 @@ begin
     SB_Left;
     Quelllabel.Hint := P;
     Quelllabel.Caption := 'Quelle - ' + MinimizeName(P + '*.*', Canvas,
-      Max(1, Quelllabel.Width - (FavSpL.Width + FavLinks.Width +
+      Max(1, Quelllabel.Width - (FavLinks.Width +
       QuellBtn.Width + ComboBoxL.Width)));
   end
   else if V = FZipViews[2] then
@@ -9712,7 +9890,7 @@ begin
     SB_Right;
     Ziellabel.Hint := P;
     Ziellabel.Caption := 'Ziel - ' + MinimizeName(P + '*.*', Canvas,
-      Max(1, Ziellabel.Width - (FavSpR.Width + FavRechts.Width +
+      Max(1, Ziellabel.Width - (FavRechts.Width +
       ZielBtn.Width + ComboBoxR.Width)));
   end;
 end;
@@ -11651,6 +11829,7 @@ var
   ParentGuid: TGUID;
   PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
 begin
+  InitFavoritePopups;
   Anleitung1.Caption := 'Funktionsübersicht';
   FreePDFHowTo1.ShortCut := 0;
   Anleitung1.ShortCut := Vcl.Menus.ShortCut(VK_F1, []);
@@ -12035,7 +12214,11 @@ begin
   // Anzeige der Arbeitsspeicherbelegung anpassen
   StatusBarAnpassen;
   if FormLoaded then
+  begin
+    if FavoritePopupVisible(1) then LayoutFavorites(1);
+    if FavoritePopupVisible(2) then LayoutFavorites(2);
     PostMessage(Handle, WM_APP + 173, 0, 0);
+  end;
 end;
 
 procedure TFreePDF64_Form.HilfezudenEinstellungen1Click(Sender: TObject);
@@ -15565,7 +15748,7 @@ begin
       s2 := LMDShellFolder1.ActiveFolder.PathName;
     Quelllabel.Caption := 'Quelle - ' +
       MinimizeName(IncludeTrailingBackslash(s2) + '*.*', Canvas,
-        Quelllabel.Width - (FavSpL.Width + FavLinks.Width +
+        Quelllabel.Width - (FavLinks.Width +
         QuellBtn.Width + ComboBoxL.Width));
 
     // Ziel-Label
@@ -15575,7 +15758,7 @@ begin
       s2 := LMDShellFolder2.ActiveFolder.PathName;
     Ziellabel.Caption := 'Ziel - ' +
       MinimizeName(IncludeTrailingBackslash(s2) + '*.*', Canvas,
-        Ziellabel.Width - (FavSpR.Width + FavRechts.Width +
+        Ziellabel.Width - (FavRechts.Width +
         ZielBtn.Width + ComboBoxR.Width));
 
     Gitternetzlinien1.Checked := LMDShellList1.GridLines;
@@ -15915,8 +16098,7 @@ begin
         IncludeTrailingBackslash(s) + '*.*',
         Canvas,
         Quelllabel.Width -
-          (FavSpL.Width +
-           FavLinks.Width +
+          (FavLinks.Width +
            QuellBtn.Width +
            ComboBoxL.Width)
       );
@@ -16115,8 +16297,7 @@ begin
         IncludeTrailingBackslash(s) + '*.*',
         Canvas,
         Ziellabel.Width -
-          (FavSpR.Width +
-           FavRechts.Width +
+          (FavRechts.Width +
            ZielBtn.Width +
            ComboBoxR.Width)
       );
@@ -17594,24 +17775,24 @@ procedure TFreePDF64_Form.MarkEntfClick(Sender: TObject);
 var
   I: Integer;
 begin
-  if FavLbL.Visible then
+  if FavoritePopupVisible(1) then
   begin
     for I := FavLbL.Items.Count - 1 downto 0 do
       if FavLbL.Selected[I] then
       begin
         FavLbL.Items.Delete(I);
         ListBoxL.Items.Delete(I);
-        FavLbL.Visible := False;
+        HideFavoritePopup(1);
       end
   end
-  else if FavLbR.Visible then
+  else if FavoritePopupVisible(2) then
   begin
     for I := FavLbR.Items.Count - 1 downto 0 do
       if FavLbR.Selected[I] then
       begin
         FavLbR.Items.Delete(I);
         ListBoxR.Items.Delete(I);
-        FavLbR.Visible := False;
+        HideFavoritePopup(2);
       end;
   end;
   Favoritenspeichern1.Click;
@@ -17622,25 +17803,25 @@ var
   I: Integer;
   Msg: String;
 begin
-  Msg := 'Soll die komplette Schnellzugriffsliste wirklich gelöscht werden?';
+  Msg := 'Soll die komplette Favoritenliste wirklich gelöscht werden?';
   if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
   begin
-    if FavLbL.Visible then
+    if FavoritePopupVisible(1) then
     begin
       for I := ListBoxL.Items.Count - 1 downto 0 do
       begin
         FavLbL.Items.Delete(I);
         ListBoxL.Items.Delete(I);
-        FavLbL.Visible := False;
+        HideFavoritePopup(1);
       end;
     end
-    else if FavLbR.Visible then
+    else if FavoritePopupVisible(2) then
     begin
       for I := ListBoxR.Items.Count - 1 downto 0 do
       begin
         FavLbR.Items.Delete(I);
         ListBoxR.Items.Delete(I);
-        FavLbR.Visible := False;
+        HideFavoritePopup(2);
       end;
     end;
   end;
@@ -19290,8 +19471,8 @@ procedure TFreePDF64_Form.PanelLResize(Sender: TObject);
 begin
   if FormLoaded and Assigned(FZipViews[1]) then
     ZipPathChanged(FZipViews[1]);
-  if FormLoaded and Assigned(FavLbL) and FavLbL.Visible then
-    LayoutFavorites(FavLbL, LMDShellList1, CurrentPPI);
+  if FormLoaded and FavoritePopupVisible(1) then
+    LayoutFavorites(1);
   if FormLoaded then
     PostMessage(Handle, WM_APP + 173, 0, 0);
 end;
@@ -19300,8 +19481,8 @@ procedure TFreePDF64_Form.PanelRResize(Sender: TObject);
 begin
   if FormLoaded and Assigned(FZipViews[2]) then
     ZipPathChanged(FZipViews[2]);
-  if FormLoaded and Assigned(FavLbR) and FavLbR.Visible then
-    LayoutFavorites(FavLbR, LMDShellList2, CurrentPPI);
+  if FormLoaded and FavoritePopupVisible(2) then
+    LayoutFavorites(2);
   if FormLoaded then
     PostMessage(Handle, WM_APP + 173, 0, 0);
 end;

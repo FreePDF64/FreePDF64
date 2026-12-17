@@ -80,23 +80,125 @@ begin
     '24: Automatische Überwachung eingehender Dateien mit sofortiger Erstellung.' + #10 +
     'Weitere Informationen: Hilfe – FreePDF64-HowTo.');
   FChapters.Add('Dateifenster und Navigation');
-  FContent.Add('@Navigation' + #10 + 'Tab|Zwischen den Dateifenstern wechseln.' + #10 + 'Rücktaste|Eine Verzeichnisebene nach oben wechseln.' + #10 + 'Alt+F1 / Alt+F2|Laufwerk links bzw. rechts auswählen.' + #10 + 'Doppelklick|Datei oder Verzeichnis öffnen; die Erstellungsoptionen beachten.' + #10 + '@Dateien markieren' + #10 + 'Strg+A|Alle Einträge markieren.' + #10 + 'Strg+Klick|Rote Markierung umschalten.' + #10 + 'Umschalt+Klick|Einen Bereich markieren.' + #10 + 'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 + '@Dateiattribute' + #10 + 'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.');
+  FContent.Add('@Navigation' + #10 +
+    'Tab|Zwischen den Dateifenstern wechseln.' + #10 +
+    'Rücktaste|Eine Verzeichnisebene nach oben wechseln.' + #10 +
+    'Alt+F1 / Alt+F2|Laufwerk links bzw. rechts auswählen.' + #10 +
+    'Doppelklick|Datei oder Verzeichnis öffnen; die Erstellungsoptionen beachten.' + #10 +
+    '@Dateien markieren' + #10 +
+    'Strg+A|Alle Einträge markieren.' + #10 +
+    'Strg+Klick|Rote Markierung umschalten.' + #10 +
+    'Umschalt+Klick|Einen Bereich markieren.' + #10 +
+    'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
+    '@Favoriten' + #10 +
+    'Lesezeichen-Symbol|Favoritenliste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
+    'Klick|Zum ausgewählten Favoritenverzeichnis wechseln.' + #10 +
+    'Hinzufügen zu Favoriten|Das aktuelle Verzeichnis über den Eintrag am unteren Listenende speichern, auch bei leerer Liste.' + #10 +
+    'Rechtsklick|Markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
+    'Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
+    'Mauszeiger|Favoriten hervorheben, ohne die Listenposition zu verschieben. Bei Bedarf mit dem Mausrad oder der Scrollleiste blättern.' + #10 +
+    'Der Eintrag Hinzufügen zu Favoriten ist durch eine Trennlinie abgesetzt und bleibt am unteren Ende auch beim Scrollen sichtbar.' + #10 +
+    'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
+    '@Dateiattribute' + #10 +
+    'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.');
   FChapters.Add('Registerkarten');
-  FContent.Add('@Registerkarten öffnen und schließen' + #10 + 'Strg+T|Neue Registerkarte.' + #10 + 'Doppelklick|Auf die freie Fläche hinter den Registerkarten klicken, um eine neue Registerkarte zu öffnen (nicht in ZIP-Ansicht).' + #10 + 'Strg+Klick|Auf einen Laufwerksbuchstaben klicken, um dessen Stammverzeichnis in einer neuen Registerkarte des betreffenden Dateifensters zu öffnen (nicht in ZIP-Ansicht).' + #10 + 'Strg+W|Aktive Registerkarte schließen.' + #10 + 'Doppelklick|Angeklickte Registerkarte schließen (nicht bei gesperrten Tabs oder in ZIP-Ansichten).' + #10 + 'Strg+Tab|Nächste Registerkarte.' + #10 + 'Strg+Umschalt+Tab|Vorherige Registerkarte.' + #10 + '@Darstellung und Navigation' + #10 + 'Beide Dateifenster besitzen eigene Registerkartenleisten. Normale Registerkarten zeigen das Laufwerkssymbol und den Laufwerksbuchstaben mit dem letzten Verzeichnisnamen (z. B. C:PDF). Im Stammverzeichnis steht nur der Laufwerksbuchstabe (z. B. C:).' + #10 + 'Die aktive Registerkarte ist hellblau hervorgehoben. Sind nicht alle Registerkarten sichtbar, erscheinen Navigationspfeile: Blau bedeutet, dass weitere Registerkarten in dieser Richtung vorhanden sind; Hellgrau kennzeichnet das Ende.' + #10 + 'Rechtsklick|Auf die freie Fläche der Registerkartenleiste klicken, um sofort alle Registerkarten des betreffenden Dateifensters anzuzeigen. Auf einer Registerkarte ist die Liste über das Kontextmenü erreichbar.' + #10 + 'Bei einem programmgesteuerten Neustart mit Administratorrechten werden die geöffneten Registerkarten wiederhergestellt.' + #10 + '@Registerkarten verwalten' + #10 + 'Rechtsklick|Kontextmenü zum Öffnen, Duplizieren, Umbenennen und Schließen. Alle Tabs schließen lässt die aktive und alle gesperrten Registerkarten geöffnet. Ein leerer individueller Name stellt den Verzeichnisnamen wieder her. Eigene Namen werden über Alle Einstellungen speichern gesichert.' + #10 + 'Registerkarten lassen sich innerhalb derselben Leiste mit gedrückter linker Maustaste umsortieren.' + #10 + 'Über das Kontextmenü kann eine Registerkarte ins andere Dateifenster verschoben werden. Die letzte Registerkarte bleibt erhalten. In ZIP-Ansichten ist das Verschieben nicht verfügbar.' + #10 + 'Registerkarte sperren oder entsperren: Gesperrte Tabs tragen ein Sternchen (*) vor dem Namen, bleiben beim Schließen erhalten und öffnen bei Verzeichniswechsel einen neuen Tab. Der Sperrzustand wird über Alle Einstellungen speichern gesichert.' + #10 + 'Der Mauszeiger über einer Registerkarte zeigt den vollständigen Pfad. Beim Wechsel normaler Registerkarten werden Cursorposition, sichtbarer Listenbereich, Sortierung und rote Markierungen innerhalb der Sitzung gespeichert. ZIP-Archive können ebenfalls in Registerkarten geöffnet und beim Wechsel erneut angezeigt werden.');
+  FContent.Add('@Registerkarten öffnen und schließen' + #10 +
+    'Strg+T|Neue Registerkarte.' + #10 +
+    'Doppelklick|Auf die freie Fläche hinter den Registerkarten klicken, um eine neue Registerkarte zu öffnen (nicht in ZIP-Ansicht).' + #10 +
+    'Strg+Klick|Auf einen Laufwerksbuchstaben klicken, um dessen Stammverzeichnis in einer neuen Registerkarte des betreffenden Dateifensters zu öffnen (nicht in ZIP-Ansicht).' + #10 +
+    'Strg+W|Aktive Registerkarte schließen.' + #10 +
+    'Doppelklick|Angeklickte Registerkarte schließen (nicht bei gesperrten Tabs oder in ZIP-Ansichten).' + #10 +
+    'Strg+Tab|Nächste Registerkarte.' + #10 +
+    'Strg+Umschalt+Tab|Vorherige Registerkarte.' + #10 +
+    '@Darstellung und Navigation' + #10 +
+    'Beide Dateifenster besitzen eigene Registerkartenleisten. Normale Registerkarten zeigen das Laufwerkssymbol und den Laufwerksbuchstaben mit dem letzten Verzeichnisnamen (z. B. C:PDF). Im Stammverzeichnis steht nur der Laufwerksbuchstabe (z. B. C:).' + #10 +
+    'Die aktive Registerkarte ist hellblau hervorgehoben. Sind nicht alle Registerkarten sichtbar, erscheinen Navigationspfeile: Blau bedeutet, dass weitere Registerkarten in dieser Richtung vorhanden sind; Hellgrau kennzeichnet das Ende.' + #10 +
+    'Rechtsklick|Auf die freie Fläche der Registerkartenleiste klicken, um sofort alle Registerkarten des betreffenden Dateifensters anzuzeigen. Auf einer Registerkarte ist die Liste über das Kontextmenü erreichbar.' + #10 +
+    'Bei einem programmgesteuerten Neustart mit Administratorrechten werden die geöffneten Registerkarten wiederhergestellt.' + #10 +
+    '@Registerkarten verwalten' + #10 +
+    'Rechtsklick|Kontextmenü zum Öffnen, Duplizieren, Umbenennen und Schließen. Alle Tabs schließen lässt die aktive und alle gesperrten Registerkarten geöffnet. Ein leerer individueller Name stellt den Verzeichnisnamen wieder her. Eigene Namen werden über Alle Einstellungen speichern gesichert.' + #10 +
+    'Registerkarten lassen sich innerhalb derselben Leiste mit gedrückter linker Maustaste umsortieren.' + #10 +
+    'Über das Kontextmenü kann eine Registerkarte ins andere Dateifenster verschoben werden. Die letzte Registerkarte bleibt erhalten. In ZIP-Ansichten ist das Verschieben nicht verfügbar.' + #10 +
+    'Registerkarte sperren oder entsperren: Gesperrte Tabs tragen ein Sternchen (*) vor dem Namen, bleiben beim Schließen erhalten und öffnen bei Verzeichniswechsel einen neuen Tab. Der Sperrzustand wird über Alle Einstellungen speichern gesichert.' + #10 +
+    'Der Mauszeiger über einer Registerkarte zeigt den vollständigen Pfad. Beim Wechsel normaler Registerkarten werden Cursorposition, sichtbarer Listenbereich, Sortierung und rote Markierungen innerhalb der Sitzung gespeichert. ZIP-Archive können ebenfalls in Registerkarten geöffnet und beim Wechsel erneut angezeigt werden.');
   FChapters.Add('Dateioperationen');
-  FContent.Add('@Dateien öffnen und umbenennen' + #10 + 'F2|Umbenennen.' + #10 + 'F3|PS/PDF/Bilder sowie Textdateien anzeigen.' + #10 + 'F4|Im Editor öffnen.' + #10 + '@Dateien und Ordner verwalten' + #10 + 'F5|Kopieren.' + #10 + 'F6|Bewegen.' + #10 + 'F7|Neuer Ordner.' + #10 + 'F8 / Entf|Löschen.' + #10 + 'Umschalt+Entf|Endgültig löschen.' + #10 + '@Weitere Befehle' + #10 + 'F9|Datei- oder Ordnerinformationen.');
+  FContent.Add('@Dateien öffnen und umbenennen' + #10 +
+    'F2|Umbenennen.' + #10 +
+    'F3|PS/PDF/Bilder sowie Textdateien anzeigen.' + #10 +
+    'F4|Im Editor öffnen.' + #10 +
+    '@Dateien und Ordner verwalten' + #10 +
+    'F5|Kopieren.' + #10 +
+    'F6|Bewegen.' + #10 +
+    'F7|Neuer Ordner.' + #10 +
+    'F8 / Entf|Löschen.' + #10 +
+    'Umschalt+Entf|Endgültig löschen.' + #10 +
+    '@Weitere Befehle' + #10 +
+    'F9|Datei- oder Ordnerinformationen.');
   FChapters.Add('ZIP-Archive');
-  FContent.Add('Alt+F5|Packen.' + #10 + 'Alt+F9|Entpacken.' + #10 + 'Enter|ZIP-Eintrag öffnen.' + #10 + 'F3 / F4|Vorschau bzw. Editor.' + #10 + 'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 + 'Strg+A|Archiveinträge markieren.' + #10 + 'F7|Neuen Ordner im Archiv erstellen.' + #10 + 'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen.' + #10 + 'Rücktaste|Eine Ebene nach oben wechseln.');
+  FContent.Add('Alt+F5|Packen.' + #10 +
+    'Alt+F9|Entpacken.' + #10 +
+    'Enter|ZIP-Eintrag öffnen.' + #10 +
+    'F3 / F4|Vorschau bzw. Editor.' + #10 +
+    'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 +
+    'Strg+A|Archiveinträge markieren.' + #10 +
+    'F7|Neuen Ordner im Archiv erstellen.' + #10 +
+    'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen.' + #10 +
+    'Rücktaste|Eine Ebene nach oben wechseln.');
   FChapters.Add('Suche');
-  FContent.Add('@Funktionsübersicht' + #10 + 'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 + 'F3 / Umschalt+F3|Nächste bzw. vorherige Fundstelle.' + #10 + '@Suchfenster' + #10 + 'Strg+F / Alt+F7|Suchfenster öffnen (Strg+F außerhalb des Memo-Felds).' + #10 + 'Zwischentreffer werden während der Suche gebündelt dargestellt; bei großen Ergebnismengen erscheint ein Wartehinweis zur Aufbereitung.' + #10 + '@Schnellsuche in der Dateiliste' + #10 + 'Strg+Umschalt+F|Schnellsuche in der Dateiliste.' + #10 + 'F3|Nächster Treffer bei aktiver Schnellsuche.' + #10 + 'Umschalt+F3|Vorheriger Treffer bei aktiver Schnellsuche.' + #10 + 'Esc|Schnellsuche schließen.' + #10 + '@Textsuche im Ausgabebereich (Memo)' + #10 + 'Das Suchfeld ist dauerhaft oberhalb des Memo-Felds sichtbar und erhält beim Öffnen einer Textvorschau automatisch den Fokus. Strg+F bei Fokus im Memo setzt den Fokus ins Suchfeld.' + #10 + 'Enter / F3|Nächster Treffer; bei Bedarf automatisch ins Sichtfeld scrollen.' + #10 + 'Umschalt+F3|Vorheriger Treffer.' + #10 + 'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 + 'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 + 'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 + '@Dateioperationen im Suchfenster' + #10 + 'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 + 'F5|Kopieren.' + #10 + 'F6|Bewegen.' + #10 + 'F8 / Entf|Löschen.' + #10 + 'Bei ZIP-Treffern zusätzlich F4 und F9.');
+  FContent.Add('@Funktionsübersicht' + #10 +
+    'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 +
+    'F3 / Umschalt+F3|Nächste bzw. vorherige Fundstelle.' + #10 +
+    '@Suchfenster' + #10 +
+    'Strg+F / Alt+F7|Suchfenster öffnen (Strg+F außerhalb des Memo-Felds).' + #10 +
+    'Zwischentreffer werden während der Suche gebündelt dargestellt; bei großen Ergebnismengen erscheint ein Wartehinweis zur Aufbereitung.' + #10 +
+    '@Schnellsuche in der Dateiliste' + #10 +
+    'Strg+Umschalt+F|Schnellsuche in der Dateiliste.' + #10 +
+    'F3|Nächster Treffer bei aktiver Schnellsuche.' + #10 +
+    'Umschalt+F3|Vorheriger Treffer bei aktiver Schnellsuche.' + #10 +
+    'Esc|Schnellsuche schließen.' + #10 +
+    '@Textsuche im Ausgabebereich (Memo)' + #10 +
+    'Das Suchfeld ist dauerhaft oberhalb des Memo-Felds sichtbar und erhält beim Öffnen einer Textvorschau automatisch den Fokus. Strg+F bei Fokus im Memo setzt den Fokus ins Suchfeld.' + #10 +
+    'Enter / F3|Nächster Treffer; bei Bedarf automatisch ins Sichtfeld scrollen.' + #10 +
+    'Umschalt+F3|Vorheriger Treffer.' + #10 +
+    'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
+    'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
+    'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
+    '@Dateioperationen im Suchfenster' + #10 +
+    'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 +
+    'F5|Kopieren.' + #10 +
+    'F6|Bewegen.' + #10 +
+    'F8 / Entf|Löschen.' + #10 +
+    'Bei ZIP-Treffern zusätzlich F4 und F9.');
   FChapters.Add('PDF-Erstellung');
-  FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 + 'Über den FreePDF64-Postscript-Drucker aus Windows-Anwendungen drucken.' + #10 + 'PDF/A-1b bis PDF/A-3b und PDF/X-3 bzw. PDF/X-4a erstellen. Metadaten, Distiller-Parameter, Auflösung und TIFF-Format einstellen.' + #10 + 'Seiten entnehmen, PS/PDF-Dateien vorne oder hinten anfügen, schnelle Webanzeige und Komprimierung nutzen.');
+  FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 +
+    'Über den FreePDF64-Postscript-Drucker aus Windows-Anwendungen drucken.' + #10 +
+    'PDF/A-1b bis PDF/A-3b und PDF/X-3 bzw. PDF/X-4a erstellen. Metadaten, Distiller-Parameter, Auflösung und TIFF-Format einstellen.' + #10 +
+    'Seiten entnehmen, PS/PDF-Dateien vorne oder hinten anfügen, schnelle Webanzeige und Komprimierung nutzen.');
   FChapters.Add('PDF-Werkzeuge');
-  FContent.Add('Alt+V|PS/PDF zusammenfügen.' + #10 + 'Alt+W|Wasserzeichen oder Stempel einfügen.' + #10 + 'Strg+X|PDF-Anlagen anzeigen und extrahieren.' + #10 + 'Alt+B|PDF-Bilder extrahieren.' + #10 + 'Strg+H|PDF zu HTML.' + #10 + 'Alt+P|PDF-Passwortschutz entfernen.' + #10 + 'Weitere Werkzeuge: Schriftarten auflisten, PDF komprimieren, PDF-Prüfbericht erstellen, Anlagen hinzufügen und PDF verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).');
+  FContent.Add('Alt+V|PS/PDF zusammenfügen.' + #10 +
+    'Alt+W|Wasserzeichen oder Stempel einfügen.' + #10 +
+    'Strg+X|PDF-Anlagen anzeigen und extrahieren.' + #10 +
+    'Alt+B|PDF-Bilder extrahieren.' + #10 +
+    'Strg+H|PDF zu HTML.' + #10 +
+    'Alt+P|PDF-Passwortschutz entfernen.' + #10 +
+    'Weitere Werkzeuge: Schriftarten auflisten, PDF komprimieren, PDF-Prüfbericht erstellen, Anlagen hinzufügen und PDF verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).');
   FChapters.Add('Einstellungen und Ausgabe');
-  FContent.Add('Strg+E|Einstellungen öffnen.' + #10 + 'Strg+L|Logdatei ansehen.' + #10 + 'Strg+P|PortMonitor.log ansehen.' + #10 + 'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 + 'Strg+I|FreePDF64.ini bearbeiten.' + #10 + 'Strg+Z|Zielverzeichnis im Explorer öffnen.' + #10 + 'Alle Einstellungen speichern: Startverzeichnisse, Registerkarten und Zustand des unteren Ausgabebereichs sichern.' + #10 + 'Die Pfeilschaltfläche klappt den Ausgabebereich ein oder aus. Bei ausgeklapptem Ausgabebereich ist die Memo-Suchleiste immer sichtbar. Die automatische Überwachung kann eingehende Dateien verarbeiten.' + #10 + 'Beim Wiederherstellen aus der Taskleiste sowie beim ersten Aufruf aus dem Infobereich (Tray) wird das Hauptfenster vor der Anzeige fertig gezeichnet.');
+  FContent.Add('Strg+E|Einstellungen öffnen.' + #10 +
+    'Strg+L|Logdatei ansehen.' + #10 +
+    'Strg+P|PortMonitor.log ansehen.' + #10 +
+    'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 +
+    'Strg+I|FreePDF64.ini bearbeiten.' + #10 +
+    'Strg+Z|Zielverzeichnis im Explorer öffnen.' + #10 +
+    'Alle Einstellungen speichern: Startverzeichnisse, Registerkarten und Zustand des unteren Ausgabebereichs sichern.' + #10 +
+    'Die Pfeilschaltfläche klappt den Ausgabebereich ein oder aus. Bei ausgeklapptem Ausgabebereich ist die Memo-Suchleiste immer sichtbar. Die automatische Überwachung kann eingehende Dateien verarbeiten.' + #10 +
+    'Beim Wiederherstellen aus der Taskleiste sowie beim ersten Aufruf aus dem Infobereich (Tray) wird das Hauptfenster vor der Anzeige fertig gezeichnet.');
   FChapters.Add('Weitere Befehle');
-  FContent.Add('Strg+N|Netzwerkverbindungen.' + #10 + 'Strg+S|Statusinformationen. Die Systemsteuerung ist über das Menü erreichbar.' + #10 + 'Strg+T|Neue Registerkarte.' + #10 + 'F1|Funktionsübersicht öffnen (auch in ZIP-Ansichten).' + #10 + 'Alt+S|Beenden.' + #10 + 'Weitere Menüfunktionen: Drucker, Netzlaufwerke, Papierkorb, externer Editor und Kommandozeile.');
+  FContent.Add('Strg+N|Netzwerkverbindungen.' + #10 +
+    'Strg+S|Statusinformationen. Die Systemsteuerung ist über das Menü erreichbar.' + #10 +
+    'Strg+T|Neue Registerkarte.' + #10 +
+    'F1|Funktionsübersicht öffnen (auch in ZIP-Ansichten).' + #10 +
+    'Alt+S|Beenden.' + #10 +
+    'Weitere Menüfunktionen: Drucker, Netzlaufwerke, Papierkorb, externer Editor und Kommandozeile.');
   Bar := TPanel.Create(Self); Bar.Parent := Self; Bar.Align := alTop;
   Bar.Height := MulDiv(28, CurrentPPI, 96); Bar.BevelOuter := bvNone;
   Bar.ParentBackground := False; Bar.Color := RGB(231, 235, 240);
