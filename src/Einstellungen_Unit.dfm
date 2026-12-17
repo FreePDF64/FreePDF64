@@ -4,7 +4,7 @@ object Einstellungen_Form: TEinstellungen_Form
   BorderIcons = [biSystemMenu]
   BorderStyle = bsSingle
   Caption = 'Einstellungen f'#252'r '#220'berwachung und manuelle Erstellung'
-  ClientHeight = 702
+  ClientHeight = 612
   ClientWidth = 954
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
@@ -42,7 +42,7 @@ object Einstellungen_Form: TEinstellungen_Form
   end
   object Label2: TLabel
     Left = 14
-    Top = 188
+    Top = 98
     Width = 217
     Height = 20
     Hint = 'Homepage von Notepad++ aufrufen'
@@ -82,51 +82,9 @@ object Einstellungen_Form: TEinstellungen_Form
     ShowHint = True
     OnClick = Label3Click
   end
-  object Label6: TLabel
-    Left = 14
-    Top = 68
-    Width = 243
-    Height = 20
-    Hint = 'Homepage von PDFtk aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = 'PDFtk (Kommandozeilenprogramm):'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    OnClick = Label6Click
-  end
-  object Label7: TLabel
-    Left = 14
-    Top = 98
-    Width = 236
-    Height = 20
-    Hint = 'Homepage der Xpdf-Tools aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = 'Xpdf-Tools (Verzeichnis ausw'#228'hlen):'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    OnClick = Label7Click
-  end
   object HintLabel: TLabel
     Left = 278
-    Top = 618
+    Top = 528
     Width = 188
     Height = 34
     Hint = 
@@ -146,30 +104,9 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
   end
-  object ImageMagick: TLabel
-    Left = 14
-    Top = 128
-    Width = 253
-    Height = 20
-    Hint = 'Homepage von ImageMagick aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = 'ImageMagick (Verzeichnis ausw'#228'hlen):'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    OnClick = ImageMagickClick
-  end
   object Label8: TLabel
     Left = 840
-    Top = 448
+    Top = 358
     Width = 27
     Height = 20
     Margins.Left = 4
@@ -180,7 +117,7 @@ object Einstellungen_Form: TEinstellungen_Form
   end
   object Label9: TLabel
     Left = 830
-    Top = 409
+    Top = 319
     Width = 37
     Height = 20
     Margins.Left = 4
@@ -191,7 +128,7 @@ object Einstellungen_Form: TEinstellungen_Form
   end
   object ExifTool: TLabel
     Left = 14
-    Top = 158
+    Top = 68
     Width = 216
     Height = 20
     Hint = 'Homepage von ExifTool aufrufen'
@@ -251,7 +188,7 @@ object Einstellungen_Form: TEinstellungen_Form
   end
   object Edit2: TEdit
     Left = 278
-    Top = 185
+    Top = 95
     Width = 622
     Height = 28
     Margins.Left = 4
@@ -264,11 +201,11 @@ object Einstellungen_Form: TEinstellungen_Form
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
-    TabOrder = 12
+    TabOrder = 6
   end
   object Button2: TButton
     Left = 911
-    Top = 185
+    Top = 95
     Width = 31
     Height = 28
     Hint = 'Pfad zum Editor'
@@ -285,12 +222,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 13
+    TabOrder = 7
     OnClick = Button2Click
   end
   object DistParam: TRadioGroup
     Left = 481
-    Top = 225
+    Top = 135
     Width = 222
     Height = 155
     Margins.Left = 4
@@ -313,12 +250,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = False
-    TabOrder = 17
+    TabOrder = 11
     TabStop = True
   end
   object SchriftParams: TRadioGroup
     Left = 278
-    Top = 360
+    Top = 270
     Width = 188
     Height = 213
     Margins.Left = 4
@@ -340,12 +277,12 @@ object Einstellungen_Form: TEinstellungen_Form
       '600 dpi'
       '720 dpi')
     ParentFont = False
-    TabOrder = 16
+    TabOrder = 10
     TabStop = True
   end
   object PDFLevel: TRadioGroup
     Left = 278
-    Top = 225
+    Top = 135
     Width = 188
     Height = 126
     Margins.Left = 4
@@ -365,12 +302,12 @@ object Einstellungen_Form: TEinstellungen_Form
       'Acrobat 7 (PDF 1.6)'
       'Acrobat 8 (PDF 1.7)')
     ParentFont = False
-    TabOrder = 15
+    TabOrder = 9
     TabStop = True
   end
   object OKBitBtn1: TBitBtn
     Left = 278
-    Top = 649
+    Top = 559
     Width = 163
     Height = 44
     Margins.Left = 4
@@ -485,12 +422,12 @@ object Einstellungen_Form: TEinstellungen_Form
       0000000000000000000000000000000000000000000000000000}
     ModalResult = 1
     ParentFont = False
-    TabOrder = 33
+    TabOrder = 27
     OnClick = OKBitBtn1Click
   end
   object AuswahlRG: TRadioGroup
     Left = 14
-    Top = 225
+    Top = 135
     Width = 249
     Height = 408
     Margins.Left = 4
@@ -522,13 +459,13 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = False
-    TabOrder = 14
+    TabOrder = 8
     TabStop = True
     OnClick = AuswahlRGClick
   end
   object AusgabeRG: TGroupBox
     Left = 481
-    Top = 389
+    Top = 299
     Width = 222
     Height = 70
     Margins.Left = 4
@@ -542,7 +479,7 @@ object Einstellungen_Form: TEinstellungen_Form
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
-    TabOrder = 18
+    TabOrder = 12
     object Label4: TLabel
       Left = 8
       Top = 30
@@ -603,7 +540,7 @@ object Einstellungen_Form: TEinstellungen_Form
   end
   object AnzeigenCB: TCheckBox
     Left = 720
-    Top = 491
+    Top = 401
     Width = 220
     Height = 26
     Hint = 
@@ -624,11 +561,11 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 24
+    TabOrder = 18
   end
   object EncryptBt: TBitBtn
     Left = 278
-    Top = 590
+    Top = 500
     Width = 188
     Height = 43
     Hint = 'PDF-Dateien verschl'#252'sseln mit 128-Bit RC4/AES oder 256-Bit AES'
@@ -649,12 +586,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 29
+    TabOrder = 23
     OnClick = EncryptBtClick
   end
   object AutoRP: TRadioGroup
     Left = 720
-    Top = 225
+    Top = 135
     Width = 220
     Height = 105
     Hint = 
@@ -680,13 +617,13 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 19
+    TabOrder = 13
     WordWrap = True
     OnClick = AutoRPClick
   end
   object PDFMark: TBitBtn
     Left = 14
-    Top = 649
+    Top = 559
     Width = 249
     Height = 44
     Hint = 
@@ -709,12 +646,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 32
+    TabOrder = 26
     OnClick = PDFMarkClick
   end
   object CancelBitBtn1: TBitBtn
     Left = 459
-    Top = 649
+    Top = 559
     Width = 163
     Height = 44
     Margins.Left = 4
@@ -829,12 +766,12 @@ object Einstellungen_Form: TEinstellungen_Form
       0000000000000000000000000000000000000000000000000000}
     ModalResult = 2
     ParentFont = False
-    TabOrder = 34
+    TabOrder = 28
     OnClick = CancelBitBtn1Click
   end
   object SeitenBt: TBitBtn
     Left = 481
-    Top = 475
+    Top = 385
     Width = 222
     Height = 43
     Hint = 
@@ -857,12 +794,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 37
+    TabOrder = 31
     OnClick = SeitenBtClick
   end
   object PDFA: TRadioGroup
     Left = 720
-    Top = 369
+    Top = 279
     Width = 102
     Height = 114
     Margins.Left = 4
@@ -881,12 +818,12 @@ object Einstellungen_Form: TEinstellungen_Form
       'PDF/A-2b'
       'PDF/A-3b')
     ParentFont = False
-    TabOrder = 21
+    TabOrder = 15
     TabStop = True
   end
   object PDFA_CB: TCheckBox
     Left = 720
-    Top = 339
+    Top = 249
     Width = 74
     Height = 21
     Hint = 'PDF/A-1 bis PDF/A-3 ist ein Dateiformat zur Langzeitarchivierung'
@@ -897,12 +834,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Caption = 'PDF/A'
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 20
+    TabOrder = 14
     OnClick = PDFA_CBClick
   end
   object Info: TButton
     Left = 871
-    Top = 649
+    Top = 559
     Width = 69
     Height = 44
     Hint = 'Hilfe zu den Einstellungen'
@@ -918,12 +855,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentBiDiMode = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 36
+    TabOrder = 30
     OnClick = InfoClick
   end
   object FastCB: TCheckBox
     Left = 720
-    Top = 551
+    Top = 461
     Width = 220
     Height = 26
     Hint = 'PDF-Datei wird optimiert f'#252'r schnelle Webanzeige'
@@ -940,11 +877,11 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 26
+    TabOrder = 20
   end
   object UeberwachungBtn: TBitBtn
     Left = 637
-    Top = 649
+    Top = 559
     Width = 220
     Height = 44
     Hint = #220'berwachungseinstellungen'
@@ -963,7 +900,7 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 35
+    TabOrder = 29
     OnClick = UeberwachungBtnClick
   end
   object Edit4: TEdit
@@ -1005,48 +942,9 @@ object Einstellungen_Form: TEinstellungen_Form
     TabOrder = 3
     OnClick = Button1Click
   end
-  object Edit5: TEdit
-    Left = 278
-    Top = 65
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    TabOrder = 4
-  end
-  object Button4: TButton
-    Left = 911
-    Top = 65
-    Width = 31
-    Height = 28
-    Hint = 'Pfad zur Datei '#39'pdftk.exe'#39
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = '>>'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    TabOrder = 5
-    OnClick = Button4Click
-  end
   object PDF_Shrink: TCheckBox
     Left = 720
-    Top = 581
+    Top = 491
     Width = 220
     Height = 26
     Hint = 
@@ -1065,51 +963,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 27
+    TabOrder = 21
     OnClick = PDF_ShrinkClick
-  end
-  object Edit6: TEdit
-    Left = 278
-    Top = 95
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    TabOrder = 6
-  end
-  object Button5: TButton
-    Left = 911
-    Top = 95
-    Width = 31
-    Height = 28
-    Hint = 'Pfad zu den Xpdf-Tools'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = '>>'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    TabOrder = 7
-    OnClick = Button5Click
   end
   object Zusatz: TBitBtn
     Left = 573
-    Top = 590
+    Top = 500
     Width = 130
     Height = 43
     Hint = 
@@ -1122,12 +981,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Caption = 'Zeichenketten'
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 31
+    TabOrder = 25
     OnClick = ZusatzClick
   end
   object ZusatzAnAus: TCheckBox
     Left = 494
-    Top = 601
+    Top = 511
     Width = 72
     Height = 21
     Hint = 'Entfernung der Zeichenketten ein-/ausschalten'
@@ -1140,12 +999,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 30
+    TabOrder = 24
     OnClick = ZusatzAnAusClick
   end
   object SystemklangCB: TCheckBox
     Left = 720
-    Top = 521
+    Top = 431
     Width = 220
     Height = 26
     Hint = 'Ein Systemklang wird nach der Erstellung abgespielt'
@@ -1162,11 +1021,11 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 25
+    TabOrder = 19
   end
   object Dateianlage: TBitBtn
     Left = 481
-    Top = 530
+    Top = 440
     Width = 222
     Height = 43
     Hint = 
@@ -1179,12 +1038,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Caption = 'Datei vorne/hinten anf'#252'gen'
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 38
+    TabOrder = 32
     OnClick = DateianlageClick
   end
   object PDFX: TCheckBox
     Left = 830
-    Top = 338
+    Top = 248
     Width = 80
     Height = 23
     Hint = 'PDF/X-3 ist f'#252'r den Austausch digitaler Druckvorlagen'
@@ -1195,51 +1054,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Caption = 'PDF/X-3'
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 22
+    TabOrder = 16
     OnClick = PDFXClick
-  end
-  object Edit7: TEdit
-    Left = 278
-    Top = 125
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    TabOrder = 8
-  end
-  object Button6: TButton
-    Left = 911
-    Top = 125
-    Width = 31
-    Height = 28
-    Hint = 'Pfad zu den ImageMagick-Tools'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = '>>'
-    Font.Charset = ANSI_CHARSET
-    Font.Color = clWindowText
-    Font.Height = -15
-    Font.Name = 'Segoe UI'
-    Font.Style = []
-    ParentFont = False
-    ParentShowHint = False
-    ShowHint = True
-    TabOrder = 9
-    OnClick = Button6Click
   end
   object HeightSpin: TSpinEdit
     Left = 871
-    Top = 404
+    Top = 314
     Width = 47
     Height = 31
     Hint = 
@@ -1255,12 +1075,12 @@ object Einstellungen_Form: TEinstellungen_Form
     MinValue = 0
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 39
+    TabOrder = 33
     Value = 80
   end
   object SoundSpin: TSpinEdit
     Left = 871
-    Top = 443
+    Top = 353
     Width = 69
     Height = 31
     Hint = 
@@ -1276,12 +1096,12 @@ object Einstellungen_Form: TEinstellungen_Form
     MinValue = 0
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 41
+    TabOrder = 35
     Value = 40000
   end
   object PDF_Shrink2: TCheckBox
     Left = 720
-    Top = 611
+    Top = 521
     Width = 190
     Height = 26
     Hint = 'Komprimiert die PDF-Datei beim Erstellen nochmals mittels QPDF'
@@ -1298,12 +1118,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 28
+    TabOrder = 22
     OnClick = PDF_Shrink2Click
   end
   object Edit8: TEdit
     Left = 278
-    Top = 155
+    Top = 65
     Width = 622
     Height = 28
     Margins.Left = 4
@@ -1316,11 +1136,11 @@ object Einstellungen_Form: TEinstellungen_Form
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
-    TabOrder = 10
+    TabOrder = 4
   end
   object Button7: TButton
     Left = 911
-    Top = 155
+    Top = 65
     Width = 31
     Height = 28
     Hint = 'Pfad zu den ExifTool-Tools'
@@ -1337,12 +1157,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 11
+    TabOrder = 5
     OnClick = Button7Click
   end
   object FontCB: TCheckBox
     Left = 922
-    Top = 409
+    Top = 319
     Width = 18
     Height = 21
     Hint = 
@@ -1357,12 +1177,12 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 40
+    TabOrder = 34
     OnClick = FontCBClick
   end
   object PDFX4: TCheckBox
     Left = 830
-    Top = 364
+    Top = 274
     Width = 95
     Height = 23
     Hint = 
@@ -1375,12 +1195,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Caption = 'PDF/X-4a'
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 23
+    TabOrder = 17
     OnClick = PDFX4Click
   end
   object Shrink2CB: TCheckBox
     Left = 910
-    Top = 615
+    Top = 525
     Width = 18
     Height = 21
     Hint = 'Nur komprimierte Datei erzeugen (ohne K_ am Anfang)'
@@ -1393,7 +1213,7 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 42
+    TabOrder = 36
   end
   object LMDOpenDialog1: TLMDOpenDialog
     Filter = 

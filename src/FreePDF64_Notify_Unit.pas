@@ -355,6 +355,7 @@ var
   N: TNotification;
   PDFStartOK: Boolean;
 begin
+  if PDFImageConversionActive then Exit;
   { --------------------------------------------------------------- }
   { Timer für diesen Durchlauf ausschalten                          }
   { --------------------------------------------------------------- }
@@ -474,7 +475,13 @@ begin
   PDFStartOK := True;
 
   try
+    PDFImageCreationOK := False;
     FreePDF64_Form.PDF_Erstellung.Click;
+    if SameText(ExtractFileExt(DateiPfad), '.bmp') or
+       SameText(ExtractFileExt(DateiPfad), '.png') or
+       SameText(ExtractFileExt(DateiPfad), '.tif') or
+       SameText(ExtractFileExt(DateiPfad), '.tiff') then
+      PDFStartOK := PDFImageCreationOK;
   except
     on E: Exception do
     begin

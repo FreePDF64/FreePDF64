@@ -196,7 +196,7 @@ implementation
 
 {$R *.dfm}
 
-uses Winapi.Dwmapi, System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher;
+uses Winapi.Dwmapi, System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, FreePDF64_Notify_Unit, Einstellungen_Unit, Suche_Info_Unit, uPortableViewerLauncher, uFreePDFTextAnalysis;
 
 // Gemeinsamer Verlauf fuer alle drei Such-ComboBoxen.
 // Der zuletzt verwendete Wert steht oben; gleiche Werte erscheinen nur einmal.
@@ -2775,91 +2775,17 @@ begin
 
 end;
 
-// PDF-Text aus pdftotext.exe extrahieren und den Suchbegriff darin suchen.
-// Bei Nicht-PDF-Dateien bleibt die bisherige Byte-Suche erhalten.
-function SearchPdfTextWithPdftotext(const FileName, ForString: string;
+// PDF-Inhaltssuche direkt mit PDFium, auch für entpackte ZIP-Einträge.
+// Nicht lesbare oder kennwortgeschützte PDFs werden wie bisher übersprungen.
+function SearchPdfTextWithPDFium(const FileName, ForString: string;
   CaseSensitive: Boolean): Longint;
-var
-  ExePath, TempPath, TempFile, CommandLine: string;
-  StartupInfo: TStartupInfo;
-  ProcessInfo: TProcessInformation;
-  ExitCode: Cardinal;
-  PdfText, SearchFor: string;
-  Cmd: array[0..32767] of Char;
-  TempBuffer: array[0..MAX_PATH] of Char;
-  TempDirBuffer: array[0..MAX_PATH] of Char;
-  Created: Boolean;
 begin
   Result := -1;
-  ExePath := IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) +
-    'xpdf\bin64\pdftotext.exe';
-
-  if not FileExists(ExePath) then
-    Exit;
-
-  if GetTempPath(Length(TempDirBuffer), TempDirBuffer) = 0 then
-    Exit;
-  TempPath := IncludeTrailingPathDelimiter(string(TempDirBuffer));
-  if GetTempFileName(PChar(TempPath), 'fp6', 0, TempBuffer) = 0 then
-    Exit;
-  TempFile := string(TempBuffer);
-
   try
-    // pdftotext erwartet eine Ausgabedatei. Die von GetTempFileName
-    // angelegte leere Datei wird deshalb vor dem Start entfernt.
-    DeleteFile(TempFile);
-
-    // -enc UTF-8 sorgt für eine einheitliche Kodierung der Textausgabe.
-    // -q unterdrückt unnötige Meldungen; Pfade werden in Anführungszeichen gesetzt.
-    CommandLine := '"' + ExePath + '" -q -enc UTF-8 "' + FileName + '" "' + TempFile + '"';
-    StrPLCopy(Cmd, CommandLine, Length(Cmd) - 1);
-
-    FillChar(StartupInfo, SizeOf(StartupInfo), 0);
-    StartupInfo.cb := SizeOf(StartupInfo);
-    StartupInfo.dwFlags := STARTF_USESHOWWINDOW;
-    StartupInfo.wShowWindow := SW_HIDE;
-    FillChar(ProcessInfo, SizeOf(ProcessInfo), 0);
-
-    Created := CreateProcess(nil, Cmd, nil, nil, False, CREATE_NO_WINDOW,
-      nil, PChar(ExtractFilePath(ExePath)), StartupInfo, ProcessInfo);
-    if not Created then
-      Exit;
-
-    try
-      WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
-      if not GetExitCodeProcess(ProcessInfo.hProcess, ExitCode) then
-        Exit;
-      if ExitCode <> 0 then
-        Exit;
-    finally
-      CloseHandle(ProcessInfo.hThread);
-      CloseHandle(ProcessInfo.hProcess);
-    end;
-
-    if not FileExists(TempFile) then
-      Exit;
-
-    try
-      PdfText := TFile.ReadAllText(TempFile, TEncoding.UTF8);
-    except
-      Exit;
-    end;
-
-    if CaseSensitive then
-    begin
-      SearchFor := ForString;
-    end
-    else
-    begin
-      PdfText := UpperCase(PdfText);
-      SearchFor := UpperCase(ForString);
-    end;
-
-    if Pos(SearchFor, PdfText) > 0 then
+    if PDFContainsText(FileName, ForString, CaseSensitive) then
       Result := 0;
-  finally
-    if FileExists(TempFile) then
-      DeleteFile(TempFile);
+  except
+    Result := -1;
   end;
 end;
 
@@ -2888,7 +2814,7 @@ begin
   begin
     Ext := LowerCase(ExtractFileExt(FileName));
     if Ext = '.pdf' then
-      Exit(SearchPdfTextWithPdftotext(FileName, forString, caseSensitive));
+      Exit(SearchPdfTextWithPDFium(FileName, forString, caseSensitive));
   end;
 
   // Suchstring vorbereiten

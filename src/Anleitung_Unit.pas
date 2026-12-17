@@ -56,10 +56,10 @@ begin
     'Aus Windows-Anwendungen über den FreePDF64-Postscript-Drucker drucken. PDF-Dateien können bei entsprechender Explorer-Zuordnung direkt im Viewer geöffnet werden. Das Installationspaket enthält die benötigten Programme und voreingestellte Pfade.' + #10 +
     '01: PS (Postscript) in PDF, BMP, JPEG, PNG, TIFF und TXT umwandeln.' + #10 +
     '02: PDF in verschlüsselte PDF, PS, BMP, JPEG, PNG, TIFF, TXT und DOCX umwandeln.' + #10 +
-    '03: BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 +
+    '03: BMP, PNG und TIFF (auch mehrseitig) mit PDFium in PDF umwandeln; JPEG über Ghostscript.' + #10 +
     '04: PDF vor oder nach der Erstellung verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).' + #10 +
     '05: PDF-Passwortschutz entfernen.' + #10 +
-    '06: PDF-Informationen und Schriftarten anzeigen.' + #10 +
+    '06: PDF-Informationen anzeigen; Schriftarten mit PDFium analysieren (Einbettung, Schriftprogramm und Seiten).' + #10 +
     '07: PDF/A-1b bis PDF/A-3b zur Langzeitarchivierung erstellen.' + #10 +
     '08: PDF/X-3 und PDF/X-4a für digitale Druckvorlagen erstellen.' + #10 +
     '09: PDF-Metadaten (PDFMarks, Titel, Verfasser, Thema usw.) bei der Erstellung ändern.' + #10 +
@@ -70,10 +70,10 @@ begin
     '14: Ausgewählte Seiten aus allen unterstützten Formaten entnehmen.' + #10 +
     '15: Schnelle Webanzeige (PDF-Optimierung).' + #10 +
     '16: PDF-Dateien komprimieren.' + #10 +
-    '17: PDF in HTML konvertieren.' + #10 +
-    '18: Wasserzeichen oder Stempel hinzufügen.' + #10 +
+    '17: PDF mit PDFium in HTML konvertieren (Seitenlayout und durchsuchbarer Text).' + #10 +
+    '18: Wasserzeichen im Hintergrund oder Stempel im Vordergrund mit qpdf hinzufügen.' + #10 +
     '19: PS- oder PDF-Datei vorne oder hinten an die zu erstellende PDF anfügen.' + #10 +
-    '20: Bilder extrahieren sowie PDF-Anlagen hinzufügen oder extrahieren.' + #10 +
+    '20: Bilder und PDF-Anlagen mit PDFium extrahieren; PDF-Anlagen hinzufügen.' + #10 +
     '21: Dateien suchen, auch innerhalb von PDF-Dateien.' + #10 +
     '22: PDF-Prüfbericht erstellen.' + #10 +
     '23: Markierte Dateien per E-Mail versenden.' + #10 +
@@ -150,6 +150,7 @@ begin
     'F3 / Umschalt+F3|Nächste bzw. vorherige Fundstelle.' + #10 +
     '@Suchfenster' + #10 +
     'Strg+F / Alt+F7|Suchfenster öffnen (Strg+F außerhalb des Memo-Felds).' + #10 +
+    'Bei der Inhaltssuche mit aktivierter Option inkl. PDF werden PDF-Dateien direkt mit PDFium durchsucht (auch in ZIP-Archiven). Reine Bildscans ohne Textebene benötigen weiterhin OCR.' + #10 +
     'Zwischentreffer werden während der Suche gebündelt dargestellt; bei großen Ergebnismengen erscheint ein Wartehinweis zur Aufbereitung.' + #10 +
     '@Schnellsuche in der Dateiliste' + #10 +
     'Strg+Umschalt+F|Schnellsuche in der Dateiliste.' + #10 +
@@ -170,20 +171,20 @@ begin
     'F8 / Entf|Löschen.' + #10 +
     'Bei ZIP-Treffern zusätzlich F4 und F9.');
   FChapters.Add('PDF-Erstellung');
-  FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, JPEG, PNG und TIFF in PDF umwandeln.' + #10 +
+  FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, PNG und mehrseitige TIFF-Dateien direkt mit PDFium und dem Windows-Grafikdecoder in PDF umwandeln; JPEG weiterhin mit Ghostscript.' + #10 +
     'Über den FreePDF64-Postscript-Drucker aus Windows-Anwendungen drucken.' + #10 +
     'PDF/A-1b bis PDF/A-3b und PDF/X-3 bzw. PDF/X-4a erstellen. Metadaten, Distiller-Parameter, Auflösung und TIFF-Format einstellen.' + #10 +
     'Seiten entnehmen, PS/PDF-Dateien vorne oder hinten anfügen, schnelle Webanzeige und Komprimierung nutzen.');
   FChapters.Add('PDF-Werkzeuge');
   FContent.Add('Alt+V|PS/PDF zusammenfügen.' + #10 +
-    'Alt+W|Wasserzeichen oder Stempel einfügen.' + #10 +
-    'Strg+X|PDF-Anlagen anzeigen und extrahieren.' + #10 +
-    'Alt+B|PDF-Bilder extrahieren.' + #10 +
-    'Strg+H|PDF zu HTML.' + #10 +
+    'Alt+W|Wasserzeichen (Hintergrund) oder Stempel (Vordergrund) mit qpdf einfügen. Die erste Seite der Vorlage wird auf alle Seiten angewendet.' + #10 +
+    'Strg+X|PDF-Anlagen (auch aus Kommentaren) mit PDFium anzeigen und in den Ordner Anlagen neben der PDF extrahieren. Vorhandene Dateien werden nicht überschrieben.' + #10 +
+    'Alt+B|Eingebettete PDF-Bilder mit PDFium extrahieren: Original-JPEG oder PNG. Ausgabe im Zielverzeichnis, auch aus verschachtelten Formobjekten.' + #10 +
+    'Strg+H|PDF mit PDFium zu HTML konvertieren. Im HTML-Zielordner index.html öffnen; wahlweise Seiten- oder Textansicht, Seitenauswahl und Browser-Volltextsuche. Reine Bildscans haben ohne OCR keine Textebene.' + #10 +
     'Alt+P|PDF-Passwortschutz entfernen.' + #10 +
-    'Weitere Werkzeuge: Schriftarten auflisten, PDF komprimieren, PDF-Prüfbericht erstellen, Anlagen hinzufügen und PDF verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).');
+    'Weitere Werkzeuge: Schriftarten mit PDFium auflisten (Name, Einbettungsstatus, Schriftprogramm, Seiten), PDF komprimieren, PDF-Prüfbericht erstellen (Dokumentinformationen, Textebene, Anlagen und Schriftarten mit PDFium prüfen), Anlagen hinzufügen und PDF verschlüsseln (128-Bit RC4/AES oder 256-Bit AES).');
   FChapters.Add('Einstellungen und Ausgabe');
-  FContent.Add('Strg+E|Einstellungen öffnen.' + #10 +
+  FContent.Add('Strg+E|Einstellungen öffnen. Benötigte Werkzeuge: Ghostscript, qpdf und ExifTool. pdfium.dll liegt neben FreePDF64.exe.' + #10 +
     'Strg+L|Logdatei ansehen.' + #10 +
     'Strg+P|PortMonitor.log ansehen.' + #10 +
     'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 +

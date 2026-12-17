@@ -46,22 +46,13 @@ type
     Label3: TLabel;
     Edit4: TEdit;
     Button1: TButton;
-    Label6: TLabel;
-    Edit5: TEdit;
-    Button4: TButton;
     PDF_Shrink: TCheckBox;
-    Label7: TLabel;
-    Edit6: TEdit;
-    Button5: TButton;
     Zusatz: TBitBtn;
     ZusatzAnAus: TCheckBox;
     SystemklangCB: TCheckBox;
     Dateianlage: TBitBtn;
     PDFX: TCheckBox;
     HintLabel: TLabel;
-    Edit7: TEdit;
-    Button6: TButton;
-    ImageMagick: TLabel;
     HeightSpin: TSpinEdit;
     Label8: TLabel;
     SoundSpin: TSpinEdit;
@@ -92,16 +83,10 @@ type
     procedure UeberwachungBtnClick(Sender: TObject);
     procedure Label3Click(Sender: TObject);
     procedure Button1Click(Sender: TObject);
-    procedure Button4Click(Sender: TObject);
-    procedure Label6Click(Sender: TObject);
-    procedure Button5Click(Sender: TObject);
-    procedure Label7Click(Sender: TObject);
     procedure ZusatzClick(Sender: TObject);
     procedure ZusatzAnAusClick(Sender: TObject);
     procedure DateianlageClick(Sender: TObject);
     procedure PDFXClick(Sender: TObject);
-    procedure ImageMagickClick(Sender: TObject);
-    procedure Button6Click(Sender: TObject);
     procedure PDF_ShrinkClick(Sender: TObject);
     procedure PDF_Shrink2Click(Sender: TObject);
     procedure ExifToolClick(Sender: TObject);
@@ -499,54 +484,6 @@ begin
     Edit4.Text := LMDOpenDialog1.Filename;
 end;
 
-// Pfad zu PDFtk
-procedure TEinstellungen_Form.Button4Click(Sender: TObject);
-begin
-  LMDOpenDialog1.InitialDir := ExtractFilePath(Edit5.Text);
-  if LMDOpenDialog1.Execute then
-    Edit5.Text := LMDOpenDialog1.Filename;
-end;
-
-// Pfad zu den XPDF-Tools
-procedure TEinstellungen_Form.Button5Click(Sender: TObject);
-var
-  s: String;
-begin
-  s := Edit6.Text;
-
-  LMDShellSysBrowseDialog1.SelectedPath := ExcludeTrailingBackslash(s);
-  LMDShellSysBrowseDialog1.Caption :=
-    'Bitte das \FreePDF64\xpdf\bin64-Verzeichnis auswählen';
-  LMDShellSysBrowseDialog1.InstructionText :=
-    'Die Tools aus diesem Verzeichnis führen verschiedene Funktionen für PDF-Dateien aus.';
-
-  if LMDShellSysBrowseDialog1.Execute then
-    s := LMDShellSysBrowseDialog1.SelectedPath;
-  Edit6.Text := IncludeTrailingBackslash(s);
-
-  OKBitBtn1.SetFocus;
-end;
-
-// Pfad zu den ImageMagick-Tools
-procedure TEinstellungen_Form.Button6Click(Sender: TObject);
-var
-  s: String;
-begin
-  s := Edit7.Text;
-
-  LMDShellSysBrowseDialog1.SelectedPath := ExcludeTrailingBackslash(s);
-  LMDShellSysBrowseDialog1.Caption :=
-    'Bitte das \FreePDF64\ImageMagick-Verzeichnis auswählen';
-  LMDShellSysBrowseDialog1.InstructionText :=
-    'Die Tools aus diesem Verzeichnis sind für die Grafikumwandlungen zuständig.';
-
-  if LMDShellSysBrowseDialog1.Execute then
-    s := LMDShellSysBrowseDialog1.SelectedPath;
-  Edit7.Text := IncludeTrailingBackslash(s);
-
-  OKBitBtn1.SetFocus;
-end;
-
 // Pfad zu den ExifTool-Tools
 procedure TEinstellungen_Form.Button7Click(Sender: TObject);
 var
@@ -590,10 +527,9 @@ begin
     begin
       Edit1.Text := ReadString('Files', 'Ghostscript', Edit1.Text);
       Edit4.Text := ReadString('Files', 'QPDF', Edit4.Text);
-      Edit5.Text := ReadString('Files', 'PDFtk', Edit5.Text);
-      Edit6.Text := ReadString('Files', 'XPDF-Tools', Edit6.Text);
+
       Edit2.Text := ReadString('Files', 'Editor', Edit2.Text);
-      Edit7.Text := ReadString('Files', 'ImageMagick', Edit7.Text);
+
       Edit8.Text := ReadString('Files', 'ExifTool', Edit8.Text);
       PDFLevel.ItemIndex := ReadInteger('Compatibility', 'Level',
         PDFLevel.ItemIndex);
@@ -690,11 +626,9 @@ begin
     begin
       Edit1.Text := ReadString('Files', 'Ghostscript', Edit1.Text);
       Edit4.Text := ReadString('Files', 'QPDF', Edit4.Text);
-      Edit5.Text := ReadString('Files', 'PDFtk', Edit5.Text);
-      // Pfad zu den XPDF-Tools
-      Edit6.Text := ReadString('Files', 'XPDF-Tools', Edit6.Text);
+
       Edit2.Text := ReadString('Files', 'Editor', Edit2.Text);
-      Edit7.Text := ReadString('Files', 'ImageMagick', Edit7.Text);
+
       Edit8.Text := ReadString('Files', 'ExifTool', Edit8.Text);
       PDFLevel.ItemIndex := ReadInteger('Compatibility', 'Level',
         PDFLevel.ItemIndex);
@@ -975,13 +909,10 @@ begin
     UeberwachungBtn.Caption := s + ' ist AUS';
     UeberwachungBtn.ImageIndex := 55;
   end;
-  ImageMagick.Cursor := crHandPoint;
   ExifTool.Cursor := crHandPoint;
   Label1.Cursor := crHandPoint;
   Label2.Cursor := crHandPoint;
   Label3.Cursor := crHandPoint;
-  Label6.Cursor := crHandPoint;
-  Label7.Cursor := crHandPoint;
 
   if ZusatzAnAus.Checked = False then
     Zusatz.Enabled := False
@@ -1015,24 +946,6 @@ procedure TEinstellungen_Form.Label3Click(Sender: TObject);
 begin
   ShellExecute(Application.Handle, 'open',
     PChar('https://qpdf.sourceforge.io/'), NIL, NIL, SW_NORMAL);
-end;
-
-procedure TEinstellungen_Form.Label6Click(Sender: TObject);
-begin
-  ShellExecute(Application.Handle, 'open',
-    PChar('https://www.pdflabs.com/tools/pdftk-the-pdf-toolkit/'), NIL, NIL,
-    SW_NORMAL);
-end;
-
-procedure TEinstellungen_Form.Label7Click(Sender: TObject);
-begin
-  ShellExecute(Application.Handle, 'open', PChar('https://www.xpdfreader.com/index.html'), NIL, NIL, SW_NORMAL);
-end;
-
-procedure TEinstellungen_Form.ImageMagickClick(Sender: TObject);
-begin
-  ShellExecute(Application.Handle, 'open', PChar('https://imagemagick.org/'),
-    NIL, NIL, SW_NORMAL);
 end;
 
 procedure TEinstellungen_Form.ExifToolClick(Sender: TObject);
@@ -1086,10 +999,10 @@ begin
     begin
       WriteString('Files', 'Ghostscript', Edit1.Text);
       WriteString('Files', 'QPDF', Edit4.Text);
-      WriteString('Files', 'PDFtk', Edit5.Text);
-      WriteString('Files', 'XPDF-Tools', Edit6.Text);
+      DeleteKey('Files', 'PDFtk');
+      DeleteKey('Files', 'XPDF-Tools');
       WriteString('Files', 'Editor', Edit2.Text);
-      WriteString('Files', 'ImageMagick', Edit7.Text);
+      DeleteKey('Files', 'ImageMagick');
       WriteString('Files', 'ExifTool', Edit8.Text);
       WriteInteger('Compatibility', 'Level', PDFLevel.ItemIndex);
       WriteInteger('Distiller', 'Parameter', DistParam.ItemIndex);

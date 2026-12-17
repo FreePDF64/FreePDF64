@@ -9,11 +9,9 @@
 //
 // Was braucht man außer 'FreePDF64' noch:
 // - GhostScript
-// - ImageMagick
+// - PDFium
 // - ExifTool
 // - QPDF
-// - PDFtk
-// - Xpdf-Tools
 //
 // Angefangen im:    Dezember 2021
 // Programmiert mit: Embarcadero Delphi 13.1 Community Edition
@@ -959,9 +957,9 @@ var
   // Globale Variablen
   Left, Top, Width, Height: Integer;
   AP4, AP5, AP6, Editor, Ghostscript, ViewJPEG, QPDF, STA1, STA2, Auswahl,
-    ImageMagick, ExifTool, GE, Versch3, Versch5, A_S, B_Z, Ziel, AP3,
+    ExifTool, GE, Versch3, Versch5, A_S, B_Z, Ziel, AP3,
     MERGEDATEI, Ziel2, MonitoringFile, StartFolder, Text_FormatBtn, PDFA_1,
-    PDFX_1, XPDF_Images, XPDF_ToHTML, XPDF_Detach, XPDF_Fonts: String;
+    PDFX_1: String;
   ParaJN, Versch1, Vol1, Vol2, PDFPanelH, MHA, Counter: Integer;
   ABBRUCH, LI, RE, LF, RF, Versch6, Versch7, Versch8, Versch9, Versch10,
     Versch11, Do1, In1, Überwachung_Erstellung, Links, Rechts,
@@ -973,6 +971,8 @@ var
   HinweisAutoFormat: Boolean = True;
   // Verhindert, dass Auswahl-/Tastaturereignisse den PDF-Prüfbericht schließen.
   PDFReportActive: Boolean = False;
+  PDFImageCreationOK: Boolean = False;
+  PDFImageConversionActive: Boolean = False;
 
 
 function SearchZipPreview(const Source: string; out Root: string): string;
@@ -991,7 +991,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -1711,25 +1711,6 @@ begin
   Result := ToolResult.Started and (ToolResult.ErrorText = '');
 end;
 
-function PdfFindInfoValue(const Lines: TStrings; const Key: string): string;
-var
-  I, P: Integer;
-  L, K: string;
-begin
-  Result := '';
-  K := LowerCase(Key);
-  for I := 0 to Lines.Count - 1 do
-  begin
-    L := Lines[I];
-    P := Pos(':', L);
-    if (P > 0) and (LowerCase(Trim(Copy(L, 1, P - 1))) = K) then
-    begin
-      Result := Trim(Copy(L, P + 1, MaxInt));
-      Exit;
-    end;
-  end;
-end;
-
 // Anzeige der Arbeitsspeicherbelegung von FreePDF64
 function TFreePDF64_Form.FreePDF64Speicher: UInt64;
 type
@@ -2232,8 +2213,10 @@ procedure TFreePDF64_Form.WZSTTBClick(Sender: TObject);
 var
   I: Integer;
   F: TextFile;
-  WZST, WZST2, Zeile: String;
-  ProcID: Cardinal;
+  WZST, WZST2, Zeile, QpdfPath, OutputFile, TempFile: String;
+  ProcID, Code: Cardinal;
+  G: TGUID;
+  Created: Boolean;
 begin
   FavClose;
 
@@ -2246,28 +2229,34 @@ begin
     Exit;
   end;
 
+  if not LMDShellList1.Focused or (LMDShellList1.SelCount = 0) then Exit;
+
   Wasserzeichen_Form.Caption := 'Wasserzeichen/Stempel: ' +
     IntToStr(LMDShellList1.SelCount) + ' Datei(en) markiert';
 
-  if Einstellungen_Form.Edit5.Text = '' then
-    Einstellungen_Form.Edit5.Text := ExtractFilePath(Application.ExeName) +
-      'pdftk\pdftk.exe';
+  QpdfPath := Einstellungen_Form.Edit4.Text;
+  if not FileExists(QpdfPath) then
+  begin
+    MessageDlgCenter('qpdf.exe wurde nicht gefunden. Bitte den Pfad in den Einstellungen prüfen.',
+      mtError, [mbOK]);
+    Exit;
+  end;
 
   if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
   begin
     // Form soll mittig angezeigt werden.
     Wasserzeichen_Form.Position := poMainFormCenter;
-    if Wasserzeichen_Form.ShowModal = mrOk then
-      ABBRUCH := False;
+    if Wasserzeichen_Form.ShowModal <> mrOk then Exit;
+    ABBRUCH := False;
 
     if Wasserzeichen_Form.bgWatermark.Checked then
     begin
-      WZST := 'background';
+      WZST := '--underlay';
       WZST2 := 'WZ_'
     end
     else
     begin
-      WZST := 'stamp';
+      WZST := '--overlay';
       WZST2 := 'ST_';
     end;
   end;
@@ -2297,27 +2286,48 @@ begin
             Exit;
           end;
 
-          // Kommandozeile von PDFtk
-          Zeile := Einstellungen_Form.Edit5.Text + ' "' + AP3 + '" ' + WZST +
-            ' "' + Wasserzeichen_Form.Edit1.Text + '" output "' +
-            IncludeTrailingBackslash(Wasserzeichen_Form.Edit2.Text) + WZST2 +
-            ExtractFileName(AP3) + '"';
-          // Starte die Erstellung...
-          ProcID := 0;
-          if RunProcess(Zeile, SW_HIDE, True, @ProcID) <> 0 then
-            // ShowMessage(IntToStr(ProcID));
-            MessageDlgCenter('Die Datei "' + ExtractFileName(AP3) +
-              '" hat vermutlich Einschränkungen (Kennwortschutz, etc).' + #13 +
-              'Das Hinzufügen von Wasserzeichen/Stamp geht dann leider nicht. Abhilfe wäre,'
-              + #13 + 'diese Einschränkungen vorher zu entfernen (...das geht mit FreePDF64)!',
-              mtError, [mbOk])
+          OutputFile := IncludeTrailingBackslash(Wasserzeichen_Form.Edit2.Text) +
+            WZST2 + ExtractFileName(AP3);
+          if SameText(ExpandFileName(OutputFile), ExpandFileName(AP3)) or
+             SameText(ExpandFileName(OutputFile), ExpandFileName(Wasserzeichen_Form.Edit1.Text)) then
+          begin
+            MessageDlgCenter('Die Zieldatei darf keine der beiden Quelldateien überschreiben.',
+              mtError, [mbOK]);
+            Continue;
+          end;
+          if CreateGUID(G) <> 0 then
+            raise Exception.Create('Temporärer Dateiname konnte nicht erstellt werden.');
+          TempFile := IncludeTrailingPathDelimiter(ExtractFilePath(ExpandFileName(OutputFile))) +
+            '~fp64-' + GUIDToString(G) + '.tmp';
+          // Die erste Seite der Vorlage wie bisher auf alle Dokumentseiten anwenden.
+          // qpdf erhält die PDF-Seiten als Vektor-/Textinhalte.
+          Zeile := PdfQuoteArg(QpdfPath) + ' ' + PdfQuoteArg(AP3) + ' ' + WZST +
+            ' ' + PdfQuoteArg(Wasserzeichen_Form.Edit1.Text) +
+            ' --from= --repeat=1 -- ' + PdfQuoteArg(TempFile);
+          Created := False;
+          Code := Cardinal(-1);
+          try
+            ProcID := 0;
+            Code := RunProcess(Zeile, SW_HIDE, True, @ProcID);
+            if ((Code = 0) or (Code = 3)) and FileExists(TempFile) and
+              (MyFileSize(TempFile) > 0) then
+              Created := MoveFileEx(PChar(TempFile), PChar(OutputFile),
+                MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH);
+          finally
+            if FileExists(TempFile) then DeleteFile(TempFile);
+          end;
+          if not Created then
+            MessageDlgCenter('Wasserzeichen/Stempel konnte nicht erstellt werden: ' +
+              ExtractFileName(AP3) + sLineBreak +
+              'Bitte PDF-Dateien, Kennwortschutz und Zielverzeichnis prüfen. (qpdf: ' +
+              UIntToStr(Code) + ')', mtError, [mbOK])
           else
           begin
-            // Memo füllen...
-            AppendMemoText(Einstellungen_Form.Edit5.Text
-              + ' ' + AP3 + ' ' + WZST + ' ' + Wasserzeichen_Form.Edit1.Text +
-              ' output ' + IncludeTrailingBackslash
-              (Wasserzeichen_Form.Edit2.Text) + WZST2 + ExtractFileName(AP3));
+            AppendMemoText(PdfQuoteArg(QpdfPath) + ' ' + PdfQuoteArg(AP3) +
+              ' ' + WZST + ' ' + PdfQuoteArg(Wasserzeichen_Form.Edit1.Text) +
+              ' --from= --repeat=1 -- ' + PdfQuoteArg(OutputFile));
+            if Code = 3 then
+              AppendMemoText(sLineBreak + 'Hinweis: qpdf meldet Warnungen. Bitte die Ausgabe prüfen.');
             // Bis hierhin...
 
             // FreePDF64Log.txt
@@ -2331,7 +2341,12 @@ begin
                 Rewrite(F)
               end;
               Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-                ' ==========> WZ/STEMPEL: ' + Memo1.Lines.Text));
+                ' =======> WZ/STEMPEL'));
+              Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+                ' -              Befehle: ' + Zeile));
+              if Code = 3 then
+                Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+                  ' - Hinweis: qpdf meldet Warnungen. Bitte die Ausgabe prüfen.'));
               Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
                 ' -           Quelldatei: ' + AP3));
               Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
@@ -2350,15 +2365,12 @@ begin
                 ExtractFileName(AP3)))));
               Closefile(F);
 
-              // Die erstellte PDF im externen Viewer anzeigen.
-              if Einstellungen_Form.AnzeigenCB.Checked then
-              begin
-                OpenPDFPortable(IncludeTrailingBackslash(Wasserzeichen_Form.Edit2.Text) + WZST2 + ExtractFileName(AP3));
-
-                Application.ProcessMessages;
-              end;
             end;
             // Ende von FreePDF64Log.txt
+
+            // Anzeige unabhängig davon, ob die Protokollierung aktiviert ist.
+            if Einstellungen_Form.AnzeigenCB.Checked and FileExists(OutputFile) then
+              OpenCreatedPDFInViewer(OutputFile);
             ProgressBar1.Position := 100;
           end;
           if Einstellungen_Form.SystemklangCB.Checked then
@@ -4793,153 +4805,87 @@ begin
 end;
 
 // Ist Verzeichnis leer?
-function IsEmptyFolder(const AsFolder: string): Boolean;
-var
-  SR: TSearchRec;
-begin
-  Result := FindFirst(AsFolder + '\*.*', faAnyFile, SR) = 0;
-  if not Result then
-    Exit;
-  repeat
-    if (SR.Name <> '.') and (SR.Name <> '..') and (SR.Attr and faVolumeID = 0)
-    then
-    begin
-      Result := False;
-      Break;
-    end;
-  until FindNext(SR) <> 0;
-  FindClose(SR);
-end;
-
 // Anlage(n) der markierten PDF-Datei anzeigen und ins Zielverzeichnis extrahieren
 procedure TFreePDF64_Form.PDFAttachmentClick(Sender: TObject);
 var
-  I, j: Integer;
-  PDFDatei, Zeile, Befehlszeile, Work: string;
-  ProcID: Cardinal;
+  PDFDatei, Anlagenziel: string;
+  ShellList: TLMDShellList;
+  Lines: TStringList;
+  Stats: TPDFExtractResult;
+  OldCursor: TCursor;
   F: TextFile;
-
-  function ActiveList: TLMDShellList;
-  begin
-    if LMDShellList1.Focused then Result := LMDShellList1
-    else Result := LMDShellList2;
-  end;
-
-  function ActiveFolder: TLMDShellFolder;
-  begin
-    if LMDShellList1.Focused then Result := LMDShellFolder1
-    else Result := LMDShellFolder2;
-  end;
-
-  function SelectedPDF: string;
-  begin
-    if ActiveList.SelCount <> 1 then Exit('');
-    Result := IncludeTrailingBackslash(ActiveFolder.ActiveFolder.PathName) +
-              ActiveList.Selected.Caption;
-    if UpperCase(ExtractFileExt(Result)) <> '.PDF' then Result := '';
-  end;
+  J: Integer;
 
   procedure Log(const S: string);
   begin
-    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + ' ==' + S));
+    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + S));
   end;
 
 begin
+  if PDFImageConversionActive or TransferUIActive then Exit;
   FavClose;
-  Memo1.Clear;
-
-  // Fokus wiederherstellen
-  if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
-
-  // pdfdetach.exe vorhanden?
-  if not FileExists(XPDF_Detach) then
+  if Assigned(wcActive) then
   begin
-    MessageDlgCenter('Achtung: Die Datei "pdfdetach.exe" fehlt im Ordner "' +
-      IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + '"!',
-      mtError, [mbOk]);
+    if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
+    else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
+  end;
+  if LMDShellList1.Focused then ShellList := LMDShellList1
+  else ShellList := LMDShellList2;
+
+  PDFDatei := '';
+  if (ShellList.SelCount = 1) and Assigned(ShellList.SelectedItem) then
+    PDFDatei := ShellList.SelectedItem.PathName;
+  if not SameText(ExtractFileExt(PDFDatei), '.pdf') or not FileExists(PDFDatei) then
+  begin
+    MessageDlgCenter('PDF-Anlagen: Bitte EINE PDF-Datei auswählen!', mtInformation, [mbOk]);
     Exit;
   end;
-
-  // PDF-Datei bestimmen
-  PDFDatei := SelectedPDF;
-  if PDFDatei = '' then
-  begin
-    MessageDlgCenter(
-      'PDF Anlage(n) anzeigen und extrahieren: Bitte EINE PDF-Datei auswählen!',
-      mtInformation, [mbOk]);
-    Exit;
-  end;
-
-  // Attachments anzeigen
-  Work := ExtractFilePath(ActiveFolder.ActiveFolder.PathName);
-  Befehlszeile := XPDF_Detach + ' -list "' + PDFDatei + '"';
-  GetDosOutput(Memo1, Befehlszeile, Work);
-  Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
-
-  // Keine Anlagen?
-  if Memo1.Lines[0] = '0 embedded files' then
-  begin
-    MessageDlgCenter('Fehler beim Extrahieren der Anlage(n) aus "' +
-      ExtractFileName(PDFDatei) + '".' + #13 +
-      'Vermutlich enthält die PDF-Datei keine Anlage(n)?!', mtError, [mbOk]);
-    Exit;
-  end;
-
-  // Zielverzeichnis erstellen
-  if ForceDirectories(IncludeTrailingBackslash(ActiveFolder.ActiveFolder.PathName) + 'Anlagen') then
-    Ziel := IncludeTrailingBackslash(ActiveFolder.ActiveFolder.PathName) + 'Anlagen';
-
-  // Befehl zum Speichern aller Anlagen
-  Zeile := XPDF_Detach + ' -saveall -o "' +
-           ExcludeTrailingPathDelimiter(Ziel) + '" "' + PDFDatei + '"';
-
-  // Anlagen extrahieren
-  ProcID := 0;
-  if RunProcess(Zeile, SW_HIDE, True, @ProcID) <> 0 then Exit;
-
-  // Keine Anlagen extrahiert?
-  if IsEmptyFolder(Ziel) then
-  begin
-    MessageDlgCenter('Fehler beim Extrahieren der Anlage(n) aus "' +
-      ExtractFileName(PDFDatei) + '".' + #13 +
-      'Vermutlich enthält die PDF-Datei keine Anlage(n)?!', mtError, [mbOk]);
-    Exit;
-  end;
-
-  // Logging
-  if Logdatei.Checked and (Memo1.Lines[0] <> '0 embedded files') then
-  begin
-    AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
-    try Append(F) except Rewrite(F) end;
-
-    Log(' ANLAGE(N) SPEICHERN: ' + Zeile);
-    Log('    Quellverzeichnis: ' + IncludeTrailingBackslash(ActiveFolder.ActiveFolder.PathName));
-    Log('          Quelldatei: ' + ExtractFileName(PDFDatei));
-    Log('     Zielverzeichnis: ' + Ziel);
-    Log('  Anzahl der Anlagen: ' + Memo1.Lines[0]);
-
-    for j := 1 to Memo1.Lines.Count - 1 do
-      Log('  Anlage_' + Memo1.Lines[j]);
-
-    CloseFile(F);
-  end;
-
-  // Memo-Höhe anpassen
-  if Memo1.Lines.Count > 1 then
-  begin
-    I := TextHoehe(Memo1.Font, Memo1.Text);
-    I := (I * Memo1.Lines.Count) + MHA;
-    if I >= Memo1.Parent.Height then
-    begin
-      ExpandBottomDetails;
-      PDFPanel.Height := I;
+  // Wie bisher: Anlagen-Ordner neben der ausgewählten PDF. Das in den
+  // Einstellungen hinterlegte Zielverzeichnis wird dadurch nicht verändert.
+  Anlagenziel := IncludeTrailingPathDelimiter(ExtractFilePath(PDFDatei)) + 'Anlagen';
+  Lines := TStringList.Create;
+  OldCursor := Screen.Cursor;
+  Stats := Default(TPDFExtractResult);
+  try
+    Screen.Cursor := crHourGlass;
+    try
+      Stats := PDFiumAttachments(PDFDatei, Anlagenziel, Lines);
+    except
+      on E: Exception do
+      begin
+        Inc(Stats.Failed);
+        Lines.Add('Fehler bei der Anlagenextraktion: ' + E.Message);
+      end;
     end;
+    Memo1.Lines.Assign(Lines);
+    if Logdatei.Checked then
+    begin
+      AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
+      try Append(F) except Rewrite(F) end;
+      try
+        Log(' =======> ANLAGE(N) SPEICHERN');
+        Log(' -              Befehle: PDFium: "' + PDFDatei + '" -> "' + Anlagenziel + '"');
+        Log(' -           Quelldatei: ' + PDFDatei);
+        Log(' -      Zielverzeichnis: ' + Anlagenziel);
+        for J := 0 to Lines.Count - 1 do Log(' - ' + Lines[J]);
+      finally
+        CloseFile(F);
+      end;
+    end;
+  finally
+    Screen.Cursor := OldCursor;
+    Lines.Free;
   end;
-
-  if Einstellungen_Form.SystemklangCB.Checked then
-    PlaySoundFile(ExtractFilePath(Application.ExeName) + 'sounds\confirmation.wav');
+  ExpandBottomDetails;
+  Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
   MemoSearchOpen;
+  if Stats.Failed > 0 then
+    MessageDlgCenter('Anlagenprüfung/Extraktion nicht vollständig. Bitte die Ausgabe prüfen.',
+      mtWarning, [mbOk])
+  else if Stats.Saved = 0 then
+    MessageDlgCenter('Die PDF enthält keine extrahierbaren Dateianlagen.', mtInformation, [mbOk])
+  else if Einstellungen_Form.SystemklangCB.Checked then
+    PlaySoundFile(ExtractFilePath(Application.ExeName) + 'sounds\confirmation.wav');
 end;
 
 // Informationen über jegliche Art von Datei (auch PDF) anzeigen
@@ -5038,7 +4984,9 @@ procedure TFreePDF64_Form.PDFFontsBtnClick(Sender: TObject);
 var
   ShellList: TLMDShellList;
   SelFile: string;
-  Befehlszeile, Work, PDFDatei: String;
+  PDFDatei: String;
+  FontLines: TStringList;
+  OldCursor: TCursor;
 
   function ActiveList: TLMDShellList;
   begin
@@ -5054,27 +5002,21 @@ var
 
   function SelectedPDF: string;
   begin
-    if ActiveList.SelCount <> 1 then Exit('');
+    if (ActiveList.SelCount <> 1) or not Assigned(ActiveList.Selected) then Exit('');
     Result := IncludeTrailingBackslash(ActiveFolder.ActiveFolder.PathName) +
               ActiveList.Selected.Caption;
     if UpperCase(ExtractFileExt(Result)) <> '.PDF' then Result := '';
   end;
 
 begin
+  if PDFImageConversionActive then Exit;
   FavClose;
 
   // Fokus wiederherstellen
-  if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
-
-  // pdffonts.exe vorhanden?
-  if not FileExists(XPDF_Fonts) then
+  if Assigned(wcActive) then
   begin
-    MessageDlgCenter(
-      'Achtung: Die Datei "pdffonts.exe" fehlt im Ordner "' +
-      IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + '"!',
-      mtError, [mbOk]);
-    Exit;
+    if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
+    else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
   end;
 
   Memo1.Clear;
@@ -5092,14 +5034,26 @@ begin
   ShellList := ActiveList;
   SelFile := ShellList.Selected.Caption;
 
-  // Arbeitsverzeichnis
-  Work := ExtractFilePath(ActiveFolder.ActiveFolder.PathName);
-
-  // Befehlszeile
-  Befehlszeile := XPDF_Fonts + ' -loc "' + PDFDatei + '"';
-
-  // Ausgabe nach Memo
-  GetDosOutput(Memo1, Befehlszeile, Work);
+  // Schriftarten direkt mit PDFium auswerten, ohne externen Prozess.
+  FontLines := TStringList.Create;
+  OldCursor := Screen.Cursor;
+  try
+    Screen.Cursor := crHourGlass;
+    try
+      ReadPDFDocumentFonts(PDFDatei, FontLines);
+    except
+      on E: Exception do
+      begin
+        FontLines.Clear;
+        FontLines.Add('Schriftartenanalyse nicht möglich: ' + E.Message);
+      end;
+    end;
+    Memo1.Font.Color := clBlack;
+    Memo1.Lines.Assign(FontLines);
+  finally
+    Screen.Cursor := OldCursor;
+    FontLines.Free;
+  end;
   Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
 
   PaneloverPrgB.Visible := True;
@@ -5152,7 +5106,7 @@ var
 
   procedure Log(const S: string);
   begin
-    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + ' ==' + S));
+    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + S));
   end;
 
   procedure ShowPDF(const FileName: string);
@@ -5203,11 +5157,12 @@ begin
       AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
       try Append(F) except Rewrite(F) end;
 
-      Log('> PASSWORT ENTFERNEN: ' + Zeile);
-      Log('          Quelldatei: ' + PDFDatei);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
-      Log('           Zieldatei: ' + EndPDF);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)));
+      Log(' =======> PASSWORT ENTFERNEN');
+      Log(' -              Befehle: ' + Zeile);
+      Log(' -           Quelldatei: ' + PDFDatei);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
+      Log(' -            Zieldatei: ' + EndPDF);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)));
 
       CloseFile(F);
 
@@ -5241,11 +5196,12 @@ begin
       AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
       try Append(F) except Rewrite(F) end;
 
-      Log('> PASSWORT ENTFERNEN: ' + Zeile2);
-      Log('          Quelldatei: ' + PDFDatei);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
-      Log('           Zieldatei: ' + EndPDF);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)));
+      Log(' =======> PASSWORT ENTFERNEN');
+      Log(' -              Befehle: ' + Zeile2);
+      Log(' -           Quelldatei: ' + PDFDatei);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
+      Log(' -            Zieldatei: ' + EndPDF);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)));
 
       CloseFile(F);
 
@@ -5264,20 +5220,121 @@ begin
   end;
 end;
 
+// Liest das /Info-Wörterbuch gezielt aus, statt die gesamte PDF als JSON auszugeben.
+procedure AppendQpdfDocumentInfo(const ExePath, PdfFile: string; Report: TStrings);
+var
+  Tool: TPdfToolResult;
+  Root: TJSONValue;
+  Objects, Entry, Info: TJSONObject;
+  V: TJSONValue;
+  Pair: TJSONPair;
+  Ref, ObjectArg, Value: string;
+  P, ObjNo, GenNo: Integer;
+
+  function ReadObjects(const Arg: string): TJSONObject;
+  var
+    Arr: TJSONValue;
+  begin
+    Result := nil;
+    FreeAndNil(Root);
+    if not RunPdfTool(ExePath, '--json=2 --json-key=qpdf --json-object=' +
+      Arg + ' ' + PdfQuoteArg(PdfFile), Tool) or (Tool.ExitCode <> 0) then
+      raise Exception.Create('qpdf konnte die Dokumentdaten nicht lesen. ' +
+        Tool.ErrorText);
+    Root := TJSONObject.ParseJSONValue(Tool.OutputText);
+    if not (Root is TJSONObject) then
+      raise Exception.Create('Ungültige JSON-Ausgabe.');
+    Arr := TJSONObject(Root).GetValue('qpdf');
+    if not (Arr is TJSONArray) or (TJSONArray(Arr).Count < 2) or
+      not (TJSONArray(Arr).Items[1] is TJSONObject) then
+      raise Exception.Create('qpdf JSON-Format nicht unterstützt.');
+    Result := TJSONObject(TJSONArray(Arr).Items[1]);
+  end;
+
+  function GetObject(Parent: TJSONObject; const Key: string): TJSONObject;
+  var Item: TJSONValue;
+  begin
+    Result := nil;
+    if Parent = nil then Exit;
+    Item := Parent.GetValue(Key);
+    if Item is TJSONObject then Result := TJSONObject(Item);
+  end;
+
+begin
+  if not FileExists(ExePath) then
+  begin
+    Report.Add('   Status: NICHT VERFÜGBAR - qpdf.exe fehlt');
+    Exit;
+  end;
+  Root := nil;
+  try
+    try
+      Objects := ReadObjects('trailer');
+      Entry := GetObject(GetObject(Objects, 'trailer'), 'value');
+      if Entry = nil then raise Exception.Create('PDF-Trailer nicht gefunden.');
+      V := Entry.GetValue('/Info');
+      Info := nil;
+      if V is TJSONObject then
+        Info := TJSONObject(V)
+      else if V is TJSONString then
+      begin
+        Ref := V.Value;
+        P := Pos(' ', Ref);
+        if (P <= 1) or not Ref.EndsWith(' R') or
+          not TryStrToInt(Copy(Ref, 1, P - 1), ObjNo) or
+          not TryStrToInt(Copy(Ref, P + 1, Length(Ref) - P - 2), GenNo) or
+          (ObjNo <= 0) or (GenNo < 0) then
+          raise Exception.Create('Ungültige Referenz auf PDF-Dokumentdaten.');
+        ObjectArg := IntToStr(ObjNo) + ',' + IntToStr(GenNo);
+        Objects := ReadObjects(ObjectArg);
+        Info := GetObject(GetObject(Objects, 'obj:' + Ref), 'value');
+        if Info = nil then raise Exception.Create('Info-Wörterbuch nicht gefunden.');
+      end
+      else if (V <> nil) and not (V is TJSONNull) then
+        raise Exception.Create('Unbekanntes Format der PDF-Dokumentdaten.');
+      Report.Add('   Status: OK - Dokumentdaten ausgelesen');
+      if Info <> nil then
+        for Pair in Info do
+        begin
+          Value := Pair.JsonValue.Value;
+          if Pair.JsonValue is TJSONString then
+          begin
+            if Value.StartsWith('u:') then Delete(Value, 1, 2)
+            else if Value.StartsWith('b:') then Value := '[Binärdaten: ' + Copy(Value, 3, MaxInt) + ']';
+          end
+          else if (Pair.JsonValue is TJSONArray) or (Pair.JsonValue is TJSONObject) then
+            Value := Pair.JsonValue.ToJSON;
+          Report.Add('   ' + Copy(Pair.JsonString.Value, 2, MaxInt) + ': ' + Value);
+        end
+      else
+        Report.Add('   Kein Info-Wörterbuch vorhanden.');
+    except
+      on E: Exception do Report.Add('   WARNUNG: ' + E.Message);
+    end;
+    // Seitenanzahl unabhängig vom Info-Wörterbuch ermitteln.
+    if RunPdfTool(ExePath, '--show-npages ' + PdfQuoteArg(PdfFile), Tool) and
+      (Tool.ExitCode = 0) and TryStrToInt(Trim(Tool.OutputText), P) then
+      Report.Add('   Seitenanzahl: ' + IntToStr(P))
+    else
+      Report.Add('   Seitenanzahl: nicht zuverlässig ermittelt');
+  finally
+    Root.Free;
+  end;
+end;
+
 procedure TFreePDF64_Form.PDFFuehrerscheinClick(Sender: TObject);
 var
   ShellList: TLMDShellList;
   ShellFolder: TLMDShellFolder;
-  PdfFile, QpdfExe, PdfInfoExe, PdfToTextExe, PdfTkExe, PdfDetachExe,
-    PdfFontsExe, GhostscriptExe, ExifToolExe: string;
-  TempDir, TextFileName, InfoFileName, OptimizedDir, OptimizedFile: string;
-  QRes, InfoRes, TextRes, TkRes, AttachmentRes, FontsRes, GSRes,
+  PdfFile, QpdfExe, GhostscriptExe, ExifToolExe: string;
+  TempDir, OptimizedDir, OptimizedFile: string;
+  QRes, GSRes,
     VerifyRes, ExifRes: TPdfToolResult;
-  InfoLines, TkLines: TStringList;
+  InfoLines: TStringList;
   Report: TStringList;
-  PageCount, I: Integer;
-  TextExtracted: Boolean;
-  QStatus, InfoStatus, TextStatus, TkStatus: string;
+  I: Integer;
+  AttachmentStats: TPDFExtractResult;
+  QStatus, TextStatus: string;
   Args: string;
   SourceSize, OutputSize: Int64;
   Answer: Integer;
@@ -5308,6 +5365,7 @@ var
   end;
 
 begin
+  if PDFImageConversionActive then Exit;
   FavClose;
 
   // Den zuvor aktiven Dateibereich wieder fokussieren.
@@ -5336,11 +5394,6 @@ begin
 
   // Werkzeugpfade aus den vorhandenen FreePDF64-Einstellungen übernehmen.
   QpdfExe        := Einstellungen_Form.Edit4.Text;
-  PdfTkExe       := Einstellungen_Form.Edit5.Text;
-  PdfInfoExe     := IncludeTrailingPathDelimiter(Einstellungen_Form.Edit6.Text) + 'pdfinfo.exe';
-  PdfToTextExe   := IncludeTrailingPathDelimiter(Einstellungen_Form.Edit6.Text) + 'pdftotext.exe';
-  PdfDetachExe   := IncludeTrailingPathDelimiter(Einstellungen_Form.Edit6.Text) + 'pdfdetach.exe';
-  PdfFontsExe    := IncludeTrailingPathDelimiter(Einstellungen_Form.Edit6.Text) + 'pdffonts.exe';
   GhostscriptExe := Einstellungen_Form.Edit1.Text;
   ExifToolExe    := ExifTool;
   if (ExifToolExe = '') or not FileExists(ExifToolExe) then
@@ -5353,34 +5406,14 @@ begin
   if (QpdfExe <> '') and not FileExists(QpdfExe) and
     not (ExtractFilePath(QpdfExe) <> '') then
     QpdfExe := ExtractFilePath(Application.ExeName) + QpdfExe;
-  if (PdfTkExe <> '') and not FileExists(PdfTkExe) and
-    not (ExtractFilePath(PdfTkExe) <> '') then
-    PdfTkExe := ExtractFilePath(Application.ExeName) + PdfTkExe;
-  if (PdfDetachExe <> '') and not FileExists(PdfDetachExe) then
-  begin
-    // Fallback: pdfdetach.exe direkt neben der Anwendung suchen.
-    if FileExists(IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) + 'pdfdetach.exe') then
-      PdfDetachExe := IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) + 'pdfdetach.exe';
-  end;
-  if (PdfFontsExe <> '') and not FileExists(PdfFontsExe) then
-  begin
-    // Fallback: pdffonts.exe direkt neben der Anwendung suchen.
-    if FileExists(IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) + 'pdffonts.exe') then
-      PdfFontsExe := IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) + 'pdffonts.exe';
-  end;
-
   TempDir := MakeTempDir;
-  TextFileName := IncludeTrailingPathDelimiter(TempDir) + 'extracted.txt';
-  InfoFileName := IncludeTrailingPathDelimiter(TempDir) + 'pdfinfo.txt';
 
   Report := nil;
   InfoLines := nil;
-  TkLines := nil;
   WaitForm := nil;
   try
     Report := TStringList.Create;
     InfoLines := TStringList.Create;
-    TkLines := TStringList.Create;
     // Temporäres Wartefenster direkt im Code erstellen – keine separate Form nötig.
     WaitForm := TForm.CreateNew(Self);
     WaitForm.Caption := 'Bitte warten';
@@ -5468,206 +5501,59 @@ begin
     end;
 
     Report.Add('');
-    // 2. Xpdf pdfinfo: Seitenzahl und Dokumenteigenschaften.
-    if FileExists(PdfInfoExe) then
-    begin
-      RunPdfTool(PdfInfoExe, PdfQuoteArg(PdfFile), InfoRes);
-      if InfoRes.Started and (InfoRes.ErrorText = '') and (InfoRes.ExitCode = 0) then
-      begin
-        InfoLines.Text := InfoRes.OutputText;
-        InfoStatus := 'OK';
-        PageCount := 0;
-        if TryStrToInt(PdfFindInfoValue(InfoLines, 'Pages'), PageCount) then
-          Report.Add('2. Seitenzahl: ' + IntToStr(PageCount))
-        else
-          Report.Add('2. Seitenzahl: nicht zuverlässig ermittelt');
-        Report.Add('   Seitengröße: ' + PdfFindInfoValue(InfoLines, 'Page size'));
-        Report.Add('   Verschlüsselt: ' + PdfFindInfoValue(InfoLines, 'Encrypted'));
-        Report.Add('   PDF-Version: ' + PdfFindInfoValue(InfoLines, 'PDF version'));
-        Report.Add('   Titel: ' + PdfFindInfoValue(InfoLines, 'Title'));
-        Report.Add('   Autor: ' + PdfFindInfoValue(InfoLines, 'Author'));
-      end
-      else
-      begin
-        InfoStatus := 'FEHLER';
-        Report.Add('2. Dokumentinformationen: ' + InfoStatus);
-        if InfoRes.ErrorText <> '' then Report.Add('   ' + InfoRes.ErrorText);
-        if Trim(InfoRes.OutputText) <> '' then Report.Add('   ' + Trim(InfoRes.OutputText));
-      end;
-    end
-    else
-    begin
-      InfoStatus := 'NICHT VERFÜGBAR – pdfinfo.exe fehlt';
-      Report.Add('2. Dokumentinformationen: ' + InfoStatus);
+    // 2. PDFium: Seitenzahl und Dokumenteigenschaften.
+    try
+      AppendPDFiumDocumentInfo(PdfFile, Report);
+    except
+      on E: Exception do
+        Report.Add('2. Dokumentinformationen: NICHT GEPRÜFT – ' + E.Message);
     end;
 
     Report.Add('');
-    // 3. Xpdf pdftotext: feststellen, ob Text extrahiert werden kann.
-    if FileExists(PdfToTextExe) then
-    begin
-      RunPdfTool(PdfToTextExe,
-        '-enc UTF-8 -layout ' + PdfQuoteArg(PdfFile) + ' ' + PdfQuoteArg(TextFileName),
-        TextRes);
-      TextExtracted := False;
-      if TextRes.Started and (TextRes.ErrorText = '') and
-        (TextRes.ExitCode = 0) and FileExists(TextFileName) then
-      begin
-        try
-          InfoLines.LoadFromFile(TextFileName, TEncoding.UTF8);
-          for I := 0 to InfoLines.Count - 1 do
-            if Trim(InfoLines[I]) <> '' then
-            begin
-              TextExtracted := True;
-              Break;
-            end;
-        except
-          TextExtracted := False;
-        end;
-        if TextExtracted then
-          TextStatus := 'Text extrahierbar'
-        else
-          TextStatus := 'Kein verwertbarer Text extrahiert – Scan oder Sonderfall möglich';
-      end
+    // 3. PDFium: Textebene direkt im Dokument prüfen (keine temporäre TXT-Datei).
+    try
+      if PDFHasText(PdfFile) then
+        TextStatus := 'Text extrahierbar'
       else
-      begin
-        TextStatus := 'Prüfung fehlgeschlagen oder nicht möglich';
-        if TextRes.ErrorText <> '' then
-          Report.Add('   pdftotext-Hinweis: ' + TextRes.ErrorText);
-      end;
-      Report.Add('3. Textebene: ' + TextStatus);
-    end
-    else
-      Report.Add('3. Textebene: NICHT GEPRÜFT – pdftotext.exe fehlt');
+        TextStatus := 'Kein verwertbarer Text extrahiert – Scan oder Sonderfall möglich';
+    except
+      on E: Exception do
+        TextStatus := 'Prüfung fehlgeschlagen oder nicht möglich – ' + E.Message;
+    end;
+    Report.Add('3. Textebene: ' + TextStatus + ' (PDFium)');
 
-    // 4. Xpdf pdfdetach: eingebettete Dateianlagen der PDF auflisten.
-    // pdfdetach -list liest nur die Anlagenliste; die Quelldatei wird nicht verändert.
+    // 4. PDFium: Anlagen im Dokument und in Seitenkommentaren auflisten.
     Report.Add('');
     Report.Add('4. Eingebettete Dateianlagen');
-
-    if FileExists(PdfDetachExe) then
-    begin
-      RunPdfTool(PdfDetachExe, '-list ' + PdfQuoteArg(PdfFile), AttachmentRes);
-
-      if AttachmentRes.Started and (AttachmentRes.ErrorText = '') and
-        (AttachmentRes.ExitCode = 0) then
-      begin
-        if Trim(AttachmentRes.OutputText) <> '' then
-        begin
-          Report.Add('Ausgabe von pdfdetach -list:');
-          InfoLines.Text := AttachmentRes.OutputText;
-          for I := 0 to InfoLines.Count - 1 do
-            Report.Add('   ' + InfoLines[I]);
-        end
-        else
-          Report.Add('pdfdetach hat keine Anlageninformationen ausgegeben.');
-      end
-      else
-      begin
-        Report.Add('Anlagenprüfung konnte nicht erfolgreich durchgeführt werden.');
-        if AttachmentRes.ErrorText <> '' then
-          Report.Add('Hinweis: ' + AttachmentRes.ErrorText);
-        if Trim(AttachmentRes.OutputText) <> '' then
-          Report.Add(TrimRight(AttachmentRes.OutputText));
-        if AttachmentRes.Started and (AttachmentRes.ExitCode <> 0) then
-          Report.Add('Exitcode: ' + UIntToStr(AttachmentRes.ExitCode));
-      end;
-    end
-    else
-    begin
-      Report.Add('NICHT GEPRÜFT: pdfdetach.exe wurde nicht gefunden.');
-      Report.Add('Gesuchter Pfad: ' + PdfDetachExe);
-      Report.Add('Xpdf-Verzeichnis in den Einstellungen prüfen.');
+    InfoLines.Clear;
+    try
+      AttachmentStats := PDFiumAttachments(PdfFile, '', InfoLines);
+      for I := 0 to InfoLines.Count - 1 do
+        Report.Add('   ' + InfoLines[I]);
+      if AttachmentStats.Failed > 0 then
+        Report.Add('   Hinweis: Die Anlagenprüfung war nicht vollständig.');
+    except
+      on E: Exception do
+        Report.Add('   Anlagenprüfung nicht möglich: ' + E.Message);
     end;
 
-    // 5. Xpdf pdffonts: verwendete Schriftarten und Einbettungsstatus anzeigen.
-    // Die PDF-Datei wird nur gelesen und nicht verändert.
+    // 5. PDFium: Schriftarten und Einbettungsstatus rein lesend auswerten.
     Report.Add('');
     Report.Add('5. PDF-Fonts (Schriftarten)');
-
-    if FileExists(PdfFontsExe) then
-    begin
-      RunPdfTool(PdfFontsExe, PdfQuoteArg(PdfFile), FontsRes);
-
-      if FontsRes.Started and (FontsRes.ErrorText = '') and
-        (FontsRes.ExitCode = 0) then
-      begin
-        if Trim(FontsRes.OutputText) <> '' then
-        begin
-          InfoLines.Text := TrimRight(FontsRes.OutputText);
-          for I := 0 to InfoLines.Count - 1 do
-            Report.Add('   ' + InfoLines[I]);
-        end
-        else
-          Report.Add('pdffonts hat keine Schriftinformationen ausgegeben.');
-      end
-      else
-      begin
-        Report.Add('Font-Prüfung konnte nicht erfolgreich durchgeführt werden.');
-        if FontsRes.ErrorText <> '' then
-          Report.Add('   Hinweis: ' + FontsRes.ErrorText);
-        if Trim(FontsRes.OutputText) <> '' then
-          Report.Add('   ' + TrimRight(FontsRes.OutputText).Replace(
-            #13#10, #13#10 + '   '));
-        if FontsRes.Started and (FontsRes.ExitCode <> 0) then
-          Report.Add('   Exitcode: ' + UIntToStr(FontsRes.ExitCode));
-      end;
-    end
-    else
-    begin
-      Report.Add('NICHT GEPRÜFT: pdffonts.exe wurde nicht gefunden.');
-      Report.Add('Gesuchter Pfad: ' + PdfFontsExe);
-      Report.Add('Xpdf-Verzeichnis in den Einstellungen prüfen.');
+    InfoLines.Clear;
+    try
+      ReadPDFDocumentFonts(PdfFile, InfoLines);
+      for I := 0 to InfoLines.Count - 1 do
+        Report.Add('   ' + InfoLines[I]);
+    except
+      on E: Exception do
+        Report.Add('   Schriftartenprüfung nicht möglich: ' + E.Message);
     end;
 
     Report.Add('');
-    // 6. pdftk: Dokumentdaten lesen und wichtige Felder lesbar ausgeben.
-    // Die Quelldatei wird nicht veraendert.
-    if FileExists(PdfTkExe) then
-    begin
-      TkLines.Clear;
-      RunPdfTool(PdfTkExe,
-        PdfQuoteArg(PdfFile) + ' dump_data_utf8 output ' + PdfQuoteArg(InfoFileName),
-        TkRes);
-      if TkRes.Started and (TkRes.ExitCode = 0) and
-        FileExists(InfoFileName) then
-      begin
-        TkLines.LoadFromFile(InfoFileName, TEncoding.UTF8);
-        TkStatus := 'OK - Dokumentdaten ausgelesen';
-      end
-      else
-        TkStatus := 'WARNUNG - Dokumentdaten konnten nicht zuverlaessig ausgelesen werden';
-
-      Report.Add('6. Dokumentdaten - pdftk');
-      Report.Add('   Status: ' + TkStatus);
-      if TkStatus.StartsWith('OK') then
-      begin
-        Report.Add('   Ausgewertete Angaben:');
-        for I := 0 to TkLines.Count - 1 do
-        begin
-          if Copy(TkLines[I], 1, 8) = 'InfoKey:' then
-          begin
-            if I + 1 < TkLines.Count then
-              if Copy(TkLines[I + 1], 1, 10) = 'InfoValue:' then
-                if Trim(Copy(TkLines[I], 9, MaxInt)) <> '' then
-                  Report.Add('   ' + Trim(Copy(TkLines[I], 9, MaxInt)) + ': ' +
-                    Trim(Copy(TkLines[I + 1], 11, MaxInt)));
-          end
-          else if Copy(TkLines[I], 1, 14) = 'NumberOfPages:' then
-            Report.Add('   Seitenanzahl: ' + Trim(Copy(TkLines[I], 15, MaxInt)));
-        end;
-        if TkLines.Count = 0 then
-          Report.Add('   pdftk hat keine Dokumentdaten geliefert.');
-      end;
-      if TkRes.ErrorText <> '' then
-        Report.Add('   Technischer Hinweis: ' + TkRes.ErrorText);
-    end
-    else
-    begin
-      TkStatus := 'NICHT VERFUEGBAR - pdftk.exe fehlt';
-      Report.Add('6. Dokumentdaten - pdftk');
-      Report.Add('   Status: ' + TkStatus);
-    end;
-
+    // 6. PDF-Dokumentdaten inklusive benutzerdefinierter Info-Einträge.
+    Report.Add('6. Dokumentdaten - qpdf');
+    AppendQpdfDocumentInfo(QpdfExe, PdfFile, Report);
 
     // 7. ExifTool: PDF-Metadaten auslesen (nur lesender Zugriff auf die Quelldatei).
     // -G1 zeigt die Metadatengruppe, -a auch doppelte Tags, -s die Tag-Namen
@@ -5849,11 +5735,8 @@ begin
       WaitForm.Free;
     Report.Free;
     InfoLines.Free;
-    TkLines.Free;
     // Temporäre Dateien/Ordner nach dem Bericht entfernen.
     try
-      if FileExists(TextFileName) then DeleteFile(TextFileName);
-      if FileExists(InfoFileName) then DeleteFile(InfoFileName);
       RemoveDir(TempDir);
     except
       // Temporäre Reste dürfen die Anwendung nicht beeinträchtigen.
@@ -5939,7 +5822,7 @@ var
 
   procedure Log(const S: string);
   begin
-    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + ' ==' + S));
+    Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + S));
   end;
 
   procedure ShowPDF(const FileName: string);
@@ -5995,11 +5878,12 @@ begin
 
       Komprimierung := 100 - FileSizePercent(EndPDF, PDFDatei);
 
-      Log('=> PDF-KOMPRIMIERUNG: ' + Zeile);
-      Log('          Quelldatei: ' + PDFDatei);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
-      Log('           Zieldatei: ' + EndPDF);
-      Log('          Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)) +
+      Log(' =======> PDF-KOMPRIMIERUNG');
+      Log(' -              Befehle: ' + Zeile);
+      Log(' -           Quelldatei: ' + PDFDatei);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei)));
+      Log(' -            Zieldatei: ' + EndPDF);
+      Log(' -           Dateigröße: ' + FormatByteString(MyFileSize(EndPDF)) +
           ' (um ' + IntToStr(Komprimierung) + '% komprimiert)');
 
       CloseFile(F);
@@ -15426,20 +15310,9 @@ begin
     Einstellungen_Form.Edit1.Text := BasePath + 'gs\bin\gswin64c.exe';
     // QPDF
     Einstellungen_Form.Edit4.Text := BasePath + 'qpdf\bin\qpdf.exe';
-    // PDFtk
-    Einstellungen_Form.Edit5.Text := BasePath + 'pdftk\pdftk.exe';
-    // ImageMagick-Converter
-    Einstellungen_Form.Edit7.Text := BasePath + 'ImageMagick\';
-    ImageMagick := IncludeTrailingBackslash(Einstellungen_Form.Edit7.Text) + 'magick.exe';
     // ExifTool
     Einstellungen_Form.Edit8.Text := BasePath + 'ExifTool\';
     ExifTool := IncludeTrailingBackslash(Einstellungen_Form.Edit8.Text) + 'exiftool.exe';
-    // XPDF-Tools
-    Einstellungen_Form.Edit6.Text := BasePath + 'xpdf\bin64\';
-    XPDF_Images := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdfimages.exe';
-    XPDF_ToHTML := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdftohtml.exe';
-    XPDF_Detach := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdfdetach.exe';
-    XPDF_Fonts := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdffonts.exe';
 
     LMDShellFolder1.RootFolder := BasePath + 'Quellverzeichnis';
     LMDShellFolder2.RootFolder := BasePath + 'Zielverzeichnis';
@@ -15496,20 +15369,9 @@ begin
     Einstellungen_Form.Edit1.Text := BasePath + 'gs\bin\gswin64c.exe';
   if Einstellungen_Form.Edit4.Text = '' then
     Einstellungen_Form.Edit4.Text := BasePath + 'qpdf\bin\qpdf.exe';
-  if Einstellungen_Form.Edit5.Text = '' then
-    Einstellungen_Form.Edit5.Text := BasePath + 'pdftk\pdftk.exe';
-  if Einstellungen_Form.Edit7.Text = '' then
-    Einstellungen_Form.Edit7.Text := BasePath + 'ImageMagick\';
-  ImageMagick := IncludeTrailingBackslash(Einstellungen_Form.Edit7.Text) + 'magick.exe';
   if Einstellungen_Form.Edit8.Text = '' then
     Einstellungen_Form.Edit8.Text := BasePath + 'ExifTool\';
   ExifTool := IncludeTrailingBackslash(Einstellungen_Form.Edit8.Text) + 'exiftool.exe';
-  if Einstellungen_Form.Edit6.Text = '' then
-    Einstellungen_Form.Edit6.Text := BasePath + 'xpdf\bin64\';
-  XPDF_Images  := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdfimages.exe';
-  XPDF_ToHTML  := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdftohtml.exe';
-  XPDF_Detach  := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdfdetach.exe';
-  XPDF_Fonts   := IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + 'pdffonts.exe';
 
   Memo1.Height := 64;
 
@@ -16371,297 +16233,198 @@ begin
   end;
 end;
 
-// Verzeichnis löschen
-function DelDir(dir: string): Boolean;
-var
-  fos: TSHFileOpStruct;
-begin
-  ZeroMemory(@fos, SizeOf(fos));
-  with fos do
-  begin
-    wFunc := FO_DELETE;
-    fFlags := FOF_SILENT or FOF_NOCONFIRMATION;
-    pFrom := PChar(dir + #0);
-  end;
-  Result := (0 = ShFileOperation(fos));
-end;
-
 // PDF zu Bilder
 procedure TFreePDF64_Form.ExtractBtnClick(Sender: TObject);
 var
-  ProcID: Cardinal;
-  FileName, Zeile, Memozeile, Bildziel: String;
+  PDFDatei, Bildziel, Basis: string;
+  ShellList: TLMDShellList;
+  Lines: TStringList;
+  Stats: TPDFExtractResult;
+  OldCursor: TCursor;
   F: TextFile;
-  j: Integer;
+  I, J: Integer;
 begin
-  j := 0;
-  if not FileExists(XPDF_Images) then
+  if PDFImageConversionActive or TransferUIActive then Exit;
+  FavClose;
+  if Assigned(wcActive) then
   begin
-    MessageDlgCenter('Achtung: Die Datei "pdfimages.exe" fehlt im Ordner "' +
-      IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + '"!',
-      mtError, [mbOk]);
+    if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
+    else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
+  end;
+  if LMDShellList1.Focused then ShellList := LMDShellList1
+  else ShellList := LMDShellList2;
+  PDFDatei := '';
+  if (ShellList.SelCount = 1) and Assigned(ShellList.SelectedItem) then
+    PDFDatei := ShellList.SelectedItem.PathName;
+  if not SameText(ExtractFileExt(PDFDatei), '.pdf') or not FileExists(PDFDatei) then
+  begin
+    MessageDlgCenter('PDF-Bilder: Bitte EINE PDF-Datei auswählen!', mtInformation, [mbOk]);
     Exit;
   end;
-  Bildziel := IncludeTrailingBackslash(Ziel) + 'Extrahierte Bilder';
-
-  FavClose;
-
-  // Was war die letzte aktive Komponente?
-  if wcActive.Name = 'LMDShellList1' then
-    LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then
-    LMDShellList2.SetFocus;
-
-  if (LMDShellList1.Focused and (LMDShellList1.SelCount = 1)) or
-    (LMDShellList2.Focused and (LMDShellList2.SelCount = 1)) then
+  // Wie bisher separate Ausgabeordner, keine vorhandenen Bilder überschreiben.
+  Basis := IncludeTrailingPathDelimiter(Ziel) + 'Extrahierte Bilder';
+  Bildziel := Basis;
+  J := 0;
+  while DirectoryExists(Bildziel) or FileExists(Bildziel) do
   begin
-    if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-      FileName := ExtractFileName(LMDShellList1.SelectedItem.PathName)
-    else
-      FileName := ExtractFileName(LMDShellList2.SelectedItem.PathName);
-    // Wenn der Zielordner schon vorhanden ist, dann Umbenennen...
-    repeat
-      Ziel2 := Bildziel;
-      // Gibt es Ziel2, dann INC...
-      if DirectoryExists(Ziel2) then
+    Inc(J);
+    Bildziel := Basis + '_' + IntToStr(J);
+  end;
+
+  Lines := TStringList.Create;
+  Stats := Default(TPDFExtractResult);
+  OldCursor := Screen.Cursor;
+  try
+    Screen.Cursor := crHourGlass;
+    try
+      Stats := PDFiumExtractImages(PDFDatei, Bildziel, Lines);
+    except
+      on E: Exception do
       begin
-        INC(j);
-        Ziel2 := Bildziel + '_' + IntToStr(j);
+        Inc(Stats.Failed);
+        Lines.Add('Fehler bei der Bildextraktion: ' + E.Message);
       end;
-      // Wiederhole alles solange...
-    until not DirectoryExists(Ziel2);
-    Bildziel := Ziel2;
-
-    // Abfrage, ob das Extrahieren funktionieren wird...
-    if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-      Zeile := XPDF_Images + ' -j "' + LMDShellList1.SelectedItem.PathName
-        + '" >NIL'
-    else
-      Zeile := XPDF_Images + ' -j "' + LMDShellList2.SelectedItem.PathName
-        + '" >NIL';
-
-    ProcID := 0;
-    // Ja wird funktionieren. Weiter geht's mit Erstellung der Ziel-Verzeichnisse...
-    if RunProcess(Zeile, SW_HIDE, True, @ProcID) = 0 then
-    begin
-      // Verzeichnis erstellen "Extrahierte Bilder"
-      if System.SysUtils.ForceDirectories(Bildziel) then
-        if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-          Zeile := XPDF_Images + ' -j "' + LMDShellList1.SelectedItem.PathName +
-            '" "' + Bildziel + '\' + FileName + '"'
-        else
-          Zeile := XPDF_Images + ' -j "' + LMDShellList2.SelectedItem.PathName +
-            '" "' + Bildziel + '\' + FileName + '"';
-      // Starte nun die richtige Erstellung...
-      if RunProcess(Zeile, SW_HIDE, True, @ProcID) = 0 then
-        if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-          Memozeile := XPDF_Images + ' -j "' +
-            LMDShellList1.SelectedItem.PathName + '" "' + Bildziel + '\' +
-            ExtractFileName(FileName) + '-xxxx.xxx' + '"'
-        else
-          Memozeile := XPDF_Images + ' -j "' +
-            LMDShellList2.SelectedItem.PathName + '" "' + Bildziel + '\' +
-            ExtractFileName(FileName) + '-xxxx.xxx' + '"'
-    end
-    else
-    begin
-      MessageDlgCenter('Fehler beim Extrahieren von Bildern aus der Datei: "' +
-        FileName + '".' + #13 +
-        'Vermutlich ist die PDF-Datei verschlüsselt, enthält kein Bild oder es ist keine PDF-Datei?!',
-        mtError, [mbOk]);
-      ProgressBar1.Position := 0;
-      Exit;
     end;
-
-    if IsEmptyFolder(Bildziel) then
-    begin
-      DelDir(Bildziel);
-      MessageDlgCenter('Fehler beim Extrahieren von Bildern aus der Datei: "' +
-        FileName + '".' + #13 +
-        'Vermutlich ist die PDF-Datei verschlüsselt, enthält kein Bild oder es ist keine PDF-Datei?!',
-        mtError, [mbOk]);
-      Exit;
-    end;
-    if Einstellungen_Form.SystemklangCB.Checked then
-      PlaySoundFile(ExtractFilePath(Application.ExeName) +
-        'sounds\confirmation.wav');
-
-    // FreePDF64Log.txt
+    Lines.Insert(0, 'Zielverzeichnis: ' + Bildziel);
+    Memo1.Lines.Assign(Lines);
     if Logdatei.Checked then
     begin
-      Memo1.Lines.Text := Memozeile;
-      // Logdatei (FreePDF64Log.txt) öffnen/beschreiben etc.
-      AssignFile(F, PChar(ExtractFilePath(Application.ExeName) +
-        'FreePDF64Log.txt'));
+      AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
+      try Append(F) except Rewrite(F) end;
       try
-        Append(F);
-      except
-        Rewrite(F)
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' =======> EXTRAHIERTE BILDER'));
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' -              Befehle: PDFium: "' + PDFDatei + '" -> "' + Bildziel + '"'));
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' -           Quelldatei: ' + PDFDatei));
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' -           Dateigröße: ' + FormatByteString(MyFileSize(PDFDatei))));
+        for I := 0 to Lines.Count - 1 do
+          Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) + ' - ' + Lines[I]));
+      finally
+        CloseFile(F);
       end;
-      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-        ' ==> EXTRAHIERTE BILDER: ' + Zeile));
-      if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-      begin
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' -           Quelldatei: ' + LMDShellList1.SelectedItem.PathName));
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' -           Dateigröße: ' + FormatByteString
-          (MyFileSize(LMDShellList1.SelectedItem.PathName))));
-      end
-      else
-      begin
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' -           Quelldatei: ' + LMDShellList2.SelectedItem.PathName));
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' -           Dateigröße: ' + FormatByteString
-          (MyFileSize(LMDShellList2.SelectedItem.PathName))));
-      end;
-      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-        ' -        Zieldatei(en): ' + IncludeTrailingBackslash(Bildziel) +
-        ExtractFileName(FileName) + '-xxxx.xxx'));
-      Closefile(F);
     end;
+  finally
+    Screen.Cursor := OldCursor;
+    Lines.Free;
   end;
-
-  if Uppercase(ExtractFileExt(FileName)) <> '.PDF' then
-  begin
-    MessageDlgCenter
-      ('PDF Bilder extrahieren: Bitte EINE PDF-Datei aus dem Quell- oder Zielverzeichnis auswählen!',
-      mtInformation, [mbOk]);
-    Exit;
-  end;
+  ExpandBottomDetails;
+  Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
+  MemoSearchOpen;
+  if Stats.Failed > 0 then
+    MessageDlgCenter('Bildextraktion nicht vollständig. Bitte die Ausgabe prüfen.',
+      mtWarning, [mbOk])
+  else if Stats.Saved = 0 then
+    MessageDlgCenter('Die PDF enthält keine extrahierbaren Bildobjekte.', mtInformation, [mbOk])
+  else if Einstellungen_Form.SystemklangCB.Checked then
+    PlaySoundFile(ExtractFilePath(Application.ExeName) + 'sounds\confirmation.wav');
 end;
 
 // Erstelle PDF zu HTML
 procedure TFreePDF64_Form.HTMLBtnClick(Sender: TObject);
 var
-  ProcID: Cardinal;
-  FileName, Zeile, Memozeile, HTMLZiel: String;
+  PDFDatei, HTMLZiel, Basis, IndexFile: string;
+  ShellList: TLMDShellList;
+  PageCount, Warnings, J: Integer;
   F: TextFile;
-  j: Integer;
 begin
-  j := 0;
-  if not FileExists(XPDF_ToHTML) then
-  begin
-    MessageDlgCenter('Achtung: Die Datei "pdftohtml.exe" fehlt im Ordner "' +
-      IncludeTrailingBackslash(Einstellungen_Form.Edit6.Text) + '"!',
-      mtError, [mbOk]);
-    Exit;
-  end;
-  HTMLZiel := IncludeTrailingBackslash(Ziel) + 'HTML';
-
+  if PDFImageConversionActive or TransferUIActive or Überwachung_Erstellung then Exit;
   FavClose;
-
-  // Was war die letzte aktive Komponente?
-  if wcActive.Name = 'LMDShellList1' then
-    LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then
-    LMDShellList2.SetFocus;
-
-  if (LMDShellList1.Focused and (LMDShellList1.SelCount = 1)) or
-    (LMDShellList2.Focused and (LMDShellList2.SelCount = 1)) then
+  if Assigned(wcActive) then
   begin
-    if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-      FileName := ExtractFileName(LMDShellList1.SelectedItem.PathName)
-    else
-      if LMDShellList2.Focused and (LMDShellList2.SelCount = 1) then
-      FileName := ExtractFileName(LMDShellList2.SelectedItem.PathName);
-
-    if Uppercase(ExtractFileExt(FileName)) <> '.PDF' then
-    begin
-      MessageDlgCenter
-        ('PDF zu HTML: Bitte EINE PDF-Datei aus dem Quell- oder Zielverzeichnis auswählen!',
-        mtInformation, [mbOk]);
-      Exit;
-    end;
-
-    // Wenn der Zielordner schon vorhanden ist, dann Umbenennen...
-    repeat
-      Ziel2 := HTMLZiel;
-      // Gibt es Ziel2, dann INC...
-      if DirectoryExists(Ziel2) then
-      begin
-        INC(j);
-        Ziel2 := HTMLZiel + '_' + IntToStr(j);
-      end;
-      // Wiederhole alles solange...
-    until not DirectoryExists(Ziel2);
-    HTMLZiel := Ziel2;
-
-    if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-      Zeile := XPDF_ToHTML + ' -meta -overwrite -q "' +
-        LMDShellList1.SelectedItem.PathName + '" "' + HTMLZiel + '"'
-    else
-      Zeile := XPDF_ToHTML + ' -meta -overwrite -q "' +
-        LMDShellList2.SelectedItem.PathName + '" "' + HTMLZiel + '"';
-
-    // Starte die Erstellung...
-    ProcID := 0;
-    if RunProcess(Zeile, SW_HIDE, True, @ProcID) = 0 then
-    begin
-      if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-        Memozeile := XPDF_ToHTML + ' -meta -overwrite -q "' +
-          LMDShellList1.SelectedItem.PathName + '" "' + HTMLZiel + '\"'
-      else
-        Memozeile := XPDF_ToHTML + ' -meta -overwrite -q "' +
-          LMDShellList2.SelectedItem.PathName + '" "' + HTMLZiel + '\"';
-      Memo1.Lines.Text := Memozeile;
-      // FreePDF64Log.txt
-      if Logdatei.Checked then
-      begin
-        // Logdatei (FreePDF64Log.txt) öffnen/beschreiben etc.
-        AssignFile(F, PChar(ExtractFilePath(Application.ExeName) +
-          'FreePDF64Log.txt'));
-        try
-          Append(F);
-        except
-          Rewrite(F)
-        end;
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' =========> PDF ZU HTML: ' + Zeile));
-        if LMDShellList1.Focused and (LMDShellList1.SelCount = 1) then
-        begin
-          Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-            ' -           Quelldatei: ' + LMDShellList1.SelectedItem.PathName));
-          Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-            ' -           Dateigröße: ' + FormatByteString
-            (MyFileSize(LMDShellList1.SelectedItem.PathName))));
-        end
-        else
-        begin
-          Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-            ' -           Quelldatei: ' + LMDShellList2.SelectedItem.PathName));
-          Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-            ' -           Dateigröße: ' + FormatByteString
-            (MyFileSize(LMDShellList2.SelectedItem.PathName))));
-        end;
-        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-          ' -      Zielverzeichnis: ' + HTMLZiel));
-        Closefile(F);
-
-        if Einstellungen_Form.SystemklangCB.Checked then
-          PlaySoundFile(ExtractFilePath(Application.ExeName) +
-            'sounds\confirmation.wav');
-      end;
-    end
-    else
-    begin
-      MessageDlgCenter('Fehler beim Konvertieren zu HTML aus der Datei: "' +
-        FileName + '".' + #13 +
-        'Vermutlich ist die PDF-Datei verschlüsselt oder es ist keine PDF-Datei?!',
-        mtError, [mbOk]);
-      ProgressBar1.Position := 0;
-      if IsEmptyFolder(IncludeTrailingBackslash(Ziel) + 'HTML') then
-        DelDir(IncludeTrailingBackslash(Ziel) + 'HTML');
-    end;
-  end
-  else
+    if wcActive.Name = 'LMDShellList1' then LMDShellList1.SetFocus
+    else if wcActive.Name = 'LMDShellList2' then LMDShellList2.SetFocus;
+  end;
+  if LMDShellList1.Focused then ShellList := LMDShellList1
+  else ShellList := LMDShellList2;
+  PDFDatei := '';
+  if (ShellList.SelCount = 1) and Assigned(ShellList.SelectedItem) then
+    PDFDatei := ShellList.SelectedItem.PathName;
+  if not SameText(ExtractFileExt(PDFDatei), '.pdf') or not FileExists(PDFDatei) then
   begin
-    MessageDlgCenter
-      ('Konvertieren PDF zu HTML: Bitte EINE PDF-Datei aus dem Quell- oder Zielverzeichnis auswählen!',
-      mtInformation, [mbOk]);
+    MessageDlgCenter('PDF zu HTML: Bitte EINE PDF-Datei auswählen!', mtInformation, [mbOk]);
     Exit;
   end;
+
+  Basis := IncludeTrailingPathDelimiter(Ziel) + 'HTML';
+  HTMLZiel := Basis;
+  J := 0;
+  while DirectoryExists(HTMLZiel) or FileExists(HTMLZiel) do
+  begin
+    Inc(J);
+    HTMLZiel := Basis + '_' + IntToStr(J);
+  end;
+  IndexFile := IncludeTrailingPathDelimiter(HTMLZiel) + 'index.html';
+  PageCount := 0;
+  Warnings := 0;
+  // Keine parallele PDFium-Verarbeitung über die automatische Überwachung.
+  PDFImageConversionActive := True;
+  try
+    try
+      RunArchiveProgress(Self, 'PDF zu HTML', procedure
+      begin
+        PageCount := PDFiumExportHTML(PDFDatei, HTMLZiel,
+          procedure(const Info: string; Completed, Total: Integer)
+          begin
+            ReportArchiveProgress(Info, Completed, Total);
+          end, Warnings);
+      end);
+    except
+      on E: EAbort do Exit;
+      on E: Exception do
+      begin
+        MessageDlgCenter('PDF zu HTML: ' + E.Message, mtError, [mbOk]);
+        Exit;
+      end;
+    end;
+  finally
+    PDFImageConversionActive := False;
+    // Eine während eines längeren Exports eingetroffene Druckdatei darf
+    // nicht wegen der Wartezeit des Exportdialogs als veraltet gelten.
+    if PDF_UeberwachungAktiv then PDF_Ueberwachung_StartTick := GetTickCount;
+  end;
+  if PageCount <= 0 then Exit;
+
+  Memo1.Clear;
+  Memo1.Lines.Add('PDFium – PDF zu HTML');
+  Memo1.Lines.Add('Quelldatei: ' + PDFDatei);
+  Memo1.Lines.Add('Seiten: ' + IntToStr(PageCount));
+  Memo1.Lines.Add('Zieldatei: ' + IndexFile);
+  if Warnings > 0 then
+    Memo1.Lines.Add('Hinweis: Textebene auf ' + IntToStr(Warnings) + ' Seite(n) nicht lesbar.');
+  if Logdatei.Checked then
+  begin
+    AssignFile(F, PChar(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt'));
+    try Append(F) except Rewrite(F) end;
+    try
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' =======> FORMATAUSWAHL: PDF zu HTML'));
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' -              Befehle: PDFium: "' + PDFDatei + '" -> "' + IndexFile + '"'));
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' -           Quelldatei: ' + PDFDatei));
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' -               Seiten: ' + IntToStr(PageCount)));
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' -            Zieldatei: ' + IndexFile));
+      if Warnings > 0 then
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' - Hinweis: Textebene auf ' + IntToStr(Warnings) + ' Seite(n) nicht lesbar.'));
+    finally
+      CloseFile(F);
+    end;
+  end;
+  ExpandBottomDetails;
+  Memo1.Perform(EM_LineScroll, 0, -Memo1.Lines.Count - 1);
+  MemoSearchOpen;
+  if Einstellungen_Form.SystemklangCB.Checked then
+    PlaySoundFile(ExtractFilePath(Application.ExeName) + 'sounds\confirmation.wav');
+  if Einstellungen_Form.AnzeigenCB.Checked then
+    if ShellExecute(Handle, 'open', PChar(IndexFile), nil, nil, SW_SHOWNORMAL) <= 32 then
+      MessageDlgCenter('HTML wurde erstellt. Der Browser konnte nicht geöffnet werden.',
+        mtInformation, [mbOk]);
 end;
 
 procedure TFreePDF64_Form.LMDShellList1Click(Sender: TObject);
@@ -18867,7 +18630,12 @@ begin
       end;
 
       Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
-        ' =======> ZUSAMMENFÜGEN: ' + Memo1.Lines.Text));
+        ' =======> ZUSAMMENFÜGEN'));
+      Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+        ' -              Befehle: ' + Ghostscript + ' ' + A1));
+      if QPDF_Zeile <> '' then
+        Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
+          ' -              Befehle: ' + QPDF_Zeile));
       for I := 0 to Auswahl_Form.FileList.Items.Count - 1 do
         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss', Now) +
           ' -            Dateiname: ' + PChar(Auswahl_Form.FileList.Items[I]
@@ -19554,14 +19322,15 @@ var
   StartUp: TStartupInfo;
   Process: TProcessInformation;
   InpHandle, OutpHandle: THandle;
-  fExitCode, ProcID: Cardinal;
+  fExitCode: Cardinal;
   AP1, AP1_1, AP1_2, AP1_3, AP1_4, AP1_5, AP3_1, DokuSicherheit, AX, Memozeile,
     DS1, DS2, DS3, DS4, DS5, Spin1, Spin2, VonSpin, BisSpin, Ziel3, Zielanz,
     PZiel, NZiel, QPDFZiel, QPDF_Zeile, z, JV, Endzielname, Datei_Vorne,
     QPDF_ExtractFile, Datei_Hinten, DateiEndung, Buttontext: String;
   F: TextFile;
   CreatedPDFViewerRequested, ZipSource, IsSourceFolder: Boolean;
-  ZipRoot, OriginalSource: string;
+  ZipRoot, OriginalSource, ImageSource, ImageTarget: string;
+  CreatorResult: TPdfToolResult;
 const
   PDFLevels : array[0..3] of string = ('1.4', '1.5', '1.6', '1.7');
   DPIs:       array[0..5] of string = ('72', '96', '150', '300', '600', '720');
@@ -19576,6 +19345,8 @@ begin
   { --------------------------------------------------------------- }
   { Automatische Verarbeitung aus dem Überwachungsordner             }
   { --------------------------------------------------------------- }
+  if PDFImageConversionActive then Exit;
+  PDFImageCreationOK := False;
   CreatedPDFViewerRequested := False;
   UeberwachungsAufruf := Überwachung_Erstellung and (PDF_UeberwachungsDatei <> '');
 
@@ -19820,6 +19591,9 @@ begin
         DeleteZipRoot(ZipRoot);
         ZipRoot := '';
         if FAbbrechen then Break;
+        // Für jede Datei den Status und den Anzeigepfad neu bestimmen.
+        PDFImageCreationOK := False;
+        Zielanz := '';
         if not UeberwachungsAufruf then
         begin
           if not Assigned(LMDShellList1.Selected) then Break;
@@ -20114,19 +19888,46 @@ begin
               AP3_1 +
               ') <</PageSize 2 index viewJPEGgetsize 2 array astore>> setpagedevice viewJPEG"';
 
-          // Erstellung BMP/PNG/TIFF to PDF
+          // BMP/PNG/TIFF direkt mit PDFium und Windows-Grafikdecoder erstellen.
           if Einstellungen_Form.AuswahlRG.ItemIndex in [10, 12, 13] then
           begin
-            ProcID := 0;
-            // Starte nun die richtige Erstellung...
-            if RunProcess(ImageMagick +
-              ' -define pdf:Author="" -define pdf:Creator="FreePDF64 (https://github.com/FreePDF64)" "'
-              +
-              AP3 + '" "' + Ziel + Hochkommata, SW_HIDE, True, @ProcID) = 0 then
-              Memozeile := ImageMagick +
-                ' -define pdf:Author="" -define pdf:Creator="FreePDF64 (https://github.com/FreePDF64)" "'
-                +
-                AP3 + '" "' + Ziel + Hochkommata;
+            Res := False;
+            ImageSource := AP3;
+            ImageTarget := Ziel;
+            Memozeile := 'PDFium: ' + PdfQuoteArg(ImageSource) + ' -> ' + PdfQuoteArg(ImageTarget);
+            PDFImageConversionActive := True;
+            try
+              PDFImageCreationOK := CreateImagePDF(ImageSource, ImageTarget,
+                function(Done, Total: Integer): Boolean
+                begin
+                  if Total > 0 then ProgressBar1.Position := MulDiv(Done, 95, Total);
+                  Application.ProcessMessages;
+                  Result := not FAbbrechen;
+                end);
+            finally
+              PDFImageConversionActive := False;
+              AP3 := ImageSource;
+              Ziel := ImageTarget;
+            end;
+            if not PDFImageCreationOK then
+            begin
+              AppendMemoText('Bildkonvertierung abgebrochen.');
+              Break;
+            end;
+            // Die bisherige Creator-Angabe beibehalten, soweit ExifTool verfügbar ist.
+            // Ohne diese optionale Metadatenangabe bleibt die erzeugte PDF gültig.
+            if FileExists(ExifTool) then
+            begin
+              if not RunPdfTool(ExifTool, '-overwrite_original ' +
+                PdfQuoteArg('-PDF:Creator=FreePDF64 (https://github.com/FreePDF64)') +
+                ' ' + PdfQuoteArg(ImageTarget), CreatorResult) or
+                (CreatorResult.ExitCode <> 0) then
+                Memozeile := Memozeile + sLineBreak +
+                  'Hinweis: Creator-Metadaten konnten nicht gesetzt werden.';
+            end
+            else
+              Memozeile := Memozeile + sLineBreak +
+                'Hinweis: Creator-Metadaten nicht gesetzt (ExifTool fehlt).';
           end;
 
           // PDF-Erstellung von 128-Bit PS/PDF
@@ -20995,9 +20796,7 @@ begin
                       if Einstellungen_Form.AuswahlRG.ItemIndex in [10, 12, 13] then
                       begin
                         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss',
-                          Now) + ' -              Befehle: ' + ImageMagick +
-                          ' -define pdf:Author="" -define pdf:Creator="FreePDF64 (https://github.com/FreePDF64)" "'
-                          + AP3 + '" "' + Ziel + '"'));
+                          Now) + ' -              Befehle: ' + Memozeile));
                         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss',
                           Now) + ' -           Quelldatei: ' + AP3));
                         Writeln(F, PChar(FormatDateTime('dd.mm.yyyy hh:mm:ss',
@@ -21034,75 +20833,59 @@ begin
             StartUp.hStdError := 0;
           end;
         end;
-        // Auch beim automatischen PostScript-Druckauftrag die erstellte
-        // PDF nur bei aktivierter AnzeigenCB im Register-Anzeiger oeffnen.
-        // ShowPDFInTabs aktiviert das PDF-Fenster im Vordergrund.
-        if Einstellungen_Form.AnzeigenCB.Checked then
+        // Erst nach abgeschlossener Erstellung und nur auf Wunsch anzeigen.
+        // BMP/PNG/TIFF werden direkt mit PDFium erzeugt und benötigen
+        // einen eigenen, erreichbaren Anzeigezweig.
+        if Einstellungen_Form.AnzeigenCB.Checked and not FAbbrechen then
         begin
-          if Einstellungen_Form.AuswahlRG.ItemIndex in [0, 11] then // PDF anzeigen
+          if Einstellungen_Form.AuswahlRG.ItemIndex in [10, 12, 13] then
           begin
+            if PDFImageCreationOK and FileExists(ImageTarget) and
+              SameText(ExtractFileExt(ImageTarget), '.pdf') then
+            begin
+              OpenCreatedPDFInViewer(ImageTarget);
+              CreatedPDFViewerRequested := True;
+            end;
+          end
+          else if Einstellungen_Form.AuswahlRG.ItemIndex in [0, 11] then
+          begin
+            // Die endgültige PDF, gegebenenfalls die komprimierte Kopie,
+            // anzeigen (nicht die Ausgabe einer zuvor verarbeiteten Datei).
+            Zielanz := Ziel;
             if Einstellungen_Form.PDF_Shrink2.Enabled and
               Einstellungen_Form.PDF_Shrink2.Checked then
             begin
               if not Einstellungen_Form.Shrink2CB.Checked then
-              begin
-                QPDF_ExtractFile := 'K_' + ExtractFileName(Ziel);
-                Zielanz := ExtractFilePath(Ziel) + QPDF_ExtractFile;
-              end else
-                Zielanz := Ziel;
+                Zielanz := ExtractFilePath(Ziel) + 'K_' + ExtractFileName(Ziel);
             end
-            else if Einstellungen_Form.PDF_Shrink.Enabled and Einstellungen_Form.PDF_Shrink.Checked then
-              Zielanz := ExtractFilePath(Ziel) + 'K_' + ExtractFileName(Ziel)
-            else if Zielanz = Ziel then
+            else if Einstellungen_Form.PDF_Shrink.Enabled and
+              Einstellungen_Form.PDF_Shrink.Checked then
+              Zielanz := ExtractFilePath(Ziel) + 'K_' + ExtractFileName(Ziel);
+
+            // Bestehende AES-Anzeigelogik beibehalten.
+            if (Encrypt_Form.EncryptCombo.ItemIndex = 1) and FileExists(Ziel) then
               Zielanz := Ziel;
 
-            // Falls in einem Erstellungszweig keine explizite
-            // Zielanz-Zuweisung erfolgte, immer die tatsächlich
-            // erstellte Zieldatei verwenden.
-            if Zielanz = '' then
-              Zielanz := Ziel;
-
-            if Einstellungen_Form.AuswahlRG.ItemIndex in [10, 12, 13] then // PDF anzeigen
-              Zielanz := Ziel;
-
-            // Erstellte PDF-Datei ohne kuenstliche Zusatzpause extern anzeigen.
-            // Die Erzeugung/Verarbeitung ist an dieser Stelle bereits abgeschlossen.
-            if Einstellungen_Form.AuswahlRG.ItemIndex in [0, 11] then
+            if FileExists(Zielanz) then
             begin
-              if (Encrypt_Form.EncryptCombo.ItemIndex = 1) and FileExists(Ziel) then
-              begin
-                OpenCreatedPDFInViewer(Ziel);
-                CreatedPDFViewerRequested := True;
-              end
-              else if FileExists(Zielanz) then
-              begin
-                OpenCreatedPDFInViewer(Zielanz);
-                CreatedPDFViewerRequested := True;
-              end;
-            end
-            else if Einstellungen_Form.AuswahlRG.ItemIndex in [10, 12, 13] then
-            begin
-              // Kein PDF: die bisherige Ausgabe-/Anzeigelogik separat erhalten.
-              if SameText(ExtractFileExt(Ziel), '.pdf') then
-              begin
-                OpenCreatedPDFInViewer(Ziel);
-                CreatedPDFViewerRequested := True;
-              end;
-            end else
-              if Einstellungen_Form.AuswahlRG.ItemIndex in [1, 3] then // PS/DOCX/TXT
-              begin
-                if Einstellungen_Form.Edit2.Text = '' then
-                  ShellExecute(Application.Handle, NIL, PChar('"' + Ziel + '"'),
-                    NIL, NIL, SW_SHOWNORMAL)
-                else
-                  ShellExecute(Application.Handle, 'open', PChar(Einstellungen_Form.Edit2.Text), PChar('"' + Ziel + '"'),
-                               NIL, SW_SHOWNORMAL);
-              end
-              else if (Einstellungen_Form.AuswahlRG.ItemIndex > 6) and
-              (Einstellungen_Form.AuswahlRG.ItemIndex < 10) then // TIFF
-                ShellExecute(Application.Handle, NIL, PChar('"' + Ziel + '"'), NIL, NIL, SW_SHOWNORMAL);
+              OpenCreatedPDFInViewer(Zielanz);
+              CreatedPDFViewerRequested := True;
+            end;
+          end
+          else if Einstellungen_Form.AuswahlRG.ItemIndex in [1, 3] then // PS/TXT
+          begin
+            if Einstellungen_Form.Edit2.Text = '' then
+              ShellExecute(Application.Handle, NIL, PChar('"' + Ziel + '"'),
+                NIL, NIL, SW_SHOWNORMAL)
+            else
+              ShellExecute(Application.Handle, 'open', PChar(Einstellungen_Form.Edit2.Text),
+                PChar('"' + Ziel + '"'), NIL, SW_SHOWNORMAL);
+          end
+          else if (Einstellungen_Form.AuswahlRG.ItemIndex > 6) and
+            (Einstellungen_Form.AuswahlRG.ItemIndex < 10) then // TIFF
+            ShellExecute(Application.Handle, NIL, PChar('"' + Ziel + '"'),
+              NIL, NIL, SW_SHOWNORMAL);
         end;
-        end; // Einstellungen_Form.AnzeigenCB.Checked
         // Progressbar
         ProgressBar1.Position := 100;
         // Abbrechen-Taste gedrückt...

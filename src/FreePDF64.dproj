@@ -104,6 +104,10 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="uPortableViewerLauncher.pas"/>
+        <DCCReference Include="uFreePDFImagePDF.pas"/>
+        <DCCReference Include="uFreePDFFontAnalysis.pas"/>
+        <DCCReference Include="uFreePDFTextAnalysis.pas"/>
+        <DCCReference Include="uFreePDFDocumentTools.pas"/>
         <DCCReference Include="LMDShConsts.pas"/>
         <DCCReference Include="FreePDF64_Unit.pas">
             <Form>FreePDF64_Form</Form>

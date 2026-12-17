@@ -66,7 +66,7 @@ begin
   end;
 end;
 
-// Zum Schnellzugriff hinzufügen
+// Zum Favoriten hinzufügen
 procedure TFavoriten_Form.BitBtn1Click(Sender: TObject);
 var
   i, j, k: Integer;
