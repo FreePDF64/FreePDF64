@@ -103,8 +103,8 @@ begin
   if AMode = samIdle then
     if AMarks.ContainsKey(AKey) then AMode := samUnmark
     else AMode := samMark;
-  // Der erste markierbare Eintrag bestimmt den Modus bis zum Loslassen
-  // von Umschalt. Vorhandene andere Markierungen bleiben unangetastet.
+  // Der erste markierbare Eintrag bestimmt den Modus einer gehaltenen
+  // Pfeiltaste. Ein neuer Tastendruck beginnt wieder im Modus samIdle.
   if AMode = samMark then
   begin
     if not AMarks.ContainsKey(AKey) then
@@ -616,10 +616,12 @@ begin
   LastChanged := -1;
   if AArrowStep then
   begin
-    // Nur den verlassenen Eintrag bearbeiten, nie das Pfeiltastenziel.
-    if AFromIndex = AToIndex then Exit;
-    if ApplyShiftArrowMark(FMarkedEntries, MarkedKey(AFromIndex),
-      FShiftArrowMode) then
+    // Nur den Ausgangseintrag bearbeiten, nie das Pfeiltastenziel.
+    // Am Listenrand einmal pro Tastendruck toggeln, nicht bei Wiederholung.
+    K := MarkedKey(AFromIndex);
+    if (AFromIndex = AToIndex) and
+       ((FShiftArrowMode <> samIdle) or (K = '')) then Exit;
+    if ApplyShiftArrowMark(FMarkedEntries, K, FShiftArrowMode) then
     begin
       FirstChanged := AFromIndex;
       LastChanged := AFromIndex;

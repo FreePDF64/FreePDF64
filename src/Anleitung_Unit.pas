@@ -89,7 +89,7 @@ begin
     'Strg+A|Alle Einträge markieren.' + #10 +
     'Strg+Klick|Rote Markierung umschalten.' + #10 +
     'Umschalt+Klick|Einen Bereich markieren.' + #10 +
-    'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren. Der erste Eintrag bestimmt den Modus. Andere Markierungen bleiben erhalten.' + #10 +
+    'Umschalt+Pfeil hoch/runter|Ausgangseintrag bei jedem neuen Tastendruck umschalten. Beim Halten der Pfeiltaste bleibt der Markier- oder Entmarkiermodus erhalten.' + #10 +
     'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
     '@Favoriten' + #10 +
     'Lesezeichen-Symbol|Favoritenliste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +

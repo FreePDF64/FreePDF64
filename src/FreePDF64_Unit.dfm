@@ -1285,9 +1285,9 @@
         ParentFont = False
         TabOrder = 4
         object FavRechts: TSpeedButton
-          Left = 636
+          Left = 626
           Top = 1
-          Width = 45
+          Width = 55
           Height = 43
           Hint = 'Favoriten'
           Margins.Left = 8
@@ -1695,9 +1695,9 @@
         ExplicitHeight = 40
       end
       object FavLinks: TSpeedButton
-        Left = 600
+        Left = 592
         Top = 1
-        Width = 47
+        Width = 55
         Height = 43
         Hint = 'Favoriten'
         Margins.Left = 8
@@ -1718,7 +1718,7 @@
         ParentShowHint = False
         ShowHint = True
         OnClick = FavLinksClick
-        ExplicitLeft = 593
+        ExplicitLeft = 585
         ExplicitHeight = 40
       end
       object ComboBoxL: TComboBox

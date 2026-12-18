@@ -685,6 +685,7 @@ type
       FDriveProbeTick: UInt64;
       FDriveMenuActive: Boolean;
       FDriveSelectionBusy: Boolean;
+      FPaneTabFocusSwitch: Boolean;
       FDriveTimer: TTimer;
       FDriveInfoTick: UInt64;
       wcActive, wcPrevious: TWinControl;
@@ -1240,7 +1241,7 @@ var
   ColumnMask: PCardinal;
   ColumnWidthPtr: PInteger;
   OriginalColumnWidth: Integer;
-  HotIndex: LRESULT;
+  HotIndex, FocusIndex: LRESULT;
   MouseOverItem: Boolean;
   PaintRegion: HRGN;
 begin
@@ -1427,7 +1428,19 @@ begin
   end;
 
   if (uMsg = WM_SETFOCUS) or (uMsg = WM_KILLFOCUS) then
-    InvalidateRect(hWnd, nil, False);
+  begin
+    if Form.FPaneTabFocusSwitch then
+    begin
+      // Nur den eigenen Cursorrahmen aktualisieren. Die native Liste
+      // zeichnet die von ihr geänderten Auswahlzustände selbst neu.
+      FocusIndex := FPDefSubclassProc(hWnd, LVM_GETNEXTITEM,
+        High(NativeUInt), LVNI_FOCUSED);
+      if FocusIndex >= 0 then
+        FPDefSubclassProc(hWnd, LVM_REDRAWITEMS, NativeUInt(FocusIndex), FocusIndex);
+    end
+    else
+      InvalidateRect(hWnd, nil, False);
+  end;
 end;
 
 
@@ -9550,10 +9563,12 @@ procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Bool
 var Side: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     LeftList, RightList, TargetList: TWinControl;
 begin
-  // Umschalt kann auch außerhalb der Dateiliste losgelassen werden.
-  // Eine neue Betätigung setzt den Modus vorsorglich ebenfalls zurück.
+  // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
+  // auch wenn Umschalt zwischen zwei Tastendrücken gehalten wird.
+  // Nur die automatische Tastenwiederholung behält den bisherigen Modus.
   if ((Msg.wParam = VK_SHIFT) or (Msg.wParam = VK_LSHIFT) or
-      (Msg.wParam = VK_RSHIFT)) and
+      (Msg.wParam = VK_RSHIFT) or (Msg.wParam = VK_UP) or
+      (Msg.wParam = VK_DOWN)) and
      (((Msg.message = WM_KEYUP) or (Msg.message = WM_SYSKEYUP)) or
       (((Msg.message = WM_KEYDOWN) or (Msg.message = WM_SYSKEYDOWN)) and
        ((NativeUInt(Msg.lParam) and $40000000) = 0))) then
@@ -9604,7 +9619,25 @@ begin
     if Assigned(TargetList) and TargetList.CanFocus then
     begin
       Handled := True;
-      TargetList.SetFocus;
+      if not Assigned(FZipViews[1]) and not Assigned(FZipViews[2]) then
+      begin
+        // OnEnter läuft während des Fokuswechsels. Die native Auswahl
+        // einmal danach abgleichen, wenn das Zielfenster wirklich aktiv ist.
+        FPaneTabFocusSwitch := True;
+        try
+          TargetList.SetFocus;
+          if TargetList.Focused then
+          begin
+            if TargetList = LMDShellList1 then FActiveListSide := 1
+            else FActiveListSide := 2;
+            NormalizeDriveSelection;
+          end;
+        finally
+          FPaneTabFocusSwitch := False;
+        end;
+      end
+      else
+        TargetList.SetFocus;
       Exit;
     end;
   end;
@@ -13209,9 +13242,7 @@ end;
 procedure TFreePDF64_Form.NormalizeDriveSelection;
 var
   A, B: TLMDShellList;
-  Item: TListItem;
-  I, Side: Integer;
-  CursorIndex: Integer;
+  I, Side, SelectedCount, SelectedIndex, CursorIndex: Integer;
   State: TLVItem;
 begin
   if FDriveSelectionBusy or not FormLoaded or (Screen.ActiveForm <> Self) or TransferUIActive or
@@ -13225,55 +13256,78 @@ begin
   if (GetAsyncKeyState(VK_LBUTTON) < 0) or (GetAsyncKeyState(VK_RBUTTON) < 0) then Exit;
   FDriveSelectionBusy := True;
   try
-    if B.SelCount > 0 then
+    // Nur native ListView-Indizes lesen, keine virtuellen ListItems
+    // oder Shell-Objekte für jede einzelne Datei materialisieren.
+    SelectedCount := Integer(SendMessage(B.Handle, LVM_GETSELECTEDCOUNT, 0, 0));
+    if SelectedCount > 0 then
     begin
-      CursorIndex := SendMessage(B.Handle, LVM_GETNEXTITEM,
-        High(NativeUInt), LVNI_FOCUSED);
-      if CursorIndex < 0 then
-        CursorIndex := SendMessage(B.Handle, LVM_GETNEXTITEM,
-          High(NativeUInt), LVNI_SELECTED);
+      CursorIndex := ListView_GetNextItem(B.Handle, -1, LVNI_FOCUSED);
+      SelectedIndex := ListView_GetNextItem(B.Handle, -1, LVNI_SELECTED);
       State := Default(TLVItem);
       State.stateMask := LVIS_SELECTED;
-      SendMessage(B.Handle, LVM_SETITEMSTATE, High(NativeUInt), LPARAM(@State));
-      if CursorIndex >= 0 then
+      if (SelectedCount = 1) and (SelectedIndex >= 0) then
+        SendMessage(B.Handle, LVM_SETITEMSTATE, WPARAM(SelectedIndex), LPARAM(@State))
+      else
+        SendMessage(B.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
+      if CursorIndex < 0 then
       begin
-        State.stateMask := LVIS_FOCUSED;
-        State.state := LVIS_FOCUSED;
-        SendMessage(B.Handle, LVM_SETITEMSTATE, WPARAM(CursorIndex), LPARAM(@State));
+        CursorIndex := SelectedIndex;
+        if CursorIndex >= 0 then
+        begin
+          State.stateMask := LVIS_FOCUSED;
+          State.state := LVIS_FOCUSED;
+          SendMessage(B.Handle, LVM_SETITEMSTATE, WPARAM(CursorIndex), LPARAM(@State));
+        end;
       end;
-      InvalidateRect(B.Handle, nil, False);
+      if FPaneTabFocusSwitch then
+      begin
+        if CursorIndex >= 0 then
+          SendMessage(B.Handle, LVM_REDRAWITEMS, WPARAM(CursorIndex), CursorIndex);
+      end
+      else
+        InvalidateRect(B.Handle, nil, False);
     end;
     FDriveMulti[3-Side] := False;
-    if A.SelCount <= 1 then FDriveMulti[Side] := False;
-    if (A.SelCount > 1) and not FDriveMulti[Side] then
+    SelectedCount := Integer(SendMessage(A.Handle, LVM_GETSELECTEDCOUNT, 0, 0));
+    if SelectedCount <= 1 then FDriveMulti[Side] := False;
+    if (SelectedCount > 1) and not FDriveMulti[Side] then
     begin
-      Item := A.ItemFocused;
-      if not Assigned(Item) or not Item.Selected then Item := A.Selected;
-      for I := 0 to A.Items.Count - 1 do
-        if A.Items[I] <> Item then A.Items[I].Selected := False;
-      if Assigned(Item) then Item.Focused := True;
-    end;
-    if (A.SelCount = 0) and (A.Items.Count > 0) then
-    begin
-      // Beim Fensterwechsel die bisherige Cursorposition wieder auswaehlen.
-      Item := A.ItemFocused;
-      if not Assigned(Item) then
+      CursorIndex := ListView_GetNextItem(A.Handle, -1, LVNI_FOCUSED);
+      if (CursorIndex < 0) or
+         ((ListView_GetItemState(A.Handle, CursorIndex, LVIS_SELECTED) and LVIS_SELECTED) = 0) then
+        CursorIndex := ListView_GetNextItem(A.Handle, -1, LVNI_SELECTED);
+      State := Default(TLVItem);
+      State.stateMask := LVIS_SELECTED;
+      SendMessage(A.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
+      if CursorIndex >= 0 then
       begin
-        Item := A.Items[0];
+        State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+        State.state := State.stateMask;
+        SendMessage(A.Handle, LVM_SETITEMSTATE, WPARAM(CursorIndex), LPARAM(@State));
+        SelectedCount := 1;
+      end
+      else
+        SelectedCount := 0;
+    end;
+    if (SelectedCount = 0) and (A.Items.Count > 0) then
+    begin
+      // Beim Fensterwechsel die bisherige Cursorposition wieder auswählen.
+      CursorIndex := ListView_GetNextItem(A.Handle, -1, LVNI_FOCUSED);
+      if CursorIndex < 0 then
+      begin
+        CursorIndex := 0;
+        // Nur wenn noch gar kein Cursor existiert, den Elternordner suchen.
         for I := 0 to A.Items.Count - 1 do
           if A.Items[I].Caption = '..' then
           begin
-            Item := A.Items[I];
+            CursorIndex := I;
             Break;
           end;
       end;
-      if Assigned(Item) then
-      begin
-        State := Default(TLVItem);
-        State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
-        State.state := State.stateMask;
-        SendMessage(A.Handle, LVM_SETITEMSTATE, WPARAM(Item.Index), LPARAM(@State));
-      end;
+      State := Default(TLVItem);
+      State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+      State.state := State.stateMask;
+      SendMessage(A.Handle, LVM_SETITEMSTATE, WPARAM(CursorIndex), LPARAM(@State));
     end;
   finally
     FDriveSelectionBusy := False;
@@ -16542,11 +16596,17 @@ begin
   UpdateZipNormalCommands;
   PDF_Erstellung.Enabled := True;
 
-  NormalizeDriveSelection;
+  if not FPaneTabFocusSwitch then NormalizeDriveSelection;
 
-  StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
-    [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
-    IntToStr(Counter);
+  // Der bestehende Status ist beim reinen Fensterwechsel weiterhin gültig.
+  // Druckerwechsel werden ohnehin durch WMSettingChange aktualisiert.
+  if not FPaneTabFocusSwitch or
+     not StartsText('Standarddrucker: ', StatusBar1.Panels[0].Text) or
+     not EndsText(' | Erstellte Dateien (seit Nullstellung): ' + IntToStr(Counter),
+       StatusBar1.Panels[0].Text) then
+    StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
+      [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
+      IntToStr(Counter);
 
   Quelllabel.Color := clGradientActiveCaption;
   Ziellabel.Color := clBtnFace;
@@ -16708,11 +16768,17 @@ begin
   UpdateZipNormalCommands;
   PDF_Erstellung.Enabled := False;
 
-  NormalizeDriveSelection;
+  if not FPaneTabFocusSwitch then NormalizeDriveSelection;
 
-  StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
-    [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
-    IntToStr(Counter);
+  // Der bestehende Status ist beim reinen Fensterwechsel weiterhin gültig.
+  // Druckerwechsel werden ohnehin durch WMSettingChange aktualisiert.
+  if not FPaneTabFocusSwitch or
+     not StartsText('Standarddrucker: ', StatusBar1.Panels[0].Text) or
+     not EndsText(' | Erstellte Dateien (seit Nullstellung): ' + IntToStr(Counter),
+       StatusBar1.Panels[0].Text) then
+    StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers
+      [Printer.printerindex] + ' | Erstellte Dateien (seit Nullstellung): ' +
+      IntToStr(Counter);
 
   Ziellabel.Color := clGradientActiveCaption;
   Quelllabel.Color := clBtnFace;
@@ -16947,10 +17013,12 @@ begin
   LastChanged := -1;
   if AArrowStep then
   begin
-    // Nur den verlassenen Eintrag bearbeiten, nie das Pfeiltastenziel.
-    if ACurrentIndex = ATargetIndex then Exit;
-    if ApplyShiftArrowMark(FMarkedPaths[ASide],
-      MarkedItemKey(AFolder, AList, ACurrentIndex), FShiftArrowMode[ASide]) then
+    // Nur den Ausgangseintrag bearbeiten, nie das Pfeiltastenziel.
+    // Am Listenrand einmal pro Tastendruck toggeln, nicht bei Wiederholung.
+    Key := MarkedItemKey(AFolder, AList, ACurrentIndex);
+    if (ACurrentIndex = ATargetIndex) and
+       ((FShiftArrowMode[ASide] <> samIdle) or (Key = '')) then Exit;
+    if ApplyShiftArrowMark(FMarkedPaths[ASide], Key, FShiftArrowMode[ASide]) then
     begin
       FirstChanged := ACurrentIndex;
       LastChanged := ACurrentIndex;
