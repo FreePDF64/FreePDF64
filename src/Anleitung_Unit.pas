@@ -113,8 +113,9 @@ begin
     'Strg+Umschalt+Tab|Vorherige Registerkarte.' + #10 +
     '@Darstellung und Navigation' + #10 +
     'Beide Dateifenster besitzen eigene Registerkartenleisten. Normale Registerkarten zeigen das Laufwerkssymbol und den Laufwerksbuchstaben mit dem letzten Verzeichnisnamen (z. B. C:PDF). Im Stammverzeichnis steht nur der Laufwerksbuchstabe (z. B. C:).' + #10 +
-    'Die aktive Registerkarte ist hellblau hervorgehoben. Sind nicht alle Registerkarten sichtbar, erscheinen Navigationspfeile: Blau bedeutet, dass weitere Registerkarten in dieser Richtung vorhanden sind; Hellgrau kennzeichnet das Ende.' + #10 +
-    'Rechtsklick|Auf die freie Fläche der Registerkartenleiste klicken, um sofort alle Registerkarten des betreffenden Dateifensters anzuzeigen. Auf einer Registerkarte ist die Liste über das Kontextmenü erreichbar.' + #10 +
+    'Die aktive Registerkarte ist hellblau hervorgehoben. Bei einzeiliger Anzeige erscheinen bei Platzmangel Navigationspfeile: Blau bedeutet, dass weitere Registerkarten in dieser Richtung vorhanden sind; Hellgrau kennzeichnet das Ende.' + #10 +
+    'Mehrzeilige Registerkarten|Im Menü Ansicht unter Mehrzeilige Registerkarten aktivieren. Die Auswahl wird erst über Alle Einstellungen speichern dauerhaft gesichert. Die Leiste passt ihre Höhe automatisch an. Wenn sonst zu wenig Platz für die Dateiliste bleibt, wird vorübergehend einzeilig angezeigt.' + #10 +
+    'Rechtsklick|Auf die freie Fläche der Registerkartenleiste klicken, um sofort alle Registerkarten des betreffenden Dateifensters anzuzeigen. Auf einer Registerkarte erscheint die Liste direkt unter den Befehlen des Kontextmenüs.' + #10 +
     'Bei einem programmgesteuerten Neustart mit Administratorrechten werden die geöffneten Registerkarten wiederhergestellt.' + #10 +
     '@Registerkarten verwalten' + #10 +
     'Rechtsklick|Kontextmenü zum Öffnen, Duplizieren, Umbenennen und Schließen. Alle Tabs schließen lässt die aktive und alle gesperrten Registerkarten geöffnet. Ein leerer individueller Name stellt den Verzeichnisnamen wieder her. Eigene Namen werden über Alle Einstellungen speichern gesichert.' + #10 +

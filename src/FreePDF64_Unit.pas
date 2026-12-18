@@ -679,6 +679,11 @@ type
       FFavoriteAdd: array[1..2] of TSpeedButton;
       FDriveBars: array[1..2] of TScrollBox;
       FFolderTabPanel: array[1..2] of TPanel;
+      FFolderTabsMultiLine: Boolean;
+      FFolderTabsMultiLineMenu: TMenuItem;
+      FFolderTabLayoutTimer: TTimer;
+      FFolderTabLayoutSides: Integer;
+      FFolderTabLayoutUpdating: Boolean;
       FFolderTabs: array[1..2] of TTabControl;
       FFolderTabPaths: array[1..2] of TStringList;
       FFolderTabIconCache: TDictionary<string, Integer>;
@@ -690,9 +695,12 @@ type
       FNavigationVisualSides, FNavigationVisualHold: Integer;
       FNavigationVisualPending: Boolean;
       FFolderTabMenu: array[1..2] of TPopupMenu;
+      FFolderTabMenuFixedCount: array[1..2] of Integer;
       FFolderTabListPopup: array[1..2] of TPopupMenu;
       FFolderTabMenuIndex: array[1..2] of Integer;
       FFolderTabDragIndex: array[1..2] of Integer;
+      FFolderTabDragStart: array[1..2] of TPoint;
+      FFolderTabClickIndex: array[1..2] of Integer;
       FStartupBottomCollapsed: Boolean;
       FDriveButtons: array[1..2, 0..26] of TSpeedButton;
       FDriveInfo: array[1..2] of TLabel;
@@ -886,6 +894,10 @@ type
       procedure NavigateRootR;
       procedure InitDriveBars;
       procedure InitFolderTabs;
+      procedure QueueFolderTabLayout(Sender: TObject);
+      procedure FolderTabLayoutTick(Sender: TObject);
+      procedure UpdateFolderTabLayout(Sides: Integer);
+      procedure FolderTabsMultiLineClick(Sender: TObject);
       procedure CaptureFolderTabState(Side, Index: Integer);
       procedure RestoreFolderTabState(Side, Index: Integer);
       procedure SaveFolderTabs(Ini: TIniFile);
@@ -913,7 +925,8 @@ type
       procedure FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMenuClick(Sender: TObject);
-      procedure FillFolderTabList(Side: Integer; Menu: TMenuItem);
+      procedure FillFolderTabList(Side: Integer; Menu: TMenuItem;
+        KeepCount: Integer = 0);
       procedure FolderTabListClick(Sender: TObject);
       procedure MoveFolderTabToOtherSide(Side, Index: Integer);
       procedure FolderTabCommand(Side, Command: Integer);
@@ -1136,8 +1149,17 @@ end;
 
 type
   TFolderStripTabControl = class(TTabControl)
+  private
+    FOnLayoutChanged: TNotifyEvent;
+    FLastLayoutWidth: Integer;
+    procedure DrawTabSeparators(DC: HDC; RightEdge, BottomEdge: Integer);
   protected
+    procedure WndProc(var Message: TMessage); override;
     procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
+  public
+    function TabDisplayRight: Integer;
+    function PartialTabAt(X, Y: Integer): Integer;
+    property OnLayoutChanged: TNotifyEvent read FOnLayoutChanged write FOnLayoutChanged;
   end;
 
   TDriveTreeAccess = class(TLMDShellTree);
@@ -1257,7 +1279,8 @@ function FPSetListWindowTheme(hWnd: HWND; pszSubAppName, pszSubIdList: PWideChar
 // Verzeichniswechsel- und Menü-Handlern verwendet wird.
 
 
-procedure PaintEmptyListScrollGutter(hWnd: HWND; Dpi: UINT);
+// Liefert den Beginn der kuenstlichen Scrollrinne, sonst 0 (native Scrollbar).
+function PaintEmptyListScrollGutter(hWnd: HWND; Dpi: UINT): Integer;
 var
   SI: TScrollInfo;
   CR: TRect;
@@ -1267,6 +1290,7 @@ var
   Pen: HPEN;
   HasScroll: Boolean;
 begin
+  Result := 0;
   if not IsWindow(hWnd) then Exit;
 
   ZeroMemory(@SI, SizeOf(SI));
@@ -1285,6 +1309,7 @@ begin
 
   // Nur die leere Scrollleistenrinne zeichnen: kein Thumb und keine Pfeile.
   CR.Left := CR.Right - Gutter;
+  Result := CR.Left;
   DC := GetDC(hWnd);
   if DC = 0 then Exit;
   try
@@ -1331,7 +1356,8 @@ begin
 end;
 
 // Cursorposition der inaktiven Liste anzeigen, ohne eine Auswahl zu setzen.
-procedure PaintInactiveListCursor(AWnd: HWND; APaintRegion: HRGN);
+procedure PaintInactiveListCursor(AWnd: HWND; APaintRegion: HRGN;
+  GutterLeft: Integer);
 var
   Index: LRESULT;
   R, Client: TRect;
@@ -1346,7 +1372,12 @@ begin
   if (R.Top < Client.Top) or (R.Bottom > Client.Bottom) then Exit;
   R.Left := Client.Left;
   R.Right := Client.Right;
+  // Die native Scrollbar liegt bereits ausserhalb des ClientRect.
+  // Nur die kuenstliche Scrollrinne muss explizit ausgespart werden.
+  if GutterLeft > Client.Left then
+    R.Right := Min(R.Right, GutterLeft);
   InflateRect(R, -1, 0);
+  if R.Right <= R.Left then Exit;
   DC := GetDC(AWnd);
   if DC = 0 then Exit;
   try
@@ -1371,6 +1402,7 @@ var
   HotIndex, FocusIndex: LRESULT;
   MouseOverItem: Boolean;
   PaintRegion: HRGN;
+  GutterLeft: Integer;
 begin
   Form := TFreePDF64_Form(Pointer(dwRefData));
   if (Form = nil) then
@@ -1537,8 +1569,8 @@ begin
           PaintRegion := 0;
         end;
       Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
-      PaintEmptyListScrollGutter(hWnd, Form.CurrentPPI);
-      PaintInactiveListCursor(hWnd, PaintRegion);
+      GutterLeft := PaintEmptyListScrollGutter(hWnd, Form.CurrentPPI);
+      PaintInactiveListCursor(hWnd, PaintRegion, GutterLeft);
     finally
       if PaintRegion <> 0 then DeleteObject(PaintRegion);
     end;
@@ -2940,6 +2972,7 @@ begin
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
+  FreeAndNil(FFolderTabLayoutTimer);
   FreeAndNil(FStatusJobTimer);
   for I := 1 to 2 do FStatusJobs[I] := nil;
   for I := 0 to 25 do
@@ -4263,6 +4296,7 @@ begin
       WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
     WriteBool('Position', 'Bottom Collapsed', FBottomCollapsed);
     SaveFolderTabs(IniDat);
+    WriteBool('Folder', 'MultiLineTabs', FFolderTabsMultiLine);
     WriteString('Folder', 'Left',
       IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName));
     A_S := IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName);
@@ -10158,7 +10192,7 @@ begin
 end;
 
 procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
-var Side: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
+var Side, PartialIndex: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     LeftList, RightList, TargetList: TWinControl;
 begin
   // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
@@ -10259,6 +10293,33 @@ begin
       Exit;
     end;
   end;
+  // Den gekuerzt dargestellten naechsten Tab sicher aktivieren. Wenn
+  // Windows beim Auswaehlen weiterscrollt, darf das folgende MouseUp nicht
+  // versehentlich als Verschieben auf eine andere Registerkarte gelten.
+  if (Msg.message = WM_LBUTTONDOWN) and FormLoaded and
+     (Screen.ActiveForm = Self) and not FFolderTabBusy then
+  begin
+    for Side := 1 to 2 do
+    begin
+      T := FFolderTabs[Side];
+      if not (T is TFolderStripTabControl) or not T.HandleAllocated or
+         not T.Showing or (Msg.hwnd <> T.Handle) then Continue;
+      P := T.ScreenToClient(Msg.pt);
+      if T.MultiLine then
+      begin
+        FFolderTabDragIndex[Side] := FolderTabAt(T, P.X, P.Y);
+        FFolderTabClickIndex[Side] := FFolderTabDragIndex[Side];
+        FFolderTabDragStart[Side] := P;
+        Continue;
+      end;
+      PartialIndex := TFolderStripTabControl(T).PartialTabAt(P.X, P.Y);
+      if (PartialIndex < 0) or (PartialIndex = FFolderTabIndex[Side]) then Continue;
+      FFolderTabDragIndex[Side] := -1;
+      Handled := True;
+      SwitchFolderTab(Side, PartialIndex);
+      Exit;
+    end;
+  end;
   // Freie Registerkartenfläche vor der nativen Tab-Nachrichtenverarbeitung erkennen.
   if ((Msg.message = WM_LBUTTONDBLCLK) or (Msg.message = WM_RBUTTONUP)) and FormLoaded and
      (Screen.ActiveForm = Self) and not FFolderTabBusy then
@@ -10271,6 +10332,27 @@ begin
       if (Msg.hwnd <> T.Handle) and
          (Msg.hwnd <> FFolderTabPanel[Side].Handle) then Continue;
       P := T.ScreenToClient(Msg.pt);
+      if (Msg.message = WM_LBUTTONDBLCLK) and T.MultiLine and
+         (FFolderTabClickIndex[Side] >= 0) and
+         (FFolderTabClickIndex[Side] < T.Tabs.Count) and
+         (FFolderTabClickIndex[Side] = FFolderTabIndex[Side]) and
+         (Abs(P.X - FFolderTabDragStart[Side].X) <= MulDiv(4, T.CurrentPPI, 96)) and
+         (Abs(P.Y - FFolderTabDragStart[Side].Y) <= MulDiv(4, T.CurrentPPI, 96)) then
+      begin
+        // Windows darf die aktive Tab-Zeile nach unten setzen. Bei einem
+        // Doppelklick trotzdem den zuerst angeklickten Tab schliessen,
+        // nicht eine andere Registerkarte an der neuen Bildschirmposition.
+        PartialIndex := FFolderTabClickIndex[Side];
+        FFolderTabClickIndex[Side] := -1;
+        FFolderTabDragIndex[Side] := -1;
+        Handled := True;
+        if (T.Tabs.Count > 1) and not FolderTabLocked(Side, PartialIndex) then
+        begin
+          FFolderTabMenuIndex[Side] := PartialIndex;
+          FolderTabMenuClick(FFolderTabMenu[Side].Items[7]);
+        end;
+        Exit;
+      end;
       if not FolderTabEmptyAt(T, P.X, P.Y) then Continue;
       FFolderTabDragIndex[Side] := -1;
       Handled := True;
@@ -12495,6 +12577,13 @@ begin
   Ansicht1.Insert(VersteckteDateienanzeigen1.MenuIndex + 1,
     Systemdateienanzeigen1);
 
+  FFolderTabsMultiLineMenu := TMenuItem.Create(MainMenu1);
+  FFolderTabsMultiLineMenu.Caption := 'Mehrzeilige Registerkarten';
+  FFolderTabsMultiLineMenu.AutoCheck := False;
+  FFolderTabsMultiLineMenu.OnClick := FolderTabsMultiLineClick;
+  Ansicht1.Insert(TatsaechlicheNamen1.MenuIndex + 1,
+    FFolderTabsMultiLineMenu);
+
   // Grundzustände
   PDFPanelH := PDFPanel.Height;
   ShowVomTray := False;
@@ -12811,6 +12900,7 @@ begin
   StatusBarAnpassen;
   if FormLoaded then
   begin
+    QueueFolderTabLayout(nil);
     if FavoritePopupVisible(1) then LayoutFavorites(1);
     if FavoritePopupVisible(2) then LayoutFavorites(2);
     PostMessage(Handle, WM_APP + 173, 0, 0);
@@ -14454,6 +14544,117 @@ begin
     InvalidateRect(hWnd, nil, False);
 end;
 
+// Rechts endet die nutzbare Registerkartenflaeche vor den nativen Pfeilen.
+function TFolderStripTabControl.TabDisplayRight: Integer;
+var
+  ScrollWnd: HWND;
+  R: TRect;
+begin
+  Result := ClientWidth;
+  if MultiLine or not HandleAllocated then Exit;
+  ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
+  if (ScrollWnd <> 0) and IsWindowVisible(ScrollWnd) and
+     GetWindowRect(ScrollWnd, R) then
+  begin
+    Winapi.Windows.ScreenToClient(Handle, R.TopLeft);
+    Result := EnsureRange(R.Left, 0, ClientWidth);
+  end;
+end;
+
+// Die sichtbare Restflaeche eines rechts angeschnittenen Tabs ist ebenfalls
+// anklickbar, auch wenn Windows dort keinen nativen Treffer meldet.
+function TFolderStripTabControl.PartialTabAt(X, Y: Integer): Integer;
+var
+  I, RightEdge: Integer;
+  R: TRect;
+begin
+  Result := -1;
+  if not HandleAllocated or not PtInRect(ClientRect, Point(X, Y)) then Exit;
+  RightEdge := TabDisplayRight;
+  if (RightEdge >= ClientWidth) or (X >= RightEdge) then Exit;
+  for I := 0 to Tabs.Count - 1 do
+    if (SendMessage(Handle, TCM_GETITEMRECT, I, LPARAM(@R)) <> 0) and
+       (R.Left < RightEdge) and (R.Right > RightEdge) then
+    begin
+      R.Left := Max(0, R.Left);
+      R.Right := RightEdge;
+      if PtInRect(R, Point(X, Y)) then Result := I;
+      Break;
+    end;
+end;
+
+// Dezente Trennlinien nur an benachbarten Tabs bzw. zwischen Tabzeilen.
+// Die nativen Rechtecke, Textbreiten und Trefferbereiche bleiben unveraendert.
+procedure TFolderStripTabControl.DrawTabSeparators(DC: HDC;
+  RightEdge, BottomEdge: Integer);
+var
+  I, Thickness, Inset, MaxGap, Boundary, Y1, Y2: Integer;
+  TabR, PrevR, LineR: TRect;
+  HavePrevious: Boolean;
+  Face, Shadow: COLORREF;
+  Brush: HBRUSH;
+begin
+  if (Tabs.Count < 2) or (RightEdge <= 0) or (BottomEdge <= 0) then Exit;
+
+  Thickness := Max(1, MulDiv(1, CurrentPPI, 96));
+  Inset := Max(1, MulDiv(3, CurrentPPI, 96));
+  MaxGap := Max(2, MulDiv(4, CurrentPPI, 96));
+  Face := GetSysColor(COLOR_BTNFACE);
+  Shadow := GetSysColor(COLOR_3DSHADOW);
+  // 45 Prozent Schattenfarbe: auch auf dem blaeulichen aktiven Tab dezent.
+  Brush := CreateSolidBrush(RGB(
+    (55 * Integer(GetRValue(Face)) + 45 * Integer(GetRValue(Shadow))) div 100,
+    (55 * Integer(GetGValue(Face)) + 45 * Integer(GetGValue(Shadow))) div 100,
+    (55 * Integer(GetBValue(Face)) + 45 * Integer(GetBValue(Shadow))) div 100));
+  if Brush = 0 then Exit;
+  try
+    HavePrevious := False;
+    for I := 0 to Tabs.Count - 1 do
+    begin
+      if SendMessage(Handle, TCM_GETITEMRECT, I, LPARAM(@TabR)) = 0 then
+      begin
+        HavePrevious := False;
+        Continue;
+      end;
+      if HavePrevious then
+      begin
+        Y1 := Max(PrevR.Top, TabR.Top);
+        Y2 := Min(PrevR.Bottom, TabR.Bottom);
+        // Nur direkte Nachbarn derselben Zeile; keine Linie am Zeilenende
+        // oder in der freien Flaeche vor den Navigationspfeilen.
+        if (PrevR.Left < TabR.Left) and (PrevR.Right > 0) and
+           (TabR.Left < RightEdge) and (TabR.Right > 0) and
+           (Abs(TabR.Left - PrevR.Right) <= MaxGap) and
+           (Y2 - Y1 > Min(PrevR.Height, TabR.Height) div 2) then
+        begin
+          Boundary := (PrevR.Right + TabR.Left) div 2;
+          LineR.Left := Max(0, Boundary - Thickness div 2);
+          LineR.Right := Min(RightEdge, Boundary - Thickness div 2 + Thickness);
+          LineR.Top := Max(0, Y1 + Inset);
+          LineR.Bottom := Min(ClientHeight, Y2 - Inset);
+          if (Boundary > 0) and (LineR.Right > LineR.Left) and
+             (LineR.Bottom > LineR.Top) then
+            Winapi.Windows.FillRect(DC, LineR, Brush);
+        end;
+      end;
+      // Horizontale Trennung nur zwischen Zeilen und auf belegter Flaeche.
+      if MultiLine and (BottomEdge - TabR.Bottom >= Max(1, TabR.Height div 2)) then
+      begin
+        LineR.Left := Max(0, TabR.Left);
+        LineR.Right := Min(RightEdge, TabR.Right);
+        LineR.Top := Max(0, TabR.Bottom - Thickness);
+        LineR.Bottom := Min(ClientHeight, TabR.Bottom);
+        if (LineR.Right > LineR.Left) and (LineR.Bottom > LineR.Top) then
+          Winapi.Windows.FillRect(DC, LineR, Brush);
+      end;
+      PrevR := TabR;
+      HavePrevious := True;
+    end;
+  finally
+    DeleteObject(Brush);
+  end;
+end;
+
 procedure TFolderStripTabControl.WMPaint(var Message: TWMPaint);
 var
   DC: HDC;
@@ -14464,15 +14665,12 @@ var
 begin
   inherited;
   if not HandleAllocated or (ClientHeight <= 0) then Exit;
-  ScrollLeft := ClientWidth;
+  ScrollLeft := TabDisplayRight;
   ScrollWnd := FindWindowEx(Handle, 0, 'msctls_updown32', nil);
   if (ScrollWnd <> 0) and IsWindowVisible(ScrollWnd) then
   begin
     FPSetWindowSubclass(ScrollWnd, FolderScrollSubclass, $F64004, 0);
     InvalidateRect(ScrollWnd, nil, False);
-    GetWindowRect(ScrollWnd, R);
-    Winapi.Windows.ScreenToClient(Handle, R.TopLeft);
-    ScrollLeft := R.Left;
   end;
   TabBottom := 0;
   TabRight := 0;
@@ -14488,7 +14686,9 @@ begin
   try
     // Nur den aktiven Tab ueberzeichnen; native Breiten und inaktive Tabs bleiben erhalten.
     if Assigned(OnDrawTab) and (TabIndex >= 0) and
-       (SendMessage(Handle, TCM_GETITEMRECT, TabIndex, LPARAM(@TabR)) <> 0) then
+       (SendMessage(Handle, TCM_GETITEMRECT, TabIndex, LPARAM(@TabR)) <> 0) and
+       (TabR.Right > 0) and
+       ((ScrollLeft = ClientWidth) or (TabR.Right <= ScrollLeft)) then
     begin
       SavedDC := SaveDC(DC);
       if SavedDC <> 0 then
@@ -14516,17 +14716,33 @@ begin
     R := ClientRect;
     R.Top := Min(R.Bottom, Max(R.Top, TabBottom));
     Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
-    // Do not display a truncated tab underneath the navigation strip.
-    if ScrollLeft < ClientWidth then
+    // Restbreite vor der Navigation fuer den naechsten Tab nutzen.
+    // Nur dessen sichtbares Rechteck zeichnen; der Titel wird bei Bedarf
+    // mit Auslassungspunkten gekuerzt. Native Tab-Breiten bleiben erhalten.
+    if (ScrollLeft < ClientWidth) and Assigned(OnDrawTab) then
     begin
       for I := 0 to Tabs.Count - 1 do
         if (SendMessage(Handle, TCM_GETITEMRECT, I, LPARAM(@TabR)) <> 0) and
            (TabR.Left < ScrollLeft) and (TabR.Right > ScrollLeft) then
         begin
-          R := ClientRect;
-          R.Left := Max(0, TabR.Left);
-          R.Right := ScrollLeft;
-          Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+          TabR.Left := Max(0, TabR.Left);
+          TabR.Right := ScrollLeft;
+          SavedDC := SaveDC(DC);
+          if SavedDC <> 0 then
+          try
+            IntersectClipRect(DC, TabR.Left, TabR.Top, TabR.Right,
+              Min(TabR.Bottom, ClientHeight));
+            Canvas.Handle := DC;
+            try
+              OnDrawTab(Self, I, TabR, I = TabIndex);
+              if I <> TabIndex then
+                Winapi.Windows.FrameRect(DC, TabR, GetSysColorBrush(COLOR_3DLIGHT));
+            finally
+              Canvas.Handle := 0;
+            end;
+          finally
+            RestoreDC(DC, SavedDC);
+          end;
           Break;
         end;
     end;
@@ -14538,9 +14754,162 @@ begin
       R.Left := Min(R.Right, Max(R.Left, TabRight));
       Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
     end;
+    DrawTabSeparators(DC, ScrollLeft, TabBottom);
   finally
     if Message.DC = 0 then ReleaseDC(Handle, DC);
   end;
+end;
+
+// TCM-Nachrichten erst nach Abschluss der nativen Layoutberechnung
+// auswerten. Kein Layout in WM_PAINT und kein Polling im Normalbetrieb.
+procedure TFolderStripTabControl.WndProc(var Message: TMessage);
+var
+  Changed: Boolean;
+  MsgID: Cardinal;
+begin
+  MsgID := Message.Msg;
+  inherited WndProc(Message);
+  if not Assigned(FOnLayoutChanged) or (csDestroying in ComponentState) or
+     not HandleAllocated then Exit;
+  Changed := False;
+  case MsgID of
+    WM_SIZE:
+      if FLastLayoutWidth <> ClientWidth then
+      begin
+        FLastLayoutWidth := ClientWidth;
+        Changed := True;
+      end;
+    WM_SETFONT, CM_FONTCHANGED,
+    $1300 + 3,  // TCM_SETIMAGELIST
+    $1300 + 6,  // TCM_SETITEMA
+    $1300 + 7,  // TCM_INSERTITEMA
+    $1300 + 8,  // TCM_DELETEITEM
+    $1300 + 9,  // TCM_DELETEALLITEMS
+    $1300 + 41, // TCM_SETITEMSIZE
+    $1300 + 43, // TCM_SETPADDING
+    $1300 + 61, // TCM_SETITEMW
+    $1300 + 62: // TCM_INSERTITEMW
+      Changed := True;
+  end;
+  if Changed then FOnLayoutChanged(Self);
+end;
+
+procedure TFreePDF64_Form.QueueFolderTabLayout(Sender: TObject);
+var Side: Integer;
+begin
+  if not FFolderTabsMultiLine or FFolderTabLayoutUpdating or
+     not FormLoaded or not Assigned(FFolderTabLayoutTimer) or
+     (csDestroying in ComponentState) then Exit;
+  if Sender is TFolderStripTabControl then
+    Side := TFolderStripTabControl(Sender).Tag
+  else
+    Side := 3;
+  if not (Side in [1, 2, 3]) then Exit;
+  FFolderTabLayoutSides := FFolderTabLayoutSides or Side;
+  // Ein einmaliger, zusammengefasster Layout-Aufruf fuer viele Tab-Aenderungen.
+  FFolderTabLayoutTimer.Enabled := True;
+end;
+
+procedure TFreePDF64_Form.FolderTabLayoutTick(Sender: TObject);
+var Sides: Integer;
+begin
+  if not FFolderTabsMultiLine or not FormLoaded or
+     (csDestroying in ComponentState) or (WindowState = wsMinimized) then
+  begin
+    FFolderTabLayoutTimer.Enabled := False;
+    FFolderTabLayoutSides := 0;
+    Exit;
+  end;
+  if FFolderTabBusy or TransferUIActive or (FNavigationVisualHold <> 0) or
+     FFolderTabLayoutUpdating or FDriveMenuActive or FZipPilotActive or
+     FPaneTabFocusSwitch or FFolderChangeActive1 or FFolderChangeActive2 or
+     (FRefreshDepth <> 0) or (GetKeyState(VK_LBUTTON) < 0) then Exit;
+  Sides := FFolderTabLayoutSides;
+  FFolderTabLayoutSides := 0;
+  FFolderTabLayoutTimer.Enabled := False;
+  if Sides <> 0 then UpdateFolderTabLayout(Sides);
+end;
+
+procedure TFreePDF64_Form.UpdateFolderTabLayout(Sides: Integer);
+var
+  Side, I, BaseHeight, LineHeight, DesiredHeight, LimitHeight: Integer;
+  T: TTabControl;
+  P: TPanel;
+  R: TRect;
+  WasBusy: Boolean;
+
+  procedure ApplyMode(AMultiLine: Boolean);
+  begin
+    if T.MultiLine = AMultiLine then Exit;
+    FFolderTabDragIndex[Side] := -1;
+    FFolderTabClickIndex[Side] := -1;
+    T.MultiLine := AMultiLine; // VCL erzeugt bei Bedarf das native HWND neu.
+    // Native Shell-Bildliste und Auswahl nach einem HWND-Wechsel
+    // wiederherstellen, ohne das Dateifenster erneut zu navigieren.
+    if T.Handle <> 0 then
+    begin
+      UpdateFolderTabImages(Side);
+      T.TabIndex := FFolderTabIndex[Side];
+    end;
+  end;
+
+begin
+  if FFolderTabLayoutUpdating or (csDestroying in ComponentState) then Exit;
+  FFolderTabLayoutUpdating := True;
+  WasBusy := FFolderTabBusy;
+  FFolderTabBusy := True;
+  try
+    for Side := 1 to 2 do
+    begin
+      if (Sides and Side) = 0 then Continue;
+      T := FFolderTabs[Side];
+      P := FFolderTabPanel[Side];
+      if not Assigned(T) or not Assigned(P) or not Assigned(P.Parent) or
+         not T.HandleAllocated or
+         (FFolderTabsMultiLine and (T.ClientWidth <= 0)) then Continue;
+      LineHeight := Max(1, MulDiv(1, T.CurrentPPI, 96));
+      BaseHeight := MulDiv(27, T.CurrentPPI, 96) + LineHeight;
+      DesiredHeight := BaseHeight;
+      ApplyMode(FFolderTabsMultiLine);
+      if FFolderTabsMultiLine then
+      begin
+        // Native Zeilenrechtecke enthalten bereits die physische DPI-Groesse.
+        // Der Dateiliste immer mindestens 120 logische Pixel Platz lassen.
+        LimitHeight := Max(BaseHeight, P.Parent.ClientHeight - P.Top -
+          MulDiv(120, T.CurrentPPI, 96));
+        for I := 0 to T.Tabs.Count - 1 do
+          if SendMessage(T.Handle, TCM_GETITEMRECT, I, LPARAM(@R)) <> 0 then
+          begin
+            DesiredHeight := Max(DesiredHeight, R.Bottom + LineHeight);
+            if DesiredHeight > LimitHeight then Break;
+          end;
+        if DesiredHeight > LimitHeight then
+        begin
+          // Zu viele Tabs fuer die aktuelle Fensterhoehe: voruebergehend
+          // mit Navigationpfeilen anzeigen. Die Benutzereinstellung bleibt
+          // erhalten; bei Platzgewinn wird Mehrzeilenmodus erneut versucht.
+          ApplyMode(False);
+          DesiredHeight := BaseHeight;
+        end;
+      end;
+      if P.Height <> DesiredHeight then P.Height := DesiredHeight;
+      T.Invalidate;
+    end;
+  finally
+    FFolderTabBusy := WasBusy;
+    FFolderTabLayoutUpdating := False;
+  end;
+end;
+
+procedure TFreePDF64_Form.FolderTabsMultiLineClick(Sender: TObject);
+begin
+  // Nur die aktuelle Ansicht aendern. Dauerhaft erst in AllesSpeichern.
+  FFolderTabsMultiLine := not FFolderTabsMultiLine;
+  FFolderTabsMultiLineMenu.Checked := FFolderTabsMultiLine;
+  if Assigned(FFolderTabLayoutTimer) then
+    FFolderTabLayoutTimer.Enabled := False;
+  FFolderTabLayoutSides := 0;
+  UpdateFolderTabLayout(3);
 end;
 
 procedure TFreePDF64_Form.InitFolderTabs;
@@ -14550,6 +14919,10 @@ begin
   if not Assigned(FFolderTabIconCache) then
     FFolderTabIconCache := TDictionary<string, Integer>.Create;
   FSystemSmallImageList := 0;
+  FFolderTabLayoutTimer := TTimer.Create(Self);
+  FFolderTabLayoutTimer.Enabled := False;
+  FFolderTabLayoutTimer.Interval := 35;
+  FFolderTabLayoutTimer.OnTimer := FolderTabLayoutTick;
   for Side := 1 to 2 do
   begin
     FFolderTabPaths[Side] := TStringList.Create(True);
@@ -14599,6 +14972,7 @@ begin
       OnMouseMove := FolderTabMouseMove;
       OnMouseUp := FolderTabMouseUp;
     end;
+    TFolderStripTabControl(FFolderTabs[Side]).OnLayoutChanged := QueueFolderTabLayout;
     FFolderTabMenu[Side] := TPopupMenu.Create(P);
     for Cmd := 1 to 9 do
     begin
@@ -14621,15 +14995,14 @@ begin
     M := TMenuItem.Create(FFolderTabMenu[Side]);
     M.Caption := '-';
     FFolderTabMenu[Side].Items.Add(M);
-    M := TMenuItem.Create(FFolderTabMenu[Side]);
-    M.Caption := 'Liste aller Tabs anzeigen';
-    M.Tag := Side;
-    FFolderTabMenu[Side].Items.Add(M);
+    // Die Liste folgt direkt unter den festen Kontextbefehlen.
+    FFolderTabMenuFixedCount[Side] := FFolderTabMenu[Side].Items.Count;
     FFolderTabListPopup[Side] := TPopupMenu.Create(P);
     FFolderTabPaths[Side].Add('');
     FFolderTabNames[Side].Add('');
     FFolderTabIndex[Side] := 0;
     FFolderTabDragIndex[Side] := -1;
+    FFolderTabClickIndex[Side] := -1;
     SyncFolderTab(Side);
   end;
 end;
@@ -15237,7 +15610,8 @@ begin
   IconW := 0;
   IconH := 0;
   if (ImageIndex >= 0) and (FSystemSmallImageList <> 0) and
-     ImageList_GetIconSize(FSystemSmallImageList, IconW, IconH) then
+     ImageList_GetIconSize(FSystemSmallImageList, IconW, IconH) and
+     (R.Width >= IconW + 2 * Inset) then
   begin
     IconX := R.Left + Inset;
     IconY := R.Top + (R.Height - IconH) div 2;
@@ -15291,9 +15665,15 @@ end;
 function TFreePDF64_Form.FolderTabAt(T: TTabControl; X, Y: Integer): Integer;
 var Hit: record Pt: TPoint; Flags: UINT; end;
 begin
+  Result := -1;
+  if not PtInRect(T.ClientRect, Point(X, Y)) then Exit;
+  if (T is TFolderStripTabControl) and
+     (X >= TFolderStripTabControl(T).TabDisplayRight) then Exit;
   Hit.Pt := Point(X, Y);
   Hit.Flags := 0;
   Result := Integer(SendMessage(T.Handle, TCM_HITTEST, 0, LPARAM(@Hit)));
+  if (Result < 0) and (T is TFolderStripTabControl) then
+    Result := TFolderStripTabControl(T).PartialTabAt(X, Y);
 end;
 
 function TFreePDF64_Form.FolderTabEmptyAt(T: TTabControl; X, Y: Integer): Boolean;
@@ -15301,6 +15681,8 @@ var R: TRect; I: Integer;
 begin
   Result := False;
   if (T.Tabs.Count = 0) or not PtInRect(T.ClientRect, Point(X, Y)) then Exit;
+  if (T is TFolderStripTabControl) and
+     (X >= TFolderStripTabControl(T).TabDisplayRight) then Exit;
   // Die gesamte freie Fläche der schmalen Registerkartenleiste nutzen.
   for I := 0 to T.Tabs.Count - 1 do
     if (SendMessage(T.Handle, TCM_GETITEMRECT, I, LPARAM(@R)) <> 0) and
@@ -15328,6 +15710,8 @@ procedure TFreePDF64_Form.FolderTabMouseDown(Sender: TObject; Button: TMouseButt
 var T: TTabControl;
 begin
   T := TTabControl(Sender);
+  if T.MultiLine and (Button = mbLeft) and not (ssDouble in Shift) and
+     (FFolderTabDragIndex[T.Tag] >= 0) then Exit;
   FFolderTabDragIndex[T.Tag] := -1;
   if (Button = mbLeft) and not FFolderTabBusy and not TransferUIActive then
   begin
@@ -15347,7 +15731,7 @@ begin
       Exit;
     end;
     FFolderTabDragIndex[T.Tag] := FolderTabAt(T, X, Y);
-
+    FFolderTabDragStart[T.Tag] := Point(X, Y);
   end;
 end;
 
@@ -15362,6 +15746,12 @@ begin
     Side := T.Tag;
     FromIndex := FFolderTabDragIndex[Side];
     FFolderTabDragIndex[Side] := -1;
+    if T.MultiLine then
+    begin
+      if (Abs(X - FFolderTabDragStart[Side].X) < Max(2, MulDiv(4, T.CurrentPPI, 96))) and
+         (Abs(Y - FFolderTabDragStart[Side].Y) < Max(2, MulDiv(4, T.CurrentPPI, 96))) then Exit;
+      FFolderTabClickIndex[Side] := -1;
+    end;
     I := FolderTabAt(T, X, Y);
     if FFolderTabBusy or TransferUIActive or
        (FromIndex < 0) or (FromIndex >= T.Tabs.Count) or
@@ -15408,17 +15798,21 @@ begin
     else Menu.Items[3].Caption := 'Registerkarte sperren';
     Menu.Items[7].Enabled := (T.Tabs.Count > 1) and not FolderTabLocked(Side, I);
     Menu.Items[8].Enabled := T.Tabs.Count > 1;
-    FillFolderTabList(Side, Menu.Items[10]);
+    FillFolderTabList(Side, Menu.Items, FFolderTabMenuFixedCount[Side]);
   end;
   Application.CancelHint;
   P := T.ClientToScreen(Point(X, Y));
   Menu.Popup(P.X, P.Y);
 end;
 
-procedure TFreePDF64_Form.FillFolderTabList(Side: Integer; Menu: TMenuItem);
+procedure TFreePDF64_Form.FillFolderTabList(Side: Integer; Menu: TMenuItem;
+  KeepCount: Integer);
 var I: Integer; M: TMenuItem; Name, Path, InnerPath: string; S: TStringList;
 begin
-  Menu.Clear;
+  // Nur die dynamischen Eintraege erneuern. Im Tab-Kontextmenue
+  // bleiben alle festen Befehle und die Trennlinie erhalten.
+  while Menu.Count > KeepCount do
+    Menu.Items[Menu.Count - 1].Free;
   Menu.Tag := Side;
   for I := 0 to FFolderTabs[Side].Tabs.Count - 1 do
   begin
@@ -16661,6 +17055,8 @@ begin
       Einstellungen_Form.Shrink2CB.Checked :=
         ReadBool('Format', 'Shrink PDF2 Overwrite', Einstellungen_Form.Shrink2CB.Checked);
 
+      FFolderTabsMultiLine := ReadBool('Folder', 'MultiLineTabs', False);
+      FFolderTabsMultiLineMenu.Checked := FFolderTabsMultiLine;
       Baum := ReadInteger('Start', 'ShowFolders', Baum);
       Wasserzeichen_Form.Edit1.Text :=
         ReadString('Start', 'Watermark/Stamp', Wasserzeichen_Form.Edit1.Text);
@@ -17000,6 +17396,12 @@ begin
       end
     else
       LoadFolderTabs;
+    if FFolderTabsMultiLine then
+    begin
+      FFolderTabLayoutTimer.Enabled := False;
+      FFolderTabLayoutSides := 0;
+      UpdateFolderTabLayout(3);
+    end;
     FBottomToggle := TSpeedButton.Create(Self);
     FBottomToggle.Parent := PanelBottom;
     FBottomToggle.Align := alRight;
@@ -17009,6 +17411,7 @@ begin
     FBottomToggle.ShowHint := True;
     FBottomToggle.OnClick := ToggleBottomDetails;
     if FStartupBottomCollapsed then ToggleBottomDetails(FBottomToggle);
+    if FFolderTabsMultiLine then QueueFolderTabLayout(nil);
     InitExplorerDrop;
     // Das Startlayout vor dem ersten regulaeren Zeichnen abschliessen.
     // Spaetere Resize-Nachrichten bleiben unveraendert.
@@ -20635,6 +21038,7 @@ end;
 
 procedure TFreePDF64_Form.PanelLResize(Sender: TObject);
 begin
+  if Assigned(FFolderTabs[1]) then QueueFolderTabLayout(FFolderTabs[1]);
   if FormLoaded and Assigned(FZipViews[1]) then
     ZipPathChanged(FZipViews[1]);
   if FormLoaded and FavoritePopupVisible(1) then
@@ -20645,6 +21049,7 @@ end;
 
 procedure TFreePDF64_Form.PanelRResize(Sender: TObject);
 begin
+  if Assigned(FFolderTabs[2]) then QueueFolderTabLayout(FFolderTabs[2]);
   if FormLoaded and Assigned(FZipViews[2]) then
     ZipPathChanged(FZipViews[2]);
   if FormLoaded and FavoritePopupVisible(2) then
