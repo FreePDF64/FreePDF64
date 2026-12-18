@@ -260,6 +260,11 @@ begin
   FMarkStatusTimer.Interval := 100;
   FMarkStatusTimer.OnTimer := MarkStatusTimerTick;
   Images := TImageList.Create(Self);
+  // Shell-Symbole mit Alpha-Kanal und transparenter Maske uebernehmen.
+  Images.ColorDepth := cd32Bit;
+  Images.Masked := True;
+  Images.DrawingStyle := dsTransparent;
+  Images.BkColor := clNone;
   Images.Width := MulDiv(16, CurrentPPI, 96);
   Images.Height := Images.Width;
   Ascending := True;
