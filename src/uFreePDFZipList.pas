@@ -52,7 +52,8 @@ type
     procedure ListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure ListCustomDrawItem(Sender: TCustomListView; Item: TListItem; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure ListCustomDrawSubItem(Sender: TCustomListView; Item: TListItem; SubItem: Integer; State: TCustomDrawState; var DefaultDraw: Boolean);
-    procedure Rebuild(const FocusName: string);
+    procedure ReadArchiveEntries(const AFileName: string);
+    procedure Rebuild(const FocusName: string; ANotify: Boolean = True);
     procedure ListDblClick(Sender: TObject);
     procedure ListKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     function IconFor(const E: TEntry): Integer;
@@ -66,6 +67,7 @@ type
     procedure SaveTabState(S: TStrings);
     procedure LoadTabState(S: TStrings);
     procedure ReloadArchive(const FocusName: string = '');
+    procedure ReloadAfterTransfer;
     procedure ActivateItem;
     procedure NavigateUp;
     procedure NavigateRoot;
@@ -288,7 +290,7 @@ begin
   end;
   FMarkedEntries.Free; ArchiveEntries.Free; IconCache.Free; Entries.Free; inherited;
 end;
-procedure TFreePDFZipList.OpenArchive(const AFileName: string);
+procedure TFreePDFZipList.ReadArchiveEntries(const AFileName: string);
 var Z: TZipFile; I: Integer; N: string; E: TEntry;
   H: TZipHeader; Temp: TList<TEntry>; Names: TArray<string>;
 begin
@@ -315,11 +317,18 @@ begin
           Temp.Add(E);
         end;
         ArchiveEntries.Clear; ArchiveEntries.AddRange(Temp);
-        ArchiveName := AFileName; CurrentPath := '';
-        SortIndex := 0; Ascending := True; Rebuild('');
     finally Temp.Free; end;
   finally Z.Free; end;
 end;
+
+procedure TFreePDFZipList.OpenArchive(const AFileName: string);
+begin
+  ReadArchiveEntries(AFileName);
+  ArchiveName := AFileName;
+  CurrentPath := '';
+  SortIndex := 0; Ascending := True; Rebuild('');
+end;
+
 procedure TFreePDFZipList.SaveTabState(S: TStrings);
 var I: Integer; K: string;
 begin
@@ -395,6 +404,75 @@ begin
   end;
   CurrentPath := P; SortIndex := S; Ascending := D; Rebuild(FocusName);
 end;
+procedure TFreePDFZipList.ReloadAfterTransfer;
+var
+  I, OldIndex, Target: Integer;
+  OldKeys: TArray<string>;
+  Indices: TDictionary<string, Integer>;
+  P: string;
+  E: TEntry;
+  Found: Boolean;
+  function EntryKey(const AEntry: TEntry): string;
+  begin
+    if AEntry.IsParent then Result := 'parent:'
+    else Result := IntToStr(Ord(AEntry.Folder)) + ':' + AEntry.Name;
+  end;
+begin
+  OldIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  if OldIndex < 0 then OldIndex := NativeSelectedIndex;
+  SetLength(OldKeys, Entries.Count);
+  for I := 0 to High(OldKeys) do OldKeys[I] := EntryKey(Entries[I]);
+  // Das aktuelle Verzeichnis und dessen Markierungen nicht durch eine
+  // Zwischen-Navigation an die Archivwurzel verwerfen.
+  ReadArchiveEntries(ArchiveName);
+  P := CurrentPath;
+  while P <> '' do
+  begin
+    Found := False;
+    for E in ArchiveEntries do
+      if Copy(E.Name, 1, Length(P)) = P then begin Found := True; Break; end;
+    if Found then Break;
+    P := Copy(P, 1, LastDelimiter('/', Copy(P, 1, Length(P)-1)));
+  end;
+
+  Indices := TDictionary<string, Integer>.Create;
+  try
+    List.Items.BeginUpdate;
+    try
+      Found := P = CurrentPath;
+      CurrentPath := P;
+      Rebuild('', False);
+      Target := -1;
+      if Found and (OldIndex >= 0) and (OldIndex < Length(OldKeys)) then
+      begin
+        for I := 0 to Entries.Count - 1 do Indices.AddOrSetValue(EntryKey(Entries[I]), I);
+        if not Indices.TryGetValue(OldKeys[OldIndex], Target) then
+        begin
+          Target := -1;
+          // Nach dem Bewegen des Cursor-Eintrags zum naechsten
+          // tatsaechlich noch vorhandenen Nachbarn gehen.
+          for I := OldIndex + 1 to High(OldKeys) do
+            if Indices.TryGetValue(OldKeys[I], Target) then Break
+            else Target := -1;
+          if Target < 0 then
+            for I := OldIndex - 1 downto 0 do
+              if Indices.TryGetValue(OldKeys[I], Target) then Break
+              else Target := -1;
+        end;
+      end;
+      if Target >= 0 then
+      begin
+        ListView_SetItemState(List.Handle, -1, 0, LVIS_SELECTED or LVIS_FOCUSED);
+        ListView_SetItemState(List.Handle, Target, LVIS_SELECTED or LVIS_FOCUSED,
+          LVIS_SELECTED or LVIS_FOCUSED);
+        List.Items[Target].MakeVisible(False);
+      end;
+    finally List.Items.EndUpdate; end;
+  finally Indices.Free; end;
+  List.Invalidate;
+  NotifyPathChanged;
+end;
+
 function TFreePDFZipList.IsParentItem(AIndex: Integer): Boolean;
 begin
   Result := False;
@@ -445,7 +523,7 @@ begin
   List.Invalidate;
   InvalidateSortHeader(List);
 end;
-procedure TFreePDFZipList.Rebuild(const FocusName: string);
+procedure TFreePDFZipList.Rebuild(const FocusName: string; ANotify: Boolean);
 var A,E: TEntry; N, K: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
   ValidMarks: TDictionary<string, Byte>;
 begin
@@ -508,7 +586,7 @@ begin
   finally List.Items.EndUpdate; Folders.Free; end;
   List.Invalidate;
   InvalidateSortHeader(List);
-  NotifyPathChanged;
+  if ANotify then NotifyPathChanged;
 end;
 procedure TFreePDFZipList.NavigateRoot;
 var N: string; P: Integer;
@@ -829,7 +907,7 @@ end;
 
 procedure TFreePDFZipList.ClearTransferredSelection(Paths: TStrings;
   const Completed: TArray<Boolean>);
-var I, J, NativeIndex: Integer; P, Prefix: string; Names: TStringList;
+var I, J: Integer; P, Prefix: string; Names: TStringList;
 begin
   Names := TStringList.Create;
   try
@@ -840,18 +918,12 @@ begin
       if Completed[J] and (J < Paths.Count) then Names.Add(Paths[J]);
     if Names.Count = 0 then Exit;
     Prefix := IncludeTrailingPathDelimiter(ArchiveName);
-    NativeIndex := NativeSelectedIndex;
     for I := 0 to Entries.Count - 1 do
       if not Entries[I].IsParent then
       begin
         P := Prefix + StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
         if Names.IndexOf(P) >= 0 then
-        begin
           FMarkedEntries.Remove(MarkedKey(I));
-          // Nur den einzelnen nativen Eintrag abwaehlen, Fokus bleibt stehen.
-          if I = NativeIndex then
-            ListView_SetItemState(List.Handle, I, 0, LVIS_SELECTED);
-        end;
       end;
   finally Names.Free; end;
   List.Invalidate;

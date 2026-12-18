@@ -53,10 +53,8 @@ type
     Dateianlage: TBitBtn;
     PDFX: TCheckBox;
     HintLabel: TLabel;
-    HeightSpin: TSpinEdit;
     Label8: TLabel;
     SoundSpin: TSpinEdit;
-    Label9: TLabel;
     PDF_Shrink2: TCheckBox;
     LMDShellSysBrowseDialog1: TLMDShellSysBrowseDialog;
     ExifTool: TLabel;
@@ -550,8 +548,6 @@ begin
       PDF_Shrink.Checked := ReadBool('Format', 'Shrink PDF', PDF_Shrink.Checked);
       PDF_Shrink2.Checked := ReadBool('Format', 'Shrink PDF2', PDF_Shrink2.Checked);
       Shrink2CB.Checked := ReadBool('Format', 'Shrink PDF2 Overwrite', Shrink2CB.Checked);
-      HeightSpin.Value := ReadInteger('Start', 'Memo Height Addition',
-        HeightSpin.Value);
       SoundSpin.Value := ReadInteger('Format', 'System Sound Volume 0-65535',
         SoundSpin.Value);
       ZusatzAnAus.Checked := ReadBool('Zusatz', 'On/Off', ZusatzAnAus.Checked);
@@ -1011,7 +1007,7 @@ begin
       WriteInteger('Resolution', 'dpi2', SpinEdit1.Value);
       WriteInteger('Resolution', 'Quality', SpinEdit2.Value);
       WriteInteger('Format', 'Choice', AuswahlRG.ItemIndex);
-      WriteInteger('Start', 'Memo Height Addition', HeightSpin.Value);
+      DeleteKey('Start', 'Memo Height Addition');
       WriteInteger('Format', 'System Sound Volume 0-65535', SoundSpin.Value);
       WriteBool('Format', 'FastWebView', FastCB.Checked);
       WriteBool('Format', 'View File', AnzeigenCB.Checked);
@@ -1047,8 +1043,6 @@ begin
   Vol2 := Vol1;
   // Word: 0 - 65535, wobei 65535 die lauteste Stärke ist
   SetVolume(Vol1, Vol2);
-  // Memo Height Addition
-  MHA := HeightSpin.Value;
 
   if AuswahlRG.ItemIndex = 0 then
     Text_FormatBtn := ' PS/PDF zu PDF '

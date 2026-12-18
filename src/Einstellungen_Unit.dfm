@@ -115,17 +115,6 @@ object Einstellungen_Form: TEinstellungen_Form
     Margins.Bottom = 4
     Caption = 'Vol.:'
   end
-  object Label9: TLabel
-    Left = 830
-    Top = 319
-    Width = 37
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = 'MHA:'
-  end
   object ExifTool: TLabel
     Left = 14
     Top = 68
@@ -1057,27 +1046,6 @@ object Einstellungen_Form: TEinstellungen_Form
     TabOrder = 16
     OnClick = PDFXClick
   end
-  object HeightSpin: TSpinEdit
-    Left = 871
-    Top = 314
-    Width = 47
-    Height = 31
-    Hint = 
-      'Die Informationen (Metadaten, Verschl'#252'sselung, etc.)'#13#10'zu einer D' +
-      'atei werden im unteren Anzeigefenster an-'#13#10'gezeigt. Diese Fenste' +
-      'rh'#246'he l'#228#223't sich hier anpassen.'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    TabStop = False
-    MaxValue = 300
-    MinValue = 0
-    ParentShowHint = False
-    ShowHint = True
-    TabOrder = 33
-    Value = 80
-  end
   object SoundSpin: TSpinEdit
     Left = 871
     Top = 353
@@ -1096,7 +1064,7 @@ object Einstellungen_Form: TEinstellungen_Form
     MinValue = 0
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 35
+    TabOrder = 34
     Value = 40000
   end
   object PDF_Shrink2: TCheckBox
@@ -1161,9 +1129,9 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Button7Click
   end
   object FontCB: TCheckBox
-    Left = 922
+    Left = 830
     Top = 319
-    Width = 18
+    Width = 110
     Height = 21
     Hint = 
       'Umschalten zwischen Schriftart Consolas und Courier New im unter' +
@@ -1173,11 +1141,12 @@ object Einstellungen_Form: TEinstellungen_Form
     Margins.Top = 4
     Margins.Right = 4
     Margins.Bottom = 4
+    Caption = 'Consolas'
     Checked = True
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 34
+    TabOrder = 33
     OnClick = FontCBClick
   end
   object PDFX4: TCheckBox
@@ -1213,7 +1182,7 @@ object Einstellungen_Form: TEinstellungen_Form
     ParentShowHint = False
     ShowHint = True
     State = cbChecked
-    TabOrder = 36
+    TabOrder = 35
   end
   object LMDOpenDialog1: TLMDOpenDialog
     Filter = 

@@ -724,8 +724,12 @@ type
       FList1OldWndProc, FList2OldWndProc: TWndMethod;
       FSelectAfterDeleteIndex: Integer;
       FDeleteSelectionList: TLMDShellList;
-      FDeleteSelectionOldCount: Integer;
-      FDeleteSelectionChecks: Integer;
+      FDeleteSelectionOldCount, FDeleteExpectedCount, FDeleteLastCount: Integer;
+      FDeleteSelectionPath: string;
+      FDeleteCursorName, FDeleteNextName, FDeletePreviousName: string;
+      FDeleteNextIndex, FDeletePreviousIndex: Integer;
+      FDeleteRestorePending: Boolean;
+      FDeleteSelectionChecks, FDeleteStableChecks: Integer;
       FDeleteSelectionTimer: TTimer;
       FDeleteTreeRedrawTimer: TTimer;
       FDeleteTreeRedrawSide: Integer;
@@ -937,6 +941,24 @@ type
       procedure CaptureFolderOrder(AList: TLMDShellList; AFolder: TLMDShellFolder;
         var Msg: TMessage; var AOrder: TArray<string>; var APath: string);
       procedure DeleteTreeRedrawTimerTick(Sender: TObject);
+      procedure BeginDeleteSelection(AList: TLMDShellList;
+        const DeleteRows: TArray<Integer>; CursorIndex: Integer);
+      procedure DeleteFileSelection(AList: TLMDShellList; Permanent: Boolean);
+      function FileOperationRows(AList: TLMDShellList; Folder: TLMDShellFolder;
+        Side: Integer): TArray<Integer>;
+      function CollectOperationPaths(AList: TLMDShellList; const Rows: TArray<Integer>;
+        Paths: TStrings): Boolean;
+      function CollectPaneTransfer(AList: TLMDShellList; Folder: TLMDShellFolder;
+        Side: Integer; Paths: TStrings; out Rows: TArray<Integer>;
+        out Captions, MarkKeys: TArray<string>): Boolean;
+      procedure FinishTransferCursor(AList: TLMDShellList; const Rows: TArray<Integer>;
+        const Captions: TArray<string>; const Completed: TArray<Boolean>;
+        AMove, RefreshSource: Boolean);
+      procedure TransferMainSelection(AList, ATargetList: TLMDShellList;
+        ASource, ADest: TLMDShellFolder; AMove: Boolean; const ATargetPath: string = '');
+      procedure ExecutePaneTransfer(AMove: Boolean);
+      procedure FinishDeleteSelection(AList: TLMDShellList);
+      procedure EnsureDeleteCursor;
       procedure DeleteSelectionTimerTick(Sender: TObject);
       procedure RegroupNormalAfterNavigation(AList: TLMDShellList; AFolder: TLMDShellFolder);
       procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage; ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil);
@@ -1015,7 +1037,7 @@ var
     ExifTool, GE, Versch3, Versch5, A_S, B_Z, Ziel, AP3,
     MERGEDATEI, Ziel2, MonitoringFile, StartFolder, Text_FormatBtn, PDFA_1,
     PDFX_1: String;
-  ParaJN, Versch1, Vol1, Vol2, PDFPanelH, MHA, Counter: Integer;
+  ParaJN, Versch1, Vol1, Vol2, PDFPanelH, Counter: Integer;
   ABBRUCH, LI, RE, LF, RF, Versch6, Versch7, Versch8, Versch9, Versch10,
     Versch11, Do1, In1, Überwachung_Erstellung, Links, Rechts,
     Windows_Session_End, FAbbrechen, Splash, Tray1, Popup_Aufruf,
@@ -1366,6 +1388,12 @@ begin
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
       Form.FShiftArrowMode[Side] := samIdle;
   end;
+  // Eine schnelle Eingabe nach dem Loeschen hat Vorrang vor spaeten
+  // Shell-Updates; der Timer darf dann den Cursor nicht mehr versetzen.
+  if (uMsg = WM_KEYDOWN) or (uMsg = WM_LBUTTONDOWN) or
+     (uMsg = WM_RBUTTONDOWN) or (uMsg = WM_MBUTTONDOWN) then
+    if Assigned(Form.FDeleteSelectionTimer) and Form.FDeleteSelectionTimer.Enabled then
+      Form.FDeleteRestorePending := False;
 
   // Backspace im Stammverzeichnis vor der nativen LMD-Verarbeitung sperren.
   if ((Side = 1) and BlockRootBackspace(Form.LMDShellList1,
@@ -1578,46 +1606,159 @@ begin
   FDeleteTreeRedrawSide := 0;
 end;
 
-procedure TFreePDF64_Form.DeleteSelectionTimerTick(Sender: TObject);
-var
-  Index: Integer;
+procedure TFreePDF64_Form.BeginDeleteSelection(AList: TLMDShellList;
+  const DeleteRows: TArray<Integer>; CursorIndex: Integer);
+var Folder: TLMDShellFolder; I: Integer; Deleting: TArray<Boolean>;
 begin
   if not Assigned(FDeleteSelectionTimer) then
-    Exit;
+  begin
+    FDeleteSelectionTimer := TTimer.Create(Self);
+    FDeleteSelectionTimer.Enabled := False;
+    FDeleteSelectionTimer.Interval := 50;
+    FDeleteSelectionTimer.OnTimer := DeleteSelectionTimerTick;
+  end;
+  FDeleteSelectionTimer.Enabled := False;
+  FDeleteSelectionList := AList;
+  FDeleteSelectionOldCount := AList.Items.Count;
+  FDeleteLastCount := FDeleteSelectionOldCount;
+  FDeleteExpectedCount := Max(0, FDeleteSelectionOldCount - Length(DeleteRows));
+  // LVNI_FOCUSED ist der Cursor, nicht das erste rot markierte Objekt.
+  FSelectAfterDeleteIndex := CursorIndex;
+  if (FSelectAfterDeleteIndex < 0) and Assigned(AList.Selected) then
+    FSelectAfterDeleteIndex := AList.Selected.Index;
+  FDeleteCursorName := '';
+  FDeleteNextName := '';
+  FDeletePreviousName := '';
+  FDeleteNextIndex := -1;
+  FDeletePreviousIndex := -1;
+  FDeleteRestorePending := True;
+  if (FSelectAfterDeleteIndex >= 0) and
+     (FSelectAfterDeleteIndex < AList.Items.Count) then
+  begin
+    FDeleteCursorName := AList.Items[FSelectAfterDeleteIndex].Caption;
+    SetLength(Deleting, AList.Items.Count);
+    for I in DeleteRows do
+      if (I >= 0) and (I < Length(Deleting)) then Deleting[I] := True;
+    // Falls der Cursor selbst geloescht wird: naechster noch vorhandener
+    // Eintrag, sonst der vorherige. Bei Mehrfachloeschung nach Namen suchen.
+    for I := FSelectAfterDeleteIndex + 1 to High(Deleting) do
+      if not Deleting[I] then
+      begin FDeleteNextName := AList.Items[I].Caption; FDeleteNextIndex := I; Break; end;
+    for I := FSelectAfterDeleteIndex - 1 downto 0 do
+      if not Deleting[I] then
+      begin FDeletePreviousName := AList.Items[I].Caption; FDeletePreviousIndex := I; Break; end;
+  end;
+  FDeleteSelectionChecks := 0;
+  FDeleteStableChecks := 0;
+  FDeleteSelectionPath := '';
+  if AList = LMDShellList1 then Folder := LMDShellFolder1
+  else Folder := LMDShellFolder2;
+  if Assigned(Folder.ActiveFolder) then FDeleteSelectionPath := Folder.ActiveFolder.PathName;
+end;
 
+procedure TFreePDF64_Form.FinishDeleteSelection(AList: TLMDShellList);
+var WasSwitch: Boolean;
+begin
+  // Fokus unmittelbar nach dem Windows-Loeschvorgang zurueckgeben.
+  // Nicht erst auf asynchrone Shell-Benachrichtigungen warten.
+  if (Screen.ActiveForm = Self) and AList.CanFocus and not AList.Focused then
+  begin
+    WasSwitch := FPaneTabFocusSwitch;
+    FPaneTabFocusSwitch := True;
+    try
+      AList.SetFocus;
+    finally
+      FPaneTabFocusSwitch := WasSwitch;
+    end;
+  end;
+  EnsureDeleteCursor;
+  if Assigned(FDeleteSelectionTimer) then FDeleteSelectionTimer.Enabled := True;
+end;
+
+procedure TFreePDF64_Form.EnsureDeleteCursor;
+var Index: Integer; L: TLMDShellList; State: TLVItem; Current: string;
+  function FindName(const Name: string): Integer;
+  var I: Integer;
+  begin
+    Result := -1;
+    if Name = '' then Exit;
+    if (FSelectAfterDeleteIndex >= 0) and (FSelectAfterDeleteIndex < L.Items.Count) and
+       (L.Items[FSelectAfterDeleteIndex].Caption = Name) then Exit(FSelectAfterDeleteIndex);
+    for I := 0 to L.Items.Count - 1 do
+      if L.Items[I].Caption = Name then Exit(I);
+  end;
+begin
+  L := FDeleteSelectionList;
+  if not FDeleteRestorePending or not Assigned(L) or not L.Focused or
+     (Screen.ActiveForm <> Self) or L.IsEditing or (L.Items.Count = 0) then Exit;
+
+  // Existiert der urspruengliche Cursor-Eintrag noch, bleibt er aktiv,
+  // auch wenn davor mehrere rot markierte Eintraege verschwunden sind.
+  Index := ListView_GetNextItem(L.Handle, -1, LVNI_FOCUSED);
+  if (Index >= 0) and (Index < L.Items.Count) then
+    Current := L.Items[Index].Caption
+  else Current := '';
+  if (FDeleteCursorName <> '') and (Current = FDeleteCursorName) and
+     ((ListView_GetItemState(L.Handle, Index, LVIS_SELECTED) and LVIS_SELECTED) <> 0) then Exit;
+
+  Index := FindName(FDeleteCursorName);
+  if Index < 0 then Index := FindName(FDeleteNextName);
+  if Index < 0 then Index := FindName(FDeletePreviousName);
+  if Index < 0 then Index := EnsureRange(FSelectAfterDeleteIndex, 0, L.Items.Count - 1);
+  Inc(FRefreshDepth);
+  try
+    State := Default(TLVItem);
+    State.stateMask := LVIS_SELECTED;
+    SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+    State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+    State.state := State.stateMask;
+    SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(Index), LPARAM(@State));
+    SendMessage(L.Handle, LVM_ENSUREVISIBLE, WPARAM(Index), 0);
+  finally
+    Dec(FRefreshDepth);
+  end;
+  L.Invalidate;
+end;
+
+procedure TFreePDF64_Form.DeleteSelectionTimerTick(Sender: TObject);
+var
+  Side: Integer;
+  Folder: TLMDShellFolder;
+begin
+  if not Assigned(FDeleteSelectionTimer) then Exit;
   Inc(FDeleteSelectionChecks);
-  if (not Assigned(FDeleteSelectionList)) or
-     (csDestroying in ComponentState) then
+  if not Assigned(FDeleteSelectionList) or (csDestroying in ComponentState) then
   begin
     FDeleteSelectionTimer.Enabled := False;
     Exit;
   end;
+  if FDeleteSelectionList = LMDShellList1 then
+  begin Folder := LMDShellFolder1; Side := 1; end
+  else begin Folder := LMDShellFolder2; Side := 2; end;
 
-  // Auf die tatsächliche Änderung der Eintragszahl warten.
-  // Nach Abbruch des Löschdialogs keine Auswahl erzwingen.
-  if FDeleteSelectionList.Items.Count >= FDeleteSelectionOldCount then
+  // Ein spaetes Shell-Update darf weder einen anderen Tab noch ein
+  // inzwischen aktiviertes Dateifenster beeinflussen.
+  if Assigned(FZipViews[Side]) or not Assigned(Folder.ActiveFolder) or
+     not SameText(FDeleteSelectionPath, Folder.ActiveFolder.PathName) then
   begin
-    if FDeleteSelectionChecks >= 60 then
-      FDeleteSelectionTimer.Enabled := False;
+    FDeleteSelectionTimer.Enabled := False;
     Exit;
   end;
+  // Mehrere Shell-Meldungen koennen die Liste stufenweise aktualisieren.
+  // Erst bei kompletter Aktualisierung bzw. nach dem Zeitlimit aufhoeren.
+  if FDeleteSelectionList.Items.Count <> FDeleteLastCount then
+  begin
+    FDeleteLastCount := FDeleteSelectionList.Items.Count;
+    FDeleteStableChecks := 0;
+    EnsureDeleteCursor;
+  end
+  else Inc(FDeleteStableChecks);
+  if ((FDeleteLastCount > FDeleteExpectedCount) or (FDeleteStableChecks < 2)) and
+     (FDeleteSelectionChecks < 60) then Exit;
 
   FDeleteSelectionTimer.Enabled := False;
+  EnsureDeleteCursor;
   PruneMissingMarkedItems(FDeleteSelectionList);
-  if FDeleteSelectionList.Items.Count = 0 then
-    Exit;
-
-  Index := FSelectAfterDeleteIndex;
-  if Index >= FDeleteSelectionList.Items.Count then
-    Index := FDeleteSelectionList.Items.Count - 1;
-  if Index < 0 then
-    Exit;
-
-  FDeleteSelectionList.SetFocus;
-  FDeleteSelectionList.Selected := FDeleteSelectionList.Items[Index];
-  FDeleteSelectionList.Items[Index].Selected := True;
-  FDeleteSelectionList.Items[Index].Focused := True;
-  FDeleteSelectionList.Items[Index].MakeVisible(False);
 end;
 
 procedure TFreePDF64_Form.WMStartInTray(var Msg: TMessage);
@@ -7689,15 +7830,13 @@ begin
   else if wcPrevious = LMDShellList2 then
     Liste := LMDShellList2;
 
-  if Liste = LMDShellList1 then
-    ApplyMarkedSelection(Liste, LMDShellFolder1, 1)
-  else if Liste = LMDShellList2 then
-    ApplyMarkedSelection(Liste, LMDShellFolder2, 2);
-  if (Liste = nil) or (Liste.SelCount = 0) or
-     (Liste.Selected = nil) then Exit;
+  if (Liste = nil) or Liste.IsEditing then Exit;
 
   if ZipFolder(Liste) then
   begin
+    if Liste = LMDShellList1 then ApplyMarkedSelection(Liste, LMDShellFolder1, 1)
+    else ApplyMarkedSelection(Liste, LMDShellFolder2, 2);
+    if Liste.SelCount = 0 then Exit;
     Paths := TStringList.Create;
     try
       for I := 0 to Liste.SelCount - 1 do
@@ -7720,57 +7859,7 @@ begin
     Exit;
   end;
 
-  if not Assigned(FDeleteSelectionTimer) then
-  begin
-    FDeleteSelectionTimer := TTimer.Create(Self);
-    FDeleteSelectionTimer.Enabled := False;
-    FDeleteSelectionTimer.Interval := 50;
-    FDeleteSelectionTimer.OnTimer := DeleteSelectionTimerTick;
-  end;
-  FDeleteSelectionTimer.Enabled := False;
-
-  FDeleteSelectionList := Liste;
-  FDeleteSelectionOldCount := Liste.Items.Count;
-  FSelectAfterDeleteIndex := Liste.Selected.Index;
-  FDeleteSelectionChecks := 0;
-
-  // Die Shell kann den zugehoerigen Tree auch kurz nach DeleteItems
-  // asynchron aktualisieren. Daher Zeichnen erst verzoegert freigeben.
-  if not Assigned(FDeleteTreeRedrawTimer) then
-  begin
-    FDeleteTreeRedrawTimer := TTimer.Create(Self);
-    FDeleteTreeRedrawTimer.Enabled := False;
-    FDeleteTreeRedrawTimer.Interval := 200;
-    FDeleteTreeRedrawTimer.OnTimer := DeleteTreeRedrawTimerTick;
-  end;
-
-  // Bei unmittelbar aufeinanderfolgenden Loeschvorgaengen die alte
-  // Zeichensperre sauber aufheben, bevor eine neue gesetzt wird.
-  if FDeleteTreeRedrawTimer.Enabled then
-    DeleteTreeRedrawTimerTick(FDeleteTreeRedrawTimer);
-
-  if Liste = LMDShellList1 then
-  begin
-    FDeleteTreeRedrawSide := 1;
-    LMDShellTree1.Perform(WM_SETREDRAW, 0, 0);
-  end
-  else
-  begin
-    FDeleteTreeRedrawSide := 2;
-    LMDShellTree2.Perform(WM_SETREDRAW, 0, 0);
-  end;
-
-  try
-    Liste.DeleteItems;
-    PruneMissingMarkedItems(Liste);
-  finally
-    // Auch bei einer Ausnahme die Zeichensperre wieder freigeben.
-    FDeleteTreeRedrawTimer.Enabled := True;
-  end;
-
-  // LMDShell aktualisiert die Liste gegebenenfalls erst nach DeleteItems.
-  // Der Timer wartet auf die geänderte Eintragszahl (maximal 3 Sekunden).
-  FDeleteSelectionTimer.Enabled := True;
+  DeleteFileSelection(Liste, False);
 end;
 
 procedure TFreePDF64_Form.Btn_DeleteMouseDown(Sender: TObject;
@@ -7930,37 +8019,85 @@ begin
 end;
 
 // Bestätigung vor dem Kopieren oder Bewegen zwischen den Dateilisten.
-function CollectTransferPathsFast(AList: TLMDShellList; Paths: TStrings): Boolean; forward;
+function CollectTransferPathsFast(AList: TLMDShellList; Paths: TStrings;
+  const Rows: TArray<Integer> = nil): Boolean; forward;
 
 // Nur Metadaten lesen; ZIP-Dateien werden für die Zählung nicht entpackt.
-function TransferCountSummary(Paths: TStrings): string;
+function TransferCountSummary(Paths: TStrings; Totals: TTransferTotals): string;
 var
   Files, Folders, Unknown: Int64;
   Total: UInt64;
   P, A, E: string;
   Reader: TZipSelectionReader;
   Seen: TStringList;
-  procedure CountDisk(const Name: string);
-  var D: WIN32_FILE_ATTRIBUTE_DATA; R: TSearchRec; Code: Integer;
+  procedure CountFile(SizeHigh, SizeLow: DWORD);
   begin
-    if not GetFileAttributesEx(PChar(Name), GetFileExInfoStandard, @D) then
-    begin Inc(Unknown); Exit; end;
-    if (D.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
-    begin Inc(Files); Inc(Total, (UInt64(D.nFileSizeHigh) shl 32) + D.nFileSizeLow); Exit; end;
+    Inc(Files);
+    Inc(Total, (UInt64(SizeHigh) shl 32) + SizeLow);
+  end;
+
+  // Die Windows-Verzeichnisaufzaehlung liefert Attribute und Dateigroesse
+  // bereits mit. Nur die direkt ausgewaehlten Objekte einzeln abfragen;
+  // innerhalb eines Ordners keine zweite Metadatenabfrage pro Eintrag.
+  procedure CountDirectory(const Name: string; Attr: DWORD);
+  var H: THandle; Data: TWin32FindData; Prefix, ChildName: string;
+    StartFiles, StartFolders, StartUnknown: Int64; StartBytes: UInt64;
+    Stats: TTransferSize;
+  begin
+    StartFiles := Files; StartFolders := Folders; StartUnknown := Unknown;
+    StartBytes := Total;
     Inc(Folders);
-    if (D.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
-    begin Inc(Unknown); Exit; end;
-    Code := FindFirst(IncludeTrailingPathDelimiter(Name) + '*', faAnyFile, R);
-    if Code = 0 then
     try
-      repeat
-        if (R.Name <> '.') and (R.Name <> '..') then
-          CountDisk(IncludeTrailingPathDelimiter(Name) + R.Name);
-        Code := FindNext(R);
-      until Code <> 0;
-      if Code <> ERROR_NO_MORE_FILES then Inc(Unknown);
-    finally FindClose(R); end
-    else if Code <> ERROR_FILE_NOT_FOUND then Inc(Unknown);
+      // Offline-Ordner und nicht freigegebene Reparse-Points wie bisher
+      // nicht betreten. Die Schutzpruefung des Transfers bleibt unveraendert.
+      if ((Attr and FILE_ATTRIBUTE_OFFLINE) <> 0) or
+         not TransferPathSupported(Name, Attr) then
+      begin Inc(Unknown); Exit; end;
+      Prefix := IncludeTrailingPathDelimiter(Name);
+      H := Winapi.Windows.FindFirstFile(PChar(Prefix + '*'), Data);
+      if H = INVALID_HANDLE_VALUE then
+      begin
+        if GetLastError <> ERROR_FILE_NOT_FOUND then Inc(Unknown);
+        Exit;
+      end;
+      try
+        repeat
+          ChildName := string(PChar(@Data.cFileName[0]));
+          if (ChildName <> '.') and (ChildName <> '..') then
+          begin
+            if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+              CountDirectory(Prefix + ChildName, Data.dwFileAttributes)
+            else
+              CountFile(Data.nFileSizeHigh, Data.nFileSizeLow);
+          end;
+        until not Winapi.Windows.FindNextFile(H, Data);
+        if GetLastError <> ERROR_NO_MORE_FILES then Inc(Unknown);
+      finally
+        Winapi.Windows.FindClose(H);
+      end;
+    finally
+      // Nur die bereits ermittelten Teilbaumgrößen übernehmen. Bei einem
+      // atomaren Ordner-Move kann der Fortschritt sofort aktualisiert werden.
+      if Assigned(Totals) then
+      begin
+        Stats.Files := Files - StartFiles;
+        Stats.Folders := Folders - StartFolders;
+        Stats.Bytes := Total - StartBytes;
+        Stats.Complete := Unknown = StartUnknown;
+        Totals.Subtrees.AddOrSetValue(LowerCase(ExcludeTrailingPathDelimiter(Name)), Stats);
+      end;
+    end;
+  end;
+
+  procedure CountDisk(const Name: string);
+  var Data: WIN32_FILE_ATTRIBUTE_DATA;
+  begin
+    if not GetFileAttributesEx(PChar(Name), GetFileExInfoStandard, @Data) then
+    begin Inc(Unknown); Exit; end;
+    if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+      CountDirectory(Name, Data.dwFileAttributes)
+    else
+      CountFile(Data.nFileSizeHigh, Data.nFileSizeLow);
   end;
 begin
   Files := 0; Folders := 0; Unknown := 0; Total := 0;
@@ -7985,32 +8122,25 @@ begin
     Reader.Free;
     Seen.Free;
   end;
+  if Assigned(Totals) then
+  begin
+    Totals.Summary.Files := Files;
+    Totals.Summary.Folders := Folders;
+    Totals.Summary.Bytes := Total;
+    Totals.Summary.Complete := Unknown = 0;
+  end;
   Result := Format('Dateien: %d  |  Verzeichnisse: %d  |  Gesamtgröße: %s',
     [Files, Folders, FormatByteString(Total)]);
   if Unknown > 0 then Result := Result + sLineBreak + 'Zählung teilweise unvollständig.';
 end;
 
-function NormalTransferSummary(AList: TLMDShellList): string;
-var Paths: TStringList; I: Integer;
-begin
-  Paths := TStringList.Create;
-  try
-    if not CollectTransferPathsFast(AList, Paths) then
-    begin
-      Paths.Clear;
-      for I := 0 to AList.SelCount - 1 do Paths.Add(AList.SelectedItems[I].PathName);
-    end;
-    Result := TransferCountSummary(Paths);
-  finally Paths.Free; end;
-end;
-
-// ZIP-Transferdialog: Zusammenfassung und Zielpfad untereinander.
-function ConfirmZipTransfer(const ACaption, ASummary: string;
+// Transferdialog: Quell- und Zielverzeichnis in derselben Reihenfolge wie F5/F6.
+function ConfirmZipTransfer(const ACaption, ASummary, ASource: string;
   var ADest: string; AReadOnly: Boolean): Boolean;
 var
   Dlg: TForm;
   Info, Prompt: TLabel;
-  Edit: TEdit;
+  SourceEdit, Edit: TEdit;
   OK, Cancel: TButton;
   PPI, W, Y: Integer;
   function S(Value: Integer): Integer;
@@ -8047,6 +8177,18 @@ begin
     Y := Info.Top + Info.Height + S(12);
     Prompt := TLabel.Create(Dlg);
     Prompt.Parent := Dlg;
+    Prompt.Caption := 'Quellverzeichnis:';
+    Prompt.SetBounds(S(12), Y, W-S(24), S(18));
+    SourceEdit := TEdit.Create(Dlg);
+    SourceEdit.Parent := Dlg;
+    SourceEdit.SetBounds(S(12), Prompt.Top + Prompt.Height + S(6), W-S(24), S(26));
+    SourceEdit.Text := ASource;
+    SourceEdit.ReadOnly := True;
+    SourceEdit.Hint := ASource;
+    SourceEdit.ShowHint := True;
+    Y := SourceEdit.Top + SourceEdit.Height + S(10);
+    Prompt := TLabel.Create(Dlg);
+    Prompt.Parent := Dlg;
     Prompt.Caption := 'Zielverzeichnis:';
     Prompt.SetBounds(S(12), Y, W-S(24), S(18));
     Edit := TEdit.Create(Dlg);
@@ -8077,17 +8219,15 @@ begin
   end;
 end;
 
-function ConfirmFileTransfer(AList: TLMDShellList;
+function ConfirmFileTransfer(Paths: TStrings;
   ASource, ADest: TLMDShellFolder; const AAction: string;
-  const ATargetPath: string = ''): Boolean;
+  Totals: TTransferTotals; const ATargetPath: string = ''): Boolean;
 var
   Dlg: TForm;
   Footer: TPanel;
   BtnOK, BtnCancel: TButton;
   ItemText, Summary: string;
-  I, PPI, W, Files, Folders, Unknown: Integer;
-  Data: WIN32_FILE_ATTRIBUTE_DATA;
-  Total: UInt64;
+  PPI, W: Integer;
 
   function S(Value: Integer): Integer;
   begin
@@ -8124,16 +8264,15 @@ var
 
 begin
   Result := False;
-  if (AList.SelCount = 0) or not Assigned(ASource.ActiveFolder) or
-    not Assigned(ADest.ActiveFolder) then
-    Exit;
+  if (Paths.Count = 0) or not Assigned(ASource.ActiveFolder) or
+    not Assigned(ADest.ActiveFolder) then Exit;
 
-  if AList.SelCount = 1 then
-    ItemText := AAction + ' von "' + AList.SelectedItems[0].DisplayName + '"'
+  if Paths.Count = 1 then
+    ItemText := AAction + ' von "' + ExtractFileName(ExcludeTrailingPathDelimiter(Paths[0])) + '"'
   else
-    ItemText := AAction + ' von ' + IntToStr(AList.SelCount) + ' markierten Einträgen';
+    ItemText := AAction + ' von ' + IntToStr(Paths.Count) + ' markierten Einträgen';
 
-  Summary := NormalTransferSummary(AList);
+  Summary := TransferCountSummary(Paths, Totals);
 
   Dlg := TForm.CreateNew(Application.MainForm);
   try
@@ -8194,7 +8333,8 @@ end;
 
 // Die virtuelle LMD-Liste verwendet einen eigenen Shell-Item-Cache.
 // Namen dienen nur zur eindeutigen Zuordnung, Pfade kommen weiterhin vom ShellItem.
-function CollectTransferPathsFast(AList: TLMDShellList; Paths: TStrings): Boolean;
+function CollectTransferPathsFast(AList: TLMDShellList; Paths: TStrings;
+  const Rows: TArray<Integer>): Boolean;
 var
   Ctx: TRttiContext;
   F: TRttiField;
@@ -8202,7 +8342,7 @@ var
   Raw: TList;
   Names: TDictionary<string, TLMDCustomShellItem>;
   Item, Previous: TLMDCustomShellItem;
-  I, Expected: Integer;
+  I, J, Expected: Integer;
   P: string;
   procedure AddName(const N: string; AItem: TLMDCustomShellItem);
   begin
@@ -8215,7 +8355,8 @@ var
   end;
 begin
   Result := False;
-  Expected := AList.SelCount;
+  if Length(Rows) > 0 then Expected := Length(Rows)
+  else Expected := AList.SelCount;
   Ctx := TRttiContext.Create;
   Names := TDictionary<string, TLMDCustomShellItem>.Create;
   try
@@ -8238,16 +8379,30 @@ begin
         AddName(Item.ExtDisplayName, Item);
       end;
 
-      for I := 0 to AList.Items.Count - 1 do
-        if (SendMessage(AList.Handle, LVM_GETITEMSTATE, WPARAM(I),
-          LPARAM(LVIS_SELECTED)) and LVIS_SELECTED) <> 0 then
+      if Length(Rows) > 0 then
+      begin
+        for J := 0 to High(Rows) do
         begin
+          I := Rows[J];
+          if (I < 0) or (I >= AList.Items.Count) then Exit;
           if not Names.TryGetValue(AList.Items[I].Caption, Item) then Exit;
           if Item = nil then Exit;
           P := Item.PathName;
           if P = '' then Exit;
           Paths.Add(P);
         end;
+      end
+      else
+        for I := 0 to AList.Items.Count - 1 do
+          if (SendMessage(AList.Handle, LVM_GETITEMSTATE, WPARAM(I),
+            LPARAM(LVIS_SELECTED)) and LVIS_SELECTED) <> 0 then
+          begin
+            if not Names.TryGetValue(AList.Items[I].Caption, Item) then Exit;
+            if Item = nil then Exit;
+            P := Item.PathName;
+            if P = '' then Exit;
+            Paths.Add(P);
+          end;
       Result := Paths.Count = Expected;
     except
       Result := False;
@@ -8259,25 +8414,235 @@ begin
   end;
 end;
 
-procedure TFreePDF64_Form.DeleteSelectionPermanent;
-var
-  Liste: TLMDShellList;
-  Paths: TStringList;
-  I: Integer;
-  P, Multi: string;
-  Op: TSHFileOpStruct;
+function TFreePDF64_Form.FileOperationRows(AList: TLMDShellList;
+  Folder: TLMDShellFolder; Side: Integer): TArray<Integer>;
+var I, Count: Integer; Key: string; UseMarks: Boolean;
 begin
-  if LMDShellList1.Focused then Liste := LMDShellList1
-  else if LMDShellList2.Focused then Liste := LMDShellList2
+  UseMarks := Assigned(FMarkedPaths[Side]) and (FMarkedPaths[Side].Count > 0);
+  SetLength(Result, AList.Items.Count);
+  Count := 0;
+  if UseMarks then
+  begin
+    for I := 0 to AList.Items.Count - 1 do
+    begin
+      Key := MarkedItemKey(Folder, AList, I);
+      if (Key <> '') and FMarkedPaths[Side].ContainsKey(Key) then
+      begin Result[Count] := I; Inc(Count); end;
+    end;
+  end
+  else
+  begin
+    I := ListView_GetNextItem(AList.Handle, -1, LVNI_SELECTED);
+    while (I >= 0) and (I < AList.Items.Count) do
+    begin
+      if AList.Items[I].Caption <> '..' then begin Result[Count] := I; Inc(Count); end;
+      I := ListView_GetNextItem(AList.Handle, I, LVNI_SELECTED);
+    end;
+  end;
+  SetLength(Result, Count);
+end;
+
+function TFreePDF64_Form.CollectOperationPaths(AList: TLMDShellList;
+  const Rows: TArray<Integer>; Paths: TStrings): Boolean;
+var I, Count, SelectedIndex, SavedCursor: Integer; SavedSelection: TArray<Integer>;
+  State: TLVItem; ShellItem: TLMDCustomShellItem; Collected, WasVisible: Boolean;
+begin
+  Result := False;
+  Paths.Clear;
+  Count := Length(Rows);
+  if Count = 0 then Exit;
+    // Normalfall: die Pfade aus der roten Markierung lesen, ohne die
+    // native ListView-Auswahl fuer den Windows-Dialog umzustellen.
+    Collected := False;
+    // Einzeldatei ohne rote Markierungen direkt aus der Shell lesen.
+    if (Count = 1) and (AList.SelCount = 1) and
+       ((ListView_GetItemState(AList.Handle, Rows[0], LVIS_SELECTED) and LVIS_SELECTED) <> 0) then
+    begin
+      ShellItem := AList.SelectedItem;
+      if Assigned(ShellItem) and
+         ((ShellItem.DisplayName = AList.Items[Rows[0]].Caption) or
+          (ShellItem.ExtDisplayName = AList.Items[Rows[0]].Caption)) then
+      begin Paths.Add(ShellItem.PathName); Collected := True; end;
+    end;
+    if not Collected then Collected := CollectTransferPathsFast(AList, Paths, Rows);
+    if not Collected then
+    begin
+      // Rueckfall bei aelteren LMD-Caches: Auswahl nur kurz ohne Zeichnen
+      // zum Lesen der echten Shell-Pfade setzen und komplett zuruecksetzen.
+      SavedCursor := ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED);
+      SetLength(SavedSelection, AList.SelCount);
+      SelectedIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_SELECTED);
+      I := 0;
+      while (SelectedIndex >= 0) and (I < Length(SavedSelection)) do
+      begin
+        SavedSelection[I] := SelectedIndex;
+        Inc(I);
+        SelectedIndex := ListView_GetNextItem(AList.Handle, SelectedIndex, LVNI_SELECTED);
+      end;
+      SetLength(SavedSelection, I);
+      WasVisible := IsWindowVisible(AList.Handle);
+      if WasVisible then SendMessage(AList.Handle, WM_SETREDRAW, 0, 0);
+      Inc(FRefreshDepth);
+      try
+        State := Default(TLVItem);
+        State.stateMask := LVIS_SELECTED;
+        SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+        State.state := LVIS_SELECTED;
+        for I in Rows do SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(I), LPARAM(@State));
+        if AList.SelCount = Count then
+          for I := 0 to Count - 1 do
+          begin
+            ShellItem := AList.SelectedItems[I];
+            if not Assigned(ShellItem) then Break;
+            // Auch im Rueckfall nur eindeutig zugeordnete Objekte verwenden.
+            if (ShellItem.DisplayName <> AList.Items[Rows[I]].Caption) and
+               (ShellItem.ExtDisplayName <> AList.Items[Rows[I]].Caption) then Break;
+            Paths.Add(ShellItem.PathName);
+          end;
+        Collected := Paths.Count = Count;
+      finally
+        State := Default(TLVItem);
+        State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+        SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+        State.stateMask := LVIS_SELECTED;
+        State.state := LVIS_SELECTED;
+        for I in SavedSelection do
+          SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(I), LPARAM(@State));
+        if SavedCursor >= 0 then
+        begin
+          State.stateMask := LVIS_FOCUSED;
+          State.state := LVIS_FOCUSED;
+          SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(SavedCursor), LPARAM(@State));
+        end;
+        Dec(FRefreshDepth);
+        if WasVisible then SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
+        AList.Invalidate;
+      end;
+    end;
+
+    if not Collected then
+    begin
+      Paths.Clear;
+      MessageDlg('Die ausgewählten Einträge konnten nicht eindeutig ermittelt werden.',
+        mtWarning, [mbOK], 0);
+      Exit;
+    end;
+  Result := True;
+end;
+
+// Ein unveraenderlicher Snapshot fuer Dialog, Worker und spaetere Demarkierung.
+function TFreePDF64_Form.CollectPaneTransfer(AList: TLMDShellList;
+  Folder: TLMDShellFolder; Side: Integer; Paths: TStrings; out Rows: TArray<Integer>;
+  out Captions, MarkKeys: TArray<string>): Boolean;
+var I: Integer; P, Name, FolderPath: string; FileSystemFolder: Boolean;
+begin
+  Result := False;
+  if AList.IsEditing or not Assigned(Folder.ActiveFolder) then Exit;
+  FolderPath := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
+  FileSystemFolder := (FolderPath <> '') and
+    DirectoryExists(IncludeTrailingPathDelimiter(FolderPath));
+  Rows := FileOperationRows(AList, Folder, Side);
+  if Length(Rows) = 0 then Exit;
+  SetLength(Captions, Length(Rows));
+  SetLength(MarkKeys, Length(Rows));
+  for I := 0 to High(Rows) do
+  begin
+    Captions[I] := AList.Items[Rows[I]].Caption;
+    MarkKeys[I] := MarkedItemKey(Folder, AList, Rows[I]);
+  end;
+  if not CollectOperationPaths(AList, Rows, Paths) then Exit;
+  for P in Paths do
+  begin
+    Name := ExtractFileName(ExcludeTrailingPathDelimiter(P));
+    if (P = '') or (Name = '') or (Name = '.') or (Name = '..') or
+       (Pos('*', P) > 0) or
+       (FileSystemFolder and not SameText(ExcludeTrailingPathDelimiter(
+         ExtractFileDir(ExcludeTrailingPathDelimiter(P))), FolderPath)) then
+    begin
+      Paths.Clear;
+      MessageDlg('Die ausgewählten Einträge konnten nicht eindeutig ermittelt werden.',
+        mtWarning, [mbOK], 0);
+      Exit;
+    end;
+  end;
+  Result := Paths.Count = Length(Rows);
+end;
+
+procedure TFreePDF64_Form.FinishTransferCursor(AList: TLMDShellList;
+  const Rows: TArray<Integer>; const Captions: TArray<string>;
+  const Completed: TArray<Boolean>; AMove, RefreshSource: Boolean);
+var I, Removed: Integer;
+begin
+  Removed := 0;
+  if AMove then
+    for I := 0 to High(Rows) do
+      if (I < Length(Completed)) and Completed[I] then Inc(Removed)
+      else if I < Length(Captions) then
+      begin
+        // Uebersprungene/fehlgeschlagene Dateien sind weiterhin gueltige
+        // Nachbarn fuer den Fall, dass der urspruengliche Cursor verschwand.
+        if (Rows[I] > FSelectAfterDeleteIndex) and
+           ((FDeleteNextIndex < 0) or (Rows[I] < FDeleteNextIndex)) then
+        begin FDeleteNextIndex := Rows[I]; FDeleteNextName := Captions[I]; end;
+        if (Rows[I] < FSelectAfterDeleteIndex) and
+           ((FDeletePreviousIndex < 0) or (Rows[I] > FDeletePreviousIndex)) then
+        begin FDeletePreviousIndex := Rows[I]; FDeletePreviousName := Captions[I]; end;
+      end;
+  FDeleteExpectedCount := Max(0, FDeleteSelectionOldCount - Removed);
+  FinishDeleteSelection(AList);
+  if not RefreshSource then
+  begin
+    FDeleteSelectionTimer.Enabled := False;
+    FDeleteRestorePending := False;
+  end;
+end;
+
+procedure TFreePDF64_Form.DeleteFileSelection(AList: TLMDShellList; Permanent: Boolean);
+const WarnPermanent = $4000; // FOF_WANTNUKEWARNING
+var
+  Folder: TLMDShellFolder;
+  Side, Count, CursorIndex, ErrorCode: Integer;
+  Paths: TStringList;
+  Rows: TArray<Integer>;
+  P, Multi, FolderPath: string;
+  Op: TSHFileOpStruct;
+  NeedRefresh, FileSystemFolder: Boolean;
+begin
+  if (AList = nil) or AList.IsEditing or ZipFolder(AList) then Exit;
+  if AList = LMDShellList1 then begin Side := 1; Folder := LMDShellFolder1; end
+  else if AList = LMDShellList2 then begin Side := 2; Folder := LMDShellFolder2; end
   else Exit;
-  if Liste = LMDShellList1 then ApplyMarkedSelection(Liste, LMDShellFolder1, 1)
-  else if Liste = LMDShellList2 then ApplyMarkedSelection(Liste, LMDShellFolder2, 2);
-  if Liste.IsEditing or (Liste.SelCount = 0) or ZipFolder(Liste) then Exit;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  FolderPath := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
+  FileSystemFolder := (FolderPath <> '') and (ExtractFileDrive(FolderPath) <> '');
+  if FileSystemFolder and not DirectoryExists(FolderPath + '\') then Exit;
+  if not FileSystemFolder and Permanent then Exit;
+  if Assigned(FDeleteSelectionTimer) then FDeleteSelectionTimer.Enabled := False;
+  CursorIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED);
+  if (CursorIndex < 0) and Assigned(AList.Selected) then CursorIndex := AList.Selected.Index;
+
+  Rows := FileOperationRows(AList, Folder, Side);
+  Count := Length(Rows);
+  if Count = 0 then Exit;
+  if not FileSystemFolder then
+  begin
+    // Virtuelle Shell-Objekte besitzen keinen vollstaendigen Dateipfad.
+    // Dafuer weiterhin die urspruengliche LMD-Shelloperation verwenden.
+    BeginDeleteSelection(AList, Rows, CursorIndex);
+    try
+      ApplyMarkedSelection(AList, Folder, Side);
+      if AList.SelCount > 0 then AList.DeleteItems;
+    finally
+      FinishDeleteSelection(AList);
+    end;
+    Exit;
+  end;
+
   Paths := TStringList.Create;
   try
-    if not CollectTransferPathsFast(Liste, Paths) then
-      for I := 0 to Liste.SelCount - 1 do
-        Paths.Add(Liste.SelectedItems[I].PathName);
+    if not CollectOperationPaths(AList, Rows, Paths) then Exit;
+    // Nur absolute, direkt im aktiven Ordner liegende Dateisystemobjekte
+    // an die Shell uebergeben; niemals den Elternordner oder Wildcards.
     Multi := '';
     for P in Paths do
     begin
@@ -8285,94 +8650,127 @@ begin
          (ExtractFileName(ExcludeTrailingPathDelimiter(P)) = '..') or
          (ExtractFileName(ExcludeTrailingPathDelimiter(P)) = '.') or
          (Pos('*', P) > 0) or (Pos('?', P) > 0) or
-         (not FileExists(P) and not DirectoryExists(P)) then Exit;
+         not SameText(ExcludeTrailingPathDelimiter(ExtractFileDir(
+           ExcludeTrailingPathDelimiter(P))), FolderPath) or
+         (GetFileAttributes(PChar(P)) = INVALID_FILE_ATTRIBUTES) then
+      begin
+        MessageDlg('Die ausgewählten Einträge konnten nicht eindeutig ermittelt werden.',
+          mtWarning, [mbOK], 0);
+        Exit;
+      end;
       Multi := Multi + P + #0;
     end;
     if Multi = '' then Exit;
-    if MessageDlg('Die ausgewählten Dateien und Verzeichnisse endgültig löschen?' +
-      sLineBreak + 'Sie werden nicht in den Papierkorb verschoben.',
-      mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
+    BeginDeleteSelection(AList, Rows, CursorIndex);
+    if Permanent and
+       (MessageDlg('Die ausgewählten Dateien und Verzeichnisse endgültig löschen?' +
+         sLineBreak + 'Sie werden nicht in den Papierkorb verschoben.',
+         mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes) then
+    begin
+      FinishDeleteSelection(AList);
+      FDeleteSelectionTimer.Enabled := False;
+      FDeleteRestorePending := False;
+      Exit;
+    end;
+
+    // Die vorhandene verzoegerte Tree-Zeichnungsfreigabe beibehalten.
+    if not Assigned(FDeleteTreeRedrawTimer) then
+    begin
+      FDeleteTreeRedrawTimer := TTimer.Create(Self);
+      FDeleteTreeRedrawTimer.Enabled := False;
+      FDeleteTreeRedrawTimer.Interval := 200;
+      FDeleteTreeRedrawTimer.OnTimer := DeleteTreeRedrawTimerTick;
+    end;
+    if FDeleteTreeRedrawTimer.Enabled then DeleteTreeRedrawTimerTick(FDeleteTreeRedrawTimer);
+    FDeleteTreeRedrawSide := Side;
+    if Side = 1 then LMDShellTree1.Perform(WM_SETREDRAW, 0, 0)
+    else LMDShellTree2.Perform(WM_SETREDRAW, 0, 0);
+
     Multi := Multi + #0;
     ZeroMemory(@Op, SizeOf(Op));
     Op.Wnd := Handle;
     Op.wFunc := FO_DELETE;
     Op.pFrom := PChar(Multi);
-    Op.fFlags := FOF_NOCONFIRMATION;
-    if SHFileOperation(Op) <> 0 then
-      MessageDlg('Nicht alle Einträge konnten gelöscht werden.', mtWarning, [mbOK], 0);
-    PruneMissingMarkedItems(Liste);
-    RefreshTransferList(Liste);
+    if Permanent then Op.fFlags := FOF_NOCONFIRMATION
+    else Op.fFlags := FOF_ALLOWUNDO or WarnPermanent;
+    try
+      ErrorCode := SHFileOperation(Op);
+      if (ErrorCode <> 0) and not Op.fAnyOperationsAborted then
+        MessageDlg('Nicht alle Einträge konnten gelöscht werden.', mtWarning, [mbOK], 0);
+    finally
+      FDeleteTreeRedrawTimer.Enabled := True;
+      FinishDeleteSelection(AList);
+    end;
+    NeedRefresh := not Op.fAnyOperationsAborted;
+    if not NeedRefresh then
+      for P in Paths do
+        if GetFileAttributes(PChar(P)) = INVALID_FILE_ATTRIBUTES then
+        begin NeedRefresh := True; Break; end;
+    if NeedRefresh then RefreshTransferList(AList)
+    else
+    begin
+      // Nein/Abbruch ohne geloeschte Objekte: keine spaete Neuauswahl.
+      FDeleteSelectionTimer.Enabled := False;
+      FDeleteRestorePending := False;
+    end;
   finally
     Paths.Free;
   end;
 end;
 
+procedure TFreePDF64_Form.DeleteSelectionPermanent;
+begin
+  if LMDShellList1.Focused then DeleteFileSelection(LMDShellList1, True)
+  else if LMDShellList2.Focused then DeleteFileSelection(LMDShellList2, True);
+end;
+
 // ZIP-Ziel: erst in einem Arbeitsverzeichnis kopieren, dann Archiv ersetzen.
 // Nur erfolgreich verarbeitete Quellen abwaehlen, Fokus unveraendert lassen.
 procedure ClearTransferredSelection(AList: TLMDShellList; Paths: TStrings;
-  const Completed: TArray<Boolean>);
-var I, J, K, Side: Integer; State: TLVItem; Names: TStringList; P: string; Rows: TArray<Integer>;
+  const Completed: TArray<Boolean>; const MarkKeys: TArray<string>);
+var I, Side: Integer; Changed: Boolean;
 begin
-  Names := TStringList.Create;
-  try
-    Names.Sorted := True;
-    Names.CaseSensitive := False;
-    Names.Duplicates := dupIgnore;
-    for J := 0 to High(Completed) do
-      if Completed[J] and (J < Paths.Count) then Names.Add(Paths[J]);
-    if Names.Count = 0 then Exit;
-    Side := 0;
-    if AList = FreePDF64_Form.LMDShellList1 then Side := 1
-    else if AList = FreePDF64_Form.LMDShellList2 then Side := 2;
-    if (Side <> 0) and Assigned(FreePDF64_Form.FMarkedPaths[Side]) then
-    begin
-      for J := 0 to Names.Count - 1 do
-        FreePDF64_Form.FMarkedPaths[Side].Remove(
-          LowerCase(ExcludeTrailingPathDelimiter(Names[J])));
-      AList.Invalidate;
-    end;
-    Inc(FreePDF64_Form.FRefreshDepth);
-    try
-      State := Default(TLVItem);
-      State.stateMask := LVIS_SELECTED;
-      if Names.Count = Paths.Count then
-        SendMessage(AList.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State))
-      else
+  Side := 0;
+  if AList = FreePDF64_Form.LMDShellList1 then Side := 1
+  else if AList = FreePDF64_Form.LMDShellList2 then Side := 2;
+  if Side = 0 then Exit;
+  Changed := False;
+  if Assigned(FreePDF64_Form.FMarkedPaths[Side]) then
+    for I := 0 to High(Completed) do
+      if Completed[I] and (I < Paths.Count) then
       begin
-        // Native Auswahlindizes einmal erfassen, bevor die Auswahl geaendert wird.
-        SetLength(Rows, AList.SelCount);
-        I := -1;
-        for K := 0 to High(Rows) do
+        if (I < Length(MarkKeys)) and
+           FreePDF64_Form.FMarkedPaths[Side].ContainsKey(MarkKeys[I]) then
         begin
-          I := Integer(SendMessage(AList.Handle, LVM_GETNEXTITEM,
-            WPARAM(NativeInt(I)), LVNI_SELECTED));
-          if I < 0 then Exit;
-          Rows[K] := I;
+          FreePDF64_Form.FMarkedPaths[Side].Remove(MarkKeys[I]);
+          Changed := True;
         end;
-        for J := High(Rows) downto 0 do
+        // Echte Pfade und ggf. abweichende Anzeigenamen beruecksichtigen.
+        if FreePDF64_Form.FMarkedPaths[Side].ContainsKey(
+          LowerCase(ExcludeTrailingPathDelimiter(Paths[I]))) then
         begin
-          P := AList.SelectedItems[J].PathName;
-          // Bei abweichender Anzeige keine fremde Datei abwaehlen.
-          if (Names.IndexOf(P) >= 0) and
-             SameText(AList.Items[Rows[J]].Caption, ExtractFileName(ExcludeTrailingPathDelimiter(P))) then
-            SendMessage(AList.Handle, LVM_SETITEMSTATE, Rows[J], LPARAM(@State));
+          FreePDF64_Form.FMarkedPaths[Side].Remove(LowerCase(ExcludeTrailingPathDelimiter(Paths[I])));
+          Changed := True;
         end;
       end;
-    finally
-      Dec(FreePDF64_Form.FRefreshDepth);
-    end;
-    if AList = FreePDF64_Form.LMDShellList1 then
+  if Changed then
+  begin
+    AList.Invalidate;
+    if Side = 1 then
       FreePDF64_Form.PDF_Erstellung.Caption := 'Markiert: ' +
         IntToStr(PDFCreationSelectionCount(AList)) + ' => Erstellung starten!';
-  finally Names.Free; end;
+  end;
+  // LVIS_SELECTED und LVIS_FOCUSED bleiben unangetastet.
 end;
 
 function CopySelectionIntoZip(AOwner: TForm; AList, ATargetList: TLMDShellList;
-  const Dest: string; SuppliedPaths: TStrings = nil; AMove: Boolean = False): Boolean;
+  const Dest: string; Paths: TStrings; SourceIsZip, AMove: Boolean;
+  Totals: TTransferTotals; const MarkKeys: TArray<string>; out ArchiveWritten: Boolean;
+  out CompletedItems: TArray<Boolean>): Boolean;
 var
   Archive, Entry, Root, Work, Target, TempZip, N, RawName, OutName, P: string;
   Z: TZipFile;
-  Paths, Names: TStringList;
+  Names: TStringList;
   I, DoneCount, ConflictCount, FailedCount: Integer;
   Cancelled, IsDir: Boolean;
   MovedItems: TArray<Boolean>;
@@ -8384,14 +8782,14 @@ var
   Prepare: TTransferPrepare;
   SourceIndex: Integer;
   SourceArchive, SourceEntry, SourceDigest, Multi: string;
-  CanRemove: Boolean;
+  CanRemove, ArchiveChanged: Boolean;
   Op: TSHFileOpStruct;
   function SameTree(const A, B: string): Boolean;
   var F: string; Attr: DWORD;
   begin
     Result := False;
     Attr := GetFileAttributes(PChar(A));
-    if (Attr = INVALID_FILE_ATTRIBUTES) or ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
+    if not TransferPathSupported(A, Attr) then Exit;
     if DirectoryExists(A) then
     begin
       if not DirectoryExists(B) then Exit;
@@ -8430,6 +8828,9 @@ var
   end;
 begin
   Result := False;
+  ArchiveWritten := False;
+  SetLength(CompletedItems, Paths.Count);
+  if Paths.Count = 0 then Exit;
   Archive := ExcludeTrailingPathDelimiter(Dest);
   Entry := '';
   if not (SameText(ExtractFileExt(Archive), '.zip') and FileExists(Archive)) then
@@ -8437,29 +8838,22 @@ begin
       raise Exception.Create('ZIP-Ziel nicht aufloesbar.');
   if (Entry <> '') and not SafeZipName(Entry) then
     raise Exception.Create('Unsicherer ZIP-Zielpfad.');
-  Root := ''; TempZip := ''; Z := nil; Paths := nil; Names := nil;
+  Root := ''; TempZip := ''; Z := nil; Names := nil;
   Empty := nil; Reader := nil; Prepare := nil; SourceIndex := 0;
   BeginSearchShellGuard;
   try
     try
-      Paths := TStringList.Create;
       Names := TStringList.Create;
       Names.Sorted := True;
       Names.CaseSensitive := False;
       Names.Duplicates := dupError;
       Empty := TMemoryStream.Create;
-      if Assigned(SuppliedPaths) then Paths.Assign(SuppliedPaths)
-      else if not CollectTransferPathsFast(AList, Paths) then
-      begin
-        Paths.Clear;
-        for I := 0 to AList.SelCount - 1 do Paths.Add(AList.SelectedItems[I].PathName);
-      end;
       for P in Paths do
         if SameText(P, Archive) or (DirectoryExists(P) and
           SameText(Copy(Archive, 1, Length(IncludeTrailingPathDelimiter(P))), IncludeTrailingPathDelimiter(P))) then
           raise Exception.Create('Das Zielarchiv liegt in der Auswahl.');
       SourceDigest := '';
-      if AMove and Assigned(SuppliedPaths) then
+      if AMove and SourceIsZip then
       begin
         if not SplitZipPath(Paths[0], SourceArchive, SourceEntry) then
           raise Exception.Create('ZIP-Quelle ungueltig.');
@@ -8494,7 +8888,7 @@ begin
       Target := Work;
       if Entry <> '' then Target := TPath.Combine(Work, Entry);
       if not DirectoryExists(Target) then raise Exception.Create('ZIP-Zielverzeichnis nicht gefunden.');
-      if Assigned(SuppliedPaths) or ZipFolder(AList) then
+      if SourceIsZip then
       begin
         Reader := TZipSelectionReader.Create;
         Prepare := function(const Source: string): string
@@ -8505,19 +8899,29 @@ begin
       end;
       if AMove then P := 'Bewegen' else P := 'Kopieren';
       TransferBatch(AOwner, Paths, IncludeTrailingPathDelimiter(Target), P, False, False,
-        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare);
+        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare,
+        nil, nil, @ArchiveChanged, Totals);
       FreeAndNil(Reader);
-      if Cancelled or (FailedCount > 0) or (DoneCount = 0) then Exit;
-      CreateGUID(G);
-      TempZip := Archive + '.' + GUIDToString(G) + '.tmp';
-      Z.Open(TempZip, zmWrite);
-      PackFolder(Work, '');
-      Z.Close;
+      // Auch bei uebersprungenen Untereintraegen koennen andere Dateien
+      // erfolgreich kopiert worden sein. Das Archiv nur bei Aenderung schreiben.
+      if Cancelled or (FailedCount > 0) or ((DoneCount = 0) and not ArchiveChanged) then Exit;
+      if ArchiveChanged then
+      begin
+        CreateGUID(G);
+        TempZip := Archive + '.' + GUIDToString(G) + '.tmp';
+        Z.Open(TempZip, zmWrite);
+        PackFolder(Work, '');
+        Z.Close;
+      end;
       if (TFile.GetLastWriteTimeUtc(Archive) <> OriginalAge) or (ArchiveSize <> OriginalSize) then
         raise Exception.Create('Das ZIP-Archiv wurde zwischenzeitlich geaendert.');
-      if not Winapi.Windows.MoveFileEx(PChar(TempZip), PChar(Archive), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then
-        RaiseLastOSError;
-      TempZip := '';
+      if ArchiveChanged then
+      begin
+        if not Winapi.Windows.MoveFileEx(PChar(TempZip), PChar(Archive),
+          MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
+        TempZip := '';
+        ArchiveWritten := True;
+      end;
       CanRemove := False;
       if AMove then
       begin
@@ -8525,7 +8929,7 @@ begin
           (DoneCount = Paths.Count);
         if CanRemove then
         begin
-          if Assigned(SuppliedPaths) then
+          if SourceIsZip then
           begin
             CanRemove := SameText(SourceDigest, ZipFileDigest(SourceArchive));
             if CanRemove then RewriteZipEntries(Paths, '', '');
@@ -8553,15 +8957,24 @@ begin
         end;
         if not CanRemove then MessageDlg('Zielarchiv gespeichert. Quelldateien wurden nicht oder nicht vollstaendig entfernt.', mtWarning, [mbOK], 0);
       end;
-      if (AMove and CanRemove) or (not AMove) then
+      if not AMove or CanRemove then CompletedItems := MovedItems
+      else if not SourceIsZip then
       begin
-        if Assigned(SuppliedPaths) then
-        begin
-          if Assigned(FreePDF64_Form.FZipViews[FreePDF64_Form.FActiveListSide]) then
-            FreePDF64_Form.FZipViews[FreePDF64_Form.FActiveListSide].ClearTransferredSelection(Paths, MovedItems);
-        end
-        else ClearTransferredSelection(AList, Paths, MovedItems);
+        // Bei einer teilweise erfolgreichen Shell-Loeschung nur die
+        // nachweislich entfernten Quellen aus der Markierung nehmen.
+        for I := 0 to Paths.Count - 1 do
+          if (I < Length(MovedItems)) and MovedItems[I] and
+             (GetFileAttributes(PChar(Paths[I])) = INVALID_FILE_ATTRIBUTES) and
+             (GetLastError in [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]) then
+            CompletedItems[I] := True;
       end;
+      if SourceIsZip then
+      begin
+        if Assigned(FreePDF64_Form.FZipViews[FreePDF64_Form.FActiveListSide]) then
+          FreePDF64_Form.FZipViews[FreePDF64_Form.FActiveListSide].ClearTransferredSelection(Paths, CompletedItems)
+        else ClearTransferredSelection(AList, Paths, CompletedItems, MarkKeys);
+      end
+      else ClearTransferredSelection(AList, Paths, CompletedItems, MarkKeys);
       Result := not AMove or CanRemove;
       FreePDF64_Form.FZipMetaPath[1] := '';
       FreePDF64_Form.FZipMetaPath[2] := '';
@@ -8575,130 +8988,133 @@ begin
     Z.Free;
     Empty.Free;
     Names.Free;
-    Paths.Free;
     if TempZip <> '' then System.SysUtils.DeleteFile(TempZip);
     DeleteZipRoot(Root);
     EndSearchShellGuard;
   end;
 end;
 
-procedure TransferMainSelection(AOwner: TForm; AList, ATargetList: TLMDShellList;
-  ADest: TLMDShellFolder; AMove: Boolean; const ATargetPath: string = '');
-var Paths: TStringList; I, DoneCount, ConflictCount, FailedCount: Integer;
-  SkipAll, SkipConflicts, ReplaceAll, Cancelled, Moved: Boolean;
-  Dest, ActionName, ZipRoot: string;
-  ZipSource: Boolean;
+procedure TFreePDF64_Form.TransferMainSelection(AList, ATargetList: TLMDShellList;
+  ASource, ADest: TLMDShellFolder; AMove: Boolean; const ATargetPath: string);
+var
+  Paths: TStringList;
+  Totals: TTransferTotals;
+  Side, CursorIndex, DoneCount, ConflictCount, FailedCount: Integer;
+  Dest, ActionName, ZipRoot, P: string;
+  ZipSource, Cancelled, Changed, NeedRefresh, RefreshSource, ArchiveWritten: Boolean;
   ZipReader: TZipSelectionReader;
   Prepare: TTransferPrepare;
   Finish: TProc;
   ZipIndex: Integer;
   MovedItems: TArray<Boolean>;
-  FastPaths: Boolean;
+  Rows: TArray<Integer>;
+  Captions, MarkKeys: TArray<string>;
 begin
-  if not Assigned(ADest.ActiveFolder) then Exit;
-  if ATargetPath <> '' then Dest := IncludeTrailingPathDelimiter(ATargetPath)
+  if TransferUIActive or not Assigned(ASource.ActiveFolder) or
+     not Assigned(ADest.ActiveFolder) then Exit;
+  if AList = LMDShellList1 then Side := 1 else Side := 2;
+  if ATargetPath <> '' then Dest := IncludeTrailingPathDelimiter(ExpandFileName(ATargetPath))
   else Dest := IncludeTrailingPathDelimiter(ADest.ActiveFolder.PathName);
   ZipSource := ZipFolder(AList);
-  ZipRoot := '';
-  ZipReader := nil;
-  Prepare := nil;
-  Finish := nil;
-  ZipIndex := 0;
-  if ZipFolder(ATargetList) then
-  begin
-    if AMove then MessageDlg('Bewegen in ZIP-Archive wird nicht unterstuetzt.', mtInformation, [mbOK], 0)
-    else CopySelectionIntoZip(AOwner, AList, ATargetList, Dest);
-    Exit;
-  end;
-  if not DirectoryExists(Dest) then
-  begin MessageDlg('Bitte ein normales Zielverzeichnis auswählen.', mtWarning, [mbOK], 0); Exit; end;
   if ZipSource and AMove then
   begin MessageDlg('ZIP-Archive werden nur gelesen.', mtInformation, [mbOK], 0); Exit; end;
+  if ZipFolder(ATargetList) then
+  begin
+    if AMove then
+    begin MessageDlg('Bewegen in ZIP-Archive wird nicht unterstuetzt.', mtInformation, [mbOK], 0); Exit; end;
+  end
+  else if not DirectoryExists(Dest) then
+  begin MessageDlg('Bitte ein normales Zielverzeichnis auswählen.', mtWarning, [mbOK], 0); Exit; end;
   if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
 
-  BeginSearchShellGuard;
   Paths := TStringList.Create;
+  Totals := nil;
+  ZipRoot := ''; ZipReader := nil; ZipIndex := 0;
+  Prepare := nil; Finish := nil;
+  NeedRefresh := False; RefreshSource := False;
   try
-
-    Paths.Capacity := AList.SelCount;
-    FastPaths := CollectTransferPathsFast(AList, Paths);
-    if not FastPaths then
+    Totals := TTransferTotals.Create;
+    CursorIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED);
+    if not CollectPaneTransfer(AList, ASource, Side, Paths, Rows, Captions, MarkKeys) then Exit;
+    if ATargetPath <> '' then
     begin
-
-      for I := 0 to AList.SelCount - 1 do
-        Paths.Add(AList.SelectedItems[I].PathName);
-
+      // Drag-and-Drop nicht in den ausgewaehlten Ordner selbst umleiten.
+      if SameText(Dest, IncludeTrailingPathDelimiter(ExpandFileName(ASource.ActiveFolder.PathName))) then Exit;
+      for P in Paths do
+        if SameText(Copy(Dest, 1, Length(IncludeTrailingPathDelimiter(ExpandFileName(P)))),
+          IncludeTrailingPathDelimiter(ExpandFileName(P))) then Exit;
     end;
-
-    SkipAll := False; SkipConflicts := False; ReplaceAll := False; Cancelled := False;
-    DoneCount := 0; ConflictCount := 0; FailedCount := 0;
-    if ZipSource then
-    begin
-      Prepare := function(const Source: string): string
+    BeginDeleteSelection(AList, Rows, CursorIndex);
+    try
+      if not ConfirmFileTransfer(Paths, ASource, ADest, ActionName, Totals, ATargetPath) then Exit;
+      if ZipFolder(ATargetList) then
+      begin
+        CopySelectionIntoZip(Self, AList, ATargetList, Dest, Paths, ZipSource,
+          False, Totals, MarkKeys, ArchiveWritten, MovedItems);
+        Exit;
+      end;
+      BeginSearchShellGuard;
+      try
+        if ZipSource then
         begin
-          if ZipRoot = '' then ZipRoot := ZipTempRoot;
-          if ZipReader = nil then ZipReader := TZipSelectionReader.Create;
-          Result := PrepareNextZipTransfer(ZipReader, Source, ZipRoot, ZipIndex);
+          Prepare := function(const Source: string): string
+            begin
+              if ZipRoot = '' then ZipRoot := ZipTempRoot;
+              if ZipReader = nil then ZipReader := TZipSelectionReader.Create;
+              Result := PrepareNextZipTransfer(ZipReader, Source, ZipRoot, ZipIndex);
+            end;
+          Finish := procedure
+            begin
+              try
+                FreeAndNil(ZipReader);
+              finally
+                DeleteZipRoot(ZipRoot);
+                ZipRoot := '';
+              end;
+            end;
         end;
-      Finish := procedure
-        begin
-          try
-            FreeAndNil(ZipReader);
-          finally
-            DeleteZipRoot(ZipRoot);
-            ZipRoot := '';
-          end;
-        end;
-    end;
-    TransferBatch(AOwner, Paths, Dest, ActionName, AMove, False,
-      MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish);
-    if DoneCount > 0 then
-      ClearTransferredSelection(AList, Paths, MovedItems);
-    EndSearchShellGuard;
-    // Nur bei moeglichen Dateiaenderungen neu einlesen.
-    // Fehler/Abbruch koennen bei Verzeichnissen Teilresultate hinterlassen.
-    if (DoneCount > 0) or (FailedCount > 0) or Cancelled then
-    begin
-      FreePDF64_Form.RefreshSearchTransfer(Dest, Paths, AMove);
+        Changed := False;
+        TransferBatch(Self, Paths, Dest, ActionName, AMove, False,
+          MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish, nil, @Changed, Totals);
+        ClearTransferredSelection(AList, Paths, MovedItems, MarkKeys);
+        // Reine Konflikt-Ueberspringungen ohne Dateiaenderung benoetigen
+        // keine Shell-Aktualisierung; Teilergebnisse bei Fehler/Abbruch schon.
+        NeedRefresh := Changed or (DoneCount > 0) or (FailedCount > 0) or Cancelled;
+        RefreshSource := NeedRefresh and (AMove or
+          SameText(ExcludeTrailingPathDelimiter(Dest),
+            ExcludeTrailingPathDelimiter(ASource.ActiveFolder.PathName)));
+      finally
+        EndSearchShellGuard;
+      end;
+    finally
+      // Fokus vor der nachgelagerten Shell-Aktualisierung zurueckgeben.
+      FinishTransferCursor(AList, Rows, Captions, MovedItems, AMove, RefreshSource);
+      if NeedRefresh then RefreshSearchTransfer(Dest, Paths, AMove);
     end;
   finally
+    Totals.Free;
     ZipReader.Free;
-    if ZipRoot <> '' then
-      DeleteZipRoot(ZipRoot);
+    if ZipRoot <> '' then DeleteZipRoot(ZipRoot);
     Paths.Free;
-    EndSearchShellGuard;
-
   end;
+end;
+
+procedure TFreePDF64_Form.ExecutePaneTransfer(AMove: Boolean);
+begin
+  if TransferUIActive then Exit;
+  if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
+  begin ZipCopyOut(AMove); Exit; end;
+  if Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then
+  begin ZipCopyIn(AMove); Exit; end;
+  if LMDShellList1.Focused then
+    TransferMainSelection(LMDShellList1, LMDShellList2, LMDShellFolder1, LMDShellFolder2, AMove)
+  else if LMDShellList2.Focused then
+    TransferMainSelection(LMDShellList2, LMDShellList1, LMDShellFolder2, LMDShellFolder1, AMove);
 end;
 
 procedure TFreePDF64_Form.Bewegen1Click(Sender: TObject);
 begin
-  if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
-  begin ZipCopyOut(True); Exit; end;
-  if Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then
-  begin
-    ZipCopyIn(True);
-    Exit;
-  end;
-  if FActiveListSide = 1 then ApplyMarkedSelection(LMDShellList1, LMDShellFolder1, 1)
-  else if FActiveListSide = 2 then ApplyMarkedSelection(LMDShellList2, LMDShellFolder2, 2);
-  if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
-  begin
-    if not ConfirmFileTransfer(LMDShellList1, LMDShellFolder1,
-      LMDShellFolder2, 'Bewegen') then
-      Exit;
-    TransferMainSelection(Self, LMDShellList1, LMDShellList2, LMDShellFolder2, True);
-  end
-  else if LMDShellList2.Focused and (LMDShellList2.SelCount > 0) then
-  begin
-    if not ConfirmFileTransfer(LMDShellList2, LMDShellFolder2,
-      LMDShellFolder1, 'Bewegen') then
-      Exit;
-    TransferMainSelection(Self, LMDShellList2, LMDShellList1, LMDShellFolder1, True);
-    LMDShellList2.SetFocus;
-  end;
-//  RefreshBt.Click;
-  keybd_event(VK_DOWN, MapVirtualKey(VK_DOWN, 0), KEYEVENTF_EXTENDEDKEY, 0);
+  ExecutePaneTransfer(True);
 end;
 
 // Anzeige der Datei(en) im Editor
@@ -12761,13 +13177,15 @@ end;
 
 procedure TFreePDF64_Form.ZipCopyOut(AMove: Boolean);
 var V: TFreePDFZipList; L: TLMDShellList; D: TLMDShellFolder;
+  Totals: TTransferTotals;
   Paths: TStringList; Reader: TZipSelectionReader; Prepare: TTransferPrepare;
   Finish: TProc; FinishUI: TTransferFinishUI;
   Root, Dest, Digest, ActionName, SourceSyncStamp: string;
   SourceSide, Index, DoneCount, ConflictCount, FailedCount: Integer;
-  Cancelled: Boolean; MovedItems: TArray<Boolean>;
+  Cancelled, Changed: Boolean; MovedItems: TArray<Boolean>;
 begin
   if TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
+  SourceSide := FActiveListSide;
   V := FZipViews[FActiveListSide];
   if not Assigned(V) then Exit;
   if Assigned(FZipViews[3-FActiveListSide]) then
@@ -12777,14 +13195,17 @@ begin
   if not Assigned(D.ActiveFolder) then Exit;
   Dest := IncludeTrailingPathDelimiter(D.ActiveFolder.PathName);
   if not DirectoryExists(Dest) then Exit;
-  Paths := TStringList.Create; Reader := nil; Root := ''; Index := 0;
+  Paths := TStringList.Create; Reader := nil; Root := ''; Index := 0; Totals := nil;
   DoneCount := 0; FailedCount := 0; Cancelled := False;
   try
   try
+    Totals := TTransferTotals.Create;
     V.SelectedTransferPaths(Paths);
     if Paths.Count = 0 then Exit;
     if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
-    if not ConfirmZipTransfer(ActionName + ' aus ZIP', TransferCountSummary(Paths), Dest, False) then Exit;
+    if not ConfirmZipTransfer(ActionName + ' aus ZIP', TransferCountSummary(Paths, Totals),
+      IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]),
+      Dest, False) then Exit;
     if AMove then Digest := ZipFileDigest(V.ArchivePath);
     Dest := IncludeTrailingPathDelimiter(ExpandFileName(Dest));
     if not DirectoryExists(Dest) then raise Exception.Create('Zielverzeichnis nicht gefunden.');
@@ -12810,15 +13231,17 @@ begin
     if not AMove then
       FinishUI := procedure(Targets: TStrings)
         begin
-          RefreshZipCopyTarget(L, D, Dest, Targets);
+          if Assigned(Targets) and (Targets.Count > 0) then
+            RefreshZipCopyTarget(L, D, Dest, Targets);
         end;
     SourceSide := FActiveListSide;
     SourceSyncStamp := '';
     if not AMove then ReadZipSyncStamp(V.ArchivePath, SourceSyncStamp);
     BeginSearchShellGuard;
     try
+      Changed := False;
       TransferBatch(Self, Paths, Dest, ActionName, False, False,
-        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish, FinishUI);
+        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish, FinishUI, @Changed, Totals);
       if not AMove then
         RememberZipSync(SourceSide, V.ArchivePath, SourceSyncStamp);
       if AMove then
@@ -12827,9 +13250,7 @@ begin
            (DoneCount = Paths.Count) and (ZipFileDigest(V.ArchivePath) = Digest) then
         begin
           RewriteZipEntries(Paths, '', '');
-          V.ReloadArchive;
-          ListView_SetItemState(V.ListView.Handle, -1, 0, LVIS_SELECTED);
-          ZipPathChanged(V);
+          V.ReloadAfterTransfer;
         end
         else MessageDlg('Quelldateien bleiben im ZIP erhalten.', mtInformation, [mbOK], 0);
       end
@@ -12839,7 +13260,7 @@ begin
       EndSearchShellGuard;
       // F5 hat das Ziel bereits im Dialog aktualisiert. Nur F6 benoetigt
       // seinen bisherigen Abschluss nach der Aenderung des ZIP-Archivs.
-      if AMove and ((DoneCount > 0) or (FailedCount > 0) or Cancelled) then
+      if AMove and (Changed or (DoneCount > 0) or (FailedCount > 0) or Cancelled) then
         RefreshTransferList(L);
     end;
   except
@@ -12847,48 +13268,76 @@ begin
     on E: Exception do MessageDlg('ZIP-Kopieren: ' + E.Message, mtError, [mbOK], 0);
   end;
   finally
-    Reader.Free; Paths.Free;
+    if (FZipViews[SourceSide] = V) and (Screen.ActiveForm = Self) and
+      V.ListView.CanFocus and not V.ListView.Focused then V.ListView.SetFocus;
+    Totals.Free; Reader.Free; Paths.Free;
     if Root <> '' then DeleteZipRoot(Root);
   end;
 end;
 
 procedure TFreePDF64_Form.ZipCopyIn(AMove: Boolean);
-var V, SourceView: TFreePDFZipList; L, R: TLMDShellList;
-  Paths: TStringList; Dest, Summary, ActionName: string;
-  Completed: Boolean;
+var
+  V, SourceView: TFreePDFZipList; L, R: TLMDShellList; Folder: TLMDShellFolder;
+  Totals: TTransferTotals;
+  Paths: TStringList; Dest, Summary, ActionName, SourcePath: string;
+  Side, CursorIndex: Integer;
+  Completed, ArchiveWritten, HasRemoved: Boolean;
+  Rows: TArray<Integer>; Captions, MarkKeys: TArray<string>;
+  CompletedItems: TArray<Boolean>;
+  B: Boolean;
 begin
   if TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
-  V := FZipViews[3-FActiveListSide];
+  Side := FActiveListSide;
+  V := FZipViews[3-Side];
   if not Assigned(V) then Exit;
-  if FActiveListSide = 1 then begin L := LMDShellList1; R := LMDShellList2; end
-  else begin L := LMDShellList2; R := LMDShellList1; end;
-  SourceView := FZipViews[FActiveListSide];
+  if Side = 1 then begin L := LMDShellList1; R := LMDShellList2; Folder := LMDShellFolder1; end
+  else begin L := LMDShellList2; R := LMDShellList1; Folder := LMDShellFolder2; end;
+  SourceView := FZipViews[Side];
   Dest := IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]);
-  Paths := nil;
+  Paths := TStringList.Create;
+  Totals := nil;
   try
+    Totals := TTransferTotals.Create;
     if Assigned(SourceView) then
     begin
       if SameText(SourceView.ArchivePath, V.ArchivePath) then
       begin MessageDlg('Kopieren innerhalb desselben Archivs ist noch nicht freigegeben.', mtInformation, [mbOK], 0); Exit; end;
-      Paths := TStringList.Create;
       SourceView.SelectedTransferPaths(Paths);
       if Paths.Count = 0 then Exit;
-    end else if L.SelCount = 0 then Exit;
-    if Assigned(Paths) then Summary := TransferCountSummary(Paths)
-    else Summary := NormalTransferSummary(L);
-    if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
-    if not ConfirmZipTransfer(ActionName + ' in ZIP', Summary, Dest, True) then Exit;
-    Completed := CopySelectionIntoZip(Self, L, R, Dest, Paths, AMove);
-    V.ReloadArchive;
-    if AMove and Completed then
-      if Assigned(SourceView) then
+      SourcePath := IncludeTrailingPathDelimiter(SourceView.ArchivePath) +
+        StringReplace(SourceView.InnerPath, '/', '\', [rfReplaceAll]);
+    end
+    else
+    begin
+      CursorIndex := ListView_GetNextItem(L.Handle, -1, LVNI_FOCUSED);
+      if not CollectPaneTransfer(L, Folder, Side, Paths, Rows, Captions, MarkKeys) then Exit;
+      SourcePath := Folder.ActiveFolder.PathName;
+      BeginDeleteSelection(L, Rows, CursorIndex);
+    end;
+    HasRemoved := False;
+    try
+      Summary := TransferCountSummary(Paths, Totals);
+      if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
+      if not ConfirmZipTransfer(ActionName + ' in ZIP', Summary, SourcePath, Dest, True) then Exit;
+      Completed := CopySelectionIntoZip(Self, L, R, Dest, Paths,
+        Assigned(SourceView), AMove, Totals, MarkKeys, ArchiveWritten, CompletedItems);
+      if AMove then
+        for B in CompletedItems do if B then begin HasRemoved := True; Break; end;
+      if Assigned(SourceView) and AMove and Completed then SourceView.ReloadAfterTransfer;
+    finally
+      if not Assigned(SourceView) then
       begin
-        SourceView.ReloadArchive;
-        ListView_SetItemState(SourceView.ListView.Handle, -1, 0, LVIS_SELECTED);
-        ZipPathChanged(SourceView);
+        FinishTransferCursor(L, Rows, Captions, CompletedItems, AMove, HasRemoved);
+        if HasRemoved then RefreshTransferList(L);
       end
-      else RefreshTransferList(L);
-  finally Paths.Free; end;
+      else if (FZipViews[Side] = SourceView) and (Screen.ActiveForm = Self) and
+        SourceView.ListView.CanFocus and not SourceView.ListView.Focused then
+        SourceView.ListView.SetFocus;
+    end;
+    // Erst Fokus zurueckgeben, dann das inaktive Zielarchiv aktualisieren.
+    // Bei Abbruch oder reinen Ueberspringungen kein Archiv-Reload.
+    if ArchiveWritten then V.ReloadAfterTransfer;
+  finally Totals.Free; Paths.Free; end;
 end;
 
 // Externe Dateipfade werden per OLE übernommen; die Dateioperation erfolgt
@@ -13030,13 +13479,14 @@ begin
 end;
 
 procedure TFreePDF64_Form.WMExplorerDrop(var Msg: TMessage);
-var Paths: TStringList; Dest, P, ActionName: string; MoveFiles, Cancelled: Boolean;
+var Totals: TTransferTotals; Paths: TStringList; Dest, P, ActionName, SourcePath: string; MoveFiles, Cancelled: Boolean;
   I, DoneCount, ConflictCount, FailedCount: Integer; MovedItems: TArray<Boolean>;
 begin
   Paths := FExplorerDropPaths;
   if not Assigned(Paths) then Exit;
+  Totals := nil;
   try
-    if TransferUIActive then Exit;
+    if TransferUIActive or (Paths.Count = 0) then Exit;
     Dest := IncludeTrailingPathDelimiter(ExpandFileName(FExplorerDropDest));
     MoveFiles := FExplorerDropMove;
     if not DirectoryExists(Dest) then Exit;
@@ -13049,16 +13499,22 @@ begin
            IncludeTrailingPathDelimiter(P)) then Exit;
     end;
     if MoveFiles then ActionName := 'Bewegen' else ActionName := 'Kopieren';
-    if not ConfirmZipTransfer(ActionName, TransferCountSummary(Paths), Dest, True) then Exit;
+    SourcePath := ExtractFileDir(Paths[0]);
+    for I := 1 to Paths.Count - 1 do
+      if not SameText(SourcePath, ExtractFileDir(Paths[I])) then
+      begin SourcePath := 'Mehrere Quellverzeichnisse'; Break; end;
+    Totals := TTransferTotals.Create;
+    if not ConfirmZipTransfer(ActionName, TransferCountSummary(Paths, Totals), SourcePath, Dest, True) then Exit;
     BeginSearchShellGuard;
     try
       TransferBatch(Self, Paths, Dest, ActionName, MoveFiles, False,
-        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled);
+        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, nil, nil, nil, nil, Totals);
     finally
       EndSearchShellGuard;
       RefreshSearchTransfer(Dest, Paths, MoveFiles);
     end;
   finally
+    Totals.Free;
     FreeAndNil(FExplorerDropPaths);
   end;
 end;
@@ -13209,9 +13665,9 @@ end;
 
 procedure TFreePDF64_Form.TransferDragDrop(Sender, Source: TObject;
   X, Y: Integer);
-var Src, Dst, I: Integer; MoveFiles: Boolean; C: TWinControl;
+var Src, Dst: Integer; MoveFiles: Boolean; C: TWinControl;
   L, R: TLMDShellList; SD, DD: TLMDShellFolder;
-  Dest, P, ActionName: string;
+  Dest: string;
 begin
   Src := TransferDragSide(Source);
   Dst := TransferDragSide(Sender);
@@ -13234,49 +13690,14 @@ begin
   else begin L := LMDShellList2; SD := LMDShellFolder2; end;
   if Dst = 1 then begin R := LMDShellList1; DD := LMDShellFolder1; end
   else begin R := LMDShellList2; DD := LMDShellFolder2; end;
-  if not Assigned(SD.ActiveFolder) or (L.SelCount = 0) then Exit;
-  Dest := IncludeTrailingPathDelimiter(ExpandFileName(Dest));
-  if SameText(Dest, IncludeTrailingPathDelimiter(ExpandFileName(SD.ActiveFolder.PathName))) then Exit;
-  for I := 0 to L.SelCount - 1 do
-  begin
-    P := L.SelectedItems[I].PathName;
-    if (P = '') or (ExtractFileName(ExcludeTrailingPathDelimiter(P)) = '..') then Exit;
-    P := IncludeTrailingPathDelimiter(ExpandFileName(P));
-    if SameText(Copy(Dest, 1, Length(P)), P) then Exit;
-  end;
   C.SetFocus;
   FActiveListSide := Src;
-  if MoveFiles then ActionName := 'Bewegen' else ActionName := 'Kopieren';
-  if ConfirmFileTransfer(L, SD, DD, ActionName, Dest) then
-    TransferMainSelection(Self, L, R, DD, MoveFiles, Dest);
+  TransferMainSelection(L, R, SD, DD, MoveFiles, Dest);
 end;
 
 procedure TFreePDF64_Form.Kopieren1Click(Sender: TObject);
 begin
-  if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
-  begin ZipCopyOut; Exit; end;
-  if Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then
-  begin
-    ZipCopyIn(False);
-    Exit;
-  end;
-  if FActiveListSide = 1 then ApplyMarkedSelection(LMDShellList1, LMDShellFolder1, 1)
-  else if FActiveListSide = 2 then ApplyMarkedSelection(LMDShellList2, LMDShellFolder2, 2);
-  if LMDShellList1.Focused and (LMDShellList1.SelCount > 0) then
-  begin
-    if not ConfirmFileTransfer(LMDShellList1, LMDShellFolder1,
-      LMDShellFolder2, 'Kopieren') then
-      Exit;
-    TransferMainSelection(Self, LMDShellList1, LMDShellList2, LMDShellFolder2, False);
-  end
-  else if LMDShellList2.Focused and (LMDShellList2.SelCount > 0) then
-  begin
-    if not ConfirmFileTransfer(LMDShellList2, LMDShellFolder2,
-      LMDShellFolder1, 'Kopieren') then
-      Exit;
-    TransferMainSelection(Self, LMDShellList2, LMDShellList1, LMDShellFolder1, False);
-  end;
-//  RefreshBt.Click;
+  ExecutePaneTransfer(False);
 end;
 
 function ComputerName: String;
@@ -16100,7 +16521,6 @@ begin
 
     MonitorBtn.ImageIndex := 54;
     MonitorBtn.Caption := '  AN';
-    MHA := 80;
 
     try
       IniDat := TIniFile.Create(IniFile);
@@ -16240,8 +16660,6 @@ begin
       Dateianlage_Form.Datei2.Text :=
         ReadString('Files', 'Datei Hinten', Dateianlage_Form.Datei2.Text);
 
-      Einstellungen_Form.HeightSpin.Value :=
-        ReadInteger('Start', 'Memo Height Addition', Einstellungen_Form.HeightSpin.Value);
       Einstellungen_Form.SoundSpin.Value :=
         ReadInteger('Format', 'System Sound Volume 0-65535', Einstellungen_Form.SoundSpin.Value);
 
@@ -16257,8 +16675,6 @@ begin
         Vol1 := 65535;
       Vol2 := Vol1;
       SetVolume(Vol1, Vol2);
-
-      MHA := Einstellungen_Form.HeightSpin.Value;
 
       if (Dateianlage_Form.Datei1.Text <> '') or (Dateianlage_Form.Datei2.Text <> '') then
         Dateianlage_Form.DateianlageCB.Checked := True

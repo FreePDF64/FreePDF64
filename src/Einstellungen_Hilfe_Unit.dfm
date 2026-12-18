@@ -140,13 +140,6 @@ object Einstellungen_Hilfe_Form: TEinstellungen_Hilfe_Form
         ' PDF/PS/TXT/TIFF-Dateien werden direkt nach der Erstellung mit d' +
         'em zugewiesenen Anzeiger ge'#246'ffnet.'
       ''
-      ' MHA -> Memo Height Addition:'
-      
-        ' Die Informationen (Metadaten, Verschl'#252'sselung, etc.) zu einer P' +
-        'DF-Datei werden im unteren Anzeigefenster angezeigt. Diese Fenst' +
-        'erh'#246'he l'#228#223't sich'
-      ' hier anpassen. Der Standardwert ist: 80.'
-      ''
       ' Vol. -> Systemklang nach Erstellung:'
       
         ' Als akustischer Hinweis wird ein Systemklang nach der Erstellun' +

@@ -2317,7 +2317,7 @@ begin
     EndSearchShellGuard;
     for J := 0 to High(BatchMoved) do Moved[Indices[J]] := BatchMoved[J];
     // Nur bei moeglichen Aenderungen die sichtbaren betroffenen Listen einlesen.
-    if (DoneCount > 0) or (FailedCount > 0) or Cancelled then
+    if (DoneCount > 0) or (ConflictCount > 0) or (FailedCount > 0) or Cancelled then
       FreePDF64_Form.RefreshSearchTransfer(Dest, Paths, AMove);
   finally Paths.Free; end;
   if AMove then
