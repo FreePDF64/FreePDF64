@@ -301,8 +301,7 @@ var
   IniDat: TIniFile;
   IniFile, s1: String;
 begin
-  FreePDF64_Form.StatusBar1.Panels[0].Text := 'Standarddrucker: ' + Printer.Printers[printer.printerindex] +
-    ' | Erstellte Dateien (seit Nullstellung): ' + IntToStr(Counter);
+  FreePDF64_Form.UpdatePrinterStatus;
   try
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.Ini';
     IniDat := TIniFile.Create(IniFile);
