@@ -815,6 +815,30 @@ type
       FMemoSearchIndex: Integer;
       FMemoSearchDirty: Boolean;
       FMemoOldWndProc: TWndMethod;
+      FMemoPreviewStream: TFileStream;
+      FMemoPreviewRoot: string;
+      FMemoPreviewSize, FMemoPreviewPage, FMemoPreviewPages: Int64;
+      FMemoPreviewBOM: Integer;
+      FMemoPreviewEncoding: TEncoding;
+      FMemoPreviewLoading: Boolean;
+      FMemoPreviewScrollBusy, FMemoPreviewScrollFailed: Boolean;
+      FMemoPreviewKeepSearchView: Boolean;
+      FMemoPreviewFirstChars: Integer;
+      FMemoPreviewFirstText, FMemoPreviewNextText: string;
+      FMemoPreviewWindowStart, FMemoPreviewWindowSplit,
+        FMemoPreviewWindowEnd: Int64;
+      FMemoPreviewPercent: Integer;
+      FMemoPageJump: TSpeedButton;
+      procedure MemoPreviewClear(UpdateControls: Boolean = True);
+      procedure LoadMemoFilePreview(const FileName: string; var TempRoot: string);
+      function MemoPreviewBoundary(Page: Int64): Int64;
+      procedure MemoPreviewShowPage(Page: Int64; AutoDirection: Integer = 0);
+      function MemoPreviewScrollDirection(const Msg: TMessage): Integer;
+      function MemoPreviewAtScrollEdge(Direction: Integer; CheckFileEnd: Boolean = False): Boolean;
+      procedure MemoPreviewUpdateControls;
+      procedure MemoPreviewUpdatePosition;
+      procedure MemoPreviewPageClick(Sender: TObject);
+      function MemoPreviewKey(Key: Word; Shift: TShiftState): Boolean;
       function MemoSearchOwnsFocus: Boolean;
       function MemoSearchKey(Key: Word; Shift: TShiftState): Boolean;
       procedure InitMemoSearch;
@@ -2954,6 +2978,7 @@ var
   IniFile: String;
   I: Integer;
 begin
+  MemoPreviewClear(False);
   if Assigned(FMemoOldWndProc) then
   begin
     Memo1.WindowProc := FMemoOldWndProc;
@@ -7517,10 +7542,11 @@ begin
 end;
 
 // Gemeinsame Dekodierung für normale Textdateien und ZIP-Textvorschauen.
-function DecodeMemoPreviewText(const TextBytes: TBytes): string;
+function MemoPreviewEncoding(const TextBytes: TBytes; Sample: Boolean;
+  out BOMSize: Integer): TEncoding;
 var
   TextEncoding: TEncoding;
-  BOMSize, I, Pairs, LEText, BEText: Integer;
+  I, Pairs, LEText, BEText, Count, Lead, Needed: Integer;
   UTF8Valid: Boolean;
 
   function IsASCIITextByte(B: Byte): Boolean;
@@ -7530,8 +7556,7 @@ var
 begin
   TextEncoding := nil;
   BOMSize := TEncoding.GetBufferEncoding(TextBytes, TextEncoding);
-  if BOMSize > 0 then
-    Exit(TextEncoding.GetString(TextBytes, BOMSize, Length(TextBytes) - BOMSize));
+  if BOMSize > 0 then Exit(TextEncoding);
 
   // Unicode-Text ohne BOM (z. B. manche Protokolle oder Registry-Exporte)
   // an einem eindeutigen Nullbyte-Muster erkennen. Kein reines Raten bei
@@ -7551,38 +7576,461 @@ begin
           Inc(BEText);
       end;
       if (LEText * 4 >= Pairs * 3) and (BEText * 8 <= Pairs) then
-        Exit(TEncoding.Unicode.GetString(TextBytes));
+        Exit(TEncoding.Unicode);
       if (BEText * 4 >= Pairs * 3) and (LEText * 8 <= Pairs) then
-        Exit(TEncoding.BigEndianUnicode.GetString(TextBytes));
+        Exit(TEncoding.BigEndianUnicode);
     end;
   end;
-  UTF8Valid := Length(TextBytes) = 0;
-  if Length(TextBytes) > 0 then
+  Count := Length(TextBytes);
+  // Bei einer Stichprobe kann das letzte UTF-8-Zeichen unvollständig sein.
+  if Sample and (Count > 0) then
+  begin
+    Lead := Count - 1;
+    while (Lead > 0) and ((TextBytes[Lead] and $C0) = $80) and
+      (Count - Lead < 4) do Dec(Lead);
+    Needed := 1;
+    if (TextBytes[Lead] >= $C2) and (TextBytes[Lead] <= $DF) then Needed := 2
+    else if (TextBytes[Lead] >= $E0) and (TextBytes[Lead] <= $EF) then Needed := 3
+    else if (TextBytes[Lead] >= $F0) and (TextBytes[Lead] <= $F4) then Needed := 4;
+    if Count - Lead < Needed then Count := Lead;
+  end;
+  UTF8Valid := Count = 0;
+  if Count > 0 then
     UTF8Valid := Winapi.Windows.MultiByteToWideChar(CP_UTF8,
-      MB_ERR_INVALID_CHARS, PAnsiChar(@TextBytes[0]),
-      Length(TextBytes), nil, 0) > 0;
-  if UTF8Valid then Result := TEncoding.UTF8.GetString(TextBytes)
-  else Result := TEncoding.ANSI.GetString(TextBytes);
+      MB_ERR_INVALID_CHARS, PAnsiChar(@TextBytes[0]), Count, nil, 0) > 0;
+  if UTF8Valid then Result := TEncoding.UTF8
+  else Result := TEncoding.ANSI;
 end;
 
-// Alle Dateivorschauen verwenden denselben Decoder. Keine Inhaltsprüfung,
-// die eine für das Memo lesbare Datei wegen einzelner Steuerzeichen ablehnt.
-procedure LoadMemoPreviewText(const FileName: string; Dest: TStrings);
+const
+  MemoPreviewBlockBytes = 128 * 1024;
+
+procedure TFreePDF64_Form.MemoPreviewClear(UpdateControls: Boolean);
+var
+  Root: string;
+begin
+  FreeAndNil(FMemoPreviewStream);
+  Root := FMemoPreviewRoot;
+  FMemoPreviewRoot := '';
+  FMemoPreviewSize := 0;
+  FMemoPreviewPage := 0;
+  FMemoPreviewPages := 0;
+  FMemoPreviewBOM := 0;
+  FMemoPreviewEncoding := nil;
+  FMemoPreviewFirstChars := 0;
+  FMemoPreviewWindowStart := 0;
+  FMemoPreviewWindowSplit := 0;
+  FMemoPreviewWindowEnd := 0;
+  FMemoPreviewPercent := 0;
+  FMemoPreviewFirstText := '';
+  FMemoPreviewNextText := '';
+  FMemoPreviewScrollFailed := False;
+  FMemoPreviewKeepSearchView := False;
+  if UpdateControls then MemoPreviewUpdateControls;
+  DeleteZipRoot(Root);
+end;
+
+function TFreePDF64_Form.MemoPreviewBoundary(Page: Int64): Int64;
+var
+  P, DataSize: Int64;
+  B: Byte;
+  CP, UnitSize, ScanLen, I: Integer;
+  Prev, Next: Word;
+  Scan: TBytes;
+  AtLineStart: Boolean;
+
+  function ReadByteAt(Pos: Int64): Byte;
+  begin
+    FMemoPreviewStream.Position := Pos;
+    FMemoPreviewStream.ReadBuffer(Result, SizeOf(Result));
+  end;
+
+  function ReadWordAt(Pos: Int64): Word;
+  var
+    A, C: Byte;
+  begin
+    A := ReadByteAt(Pos);
+    C := ReadByteAt(Pos + 1);
+    if CP = 1201 then Result := (Word(A) shl 8) or C
+    else Result := (Word(C) shl 8) or A;
+  end;
+
+begin
+  if Page <= 0 then Exit(FMemoPreviewBOM);
+  DataSize := FMemoPreviewSize - FMemoPreviewBOM;
+  // Erst prüfen, dann multiplizieren: auch bei großen Dateioffsets sicher.
+  if Page > (DataSize - 1) div MemoPreviewBlockBytes then
+    Exit(FMemoPreviewSize);
+  P := Int64(FMemoPreviewBOM) + Page * MemoPreviewBlockBytes;
+  CP := FMemoPreviewEncoding.CodePage;
+  if CP = CP_UTF8 then
+  begin
+    // Grenzen nie mitten in einer UTF-8-Sequenz setzen.
+    while P < FMemoPreviewSize do
+    begin
+      B := ReadByteAt(P);
+      if (B and $C0) <> $80 then Break;
+      Inc(P);
+      if P - FMemoPreviewBOM - Page * MemoPreviewBlockBytes >= 3 then Break;
+    end;
+  end;
+  UnitSize := 1;
+  if (CP = 1200) or (CP = 1201) then UnitSize := 2
+  else if (CP = 12000) or (CP = 12001) then UnitSize := 4;
+  if (UnitSize = 2) and (P + 1 < FMemoPreviewSize) then
+  begin
+    Prev := ReadWordAt(P - 2);
+    Next := ReadWordAt(P);
+    // UTF-16-Surrogatpaar und CR/LF zusammenhalten.
+    if ((Prev >= $D800) and (Prev <= $DBFF) and
+        (Next >= $DC00) and (Next <= $DFFF)) or
+       ((Prev = 13) and (Next = 10)) then Inc(P, 2);
+  end
+  else if (UnitSize = 1) and (P < FMemoPreviewSize) and
+     (ReadByteAt(P - 1) = 13) and (ReadByteAt(P) = 10) then Inc(P);
+  if P > FMemoPreviewSize then P := FMemoPreviewSize;
+
+  // Die Grenze nach Möglichkeit auf einen echten Zeilenanfang legen.
+  // Maximal 4 KiB zusätzlich lesen, auch bei sehr langen Zeilen.
+  if P < FMemoPreviewSize then
+  begin
+    AtLineStart := False;
+    if UnitSize = 1 then
+    begin
+      B := ReadByteAt(P - 1);
+      AtLineStart := (B = 10) or (B = 13);
+    end
+    else if UnitSize = 2 then
+    begin
+      Prev := ReadWordAt(P - 2);
+      AtLineStart := (Prev = 10) or (Prev = 13);
+    end;
+    if not AtLineStart and (UnitSize in [1, 2]) then
+    begin
+      ScanLen := 4096;
+      if FMemoPreviewSize - P < ScanLen then
+        ScanLen := Integer(FMemoPreviewSize - P);
+      SetLength(Scan, ScanLen);
+      FMemoPreviewStream.Position := P;
+      if ScanLen > 0 then FMemoPreviewStream.ReadBuffer(Scan[0], ScanLen);
+      I := 0;
+      while I + UnitSize <= ScanLen do
+      begin
+        if UnitSize = 1 then Next := Scan[I]
+        else if CP = 1201 then Next := (Word(Scan[I]) shl 8) or Scan[I + 1]
+        else Next := (Word(Scan[I + 1]) shl 8) or Scan[I];
+        if Next = 10 then
+        begin
+          Inc(P, I + UnitSize);
+          Break;
+        end;
+        Inc(I, UnitSize);
+      end;
+    end;
+  end;
+  Result := P;
+end;
+
+procedure TFreePDF64_Form.MemoPreviewShowPage(Page: Int64;
+  AutoDirection: Integer);
+var
+  FirstText, NextText: string;
+  WindowStart, WindowSplit, WindowEnd: Int64;
+  OldTop, OldSelStart, OldSelEnd, OldFirstChars, ShiftChars,
+    NewTop, SelStart, SelEnd, NewLength, TargetLine, FirstLine: Integer;
+
+  function ReadPart(A, B: Int64): string;
+  var
+    Bytes: TBytes;
+    Lines: TStringList;
+  begin
+    // Nur einen begrenzten Abschnitt lesen; keine Ganzdatei im Speicher.
+    SetLength(Bytes, Integer(B - A));
+    FMemoPreviewStream.Position := A;
+    if Length(Bytes) > 0 then FMemoPreviewStream.ReadBuffer(Bytes[0], Length(Bytes));
+    Lines := TStringList.Create;
+    try
+      Lines.Text := FMemoPreviewEncoding.GetString(Bytes);
+      Result := Lines.Text;
+    finally
+      Lines.Free;
+    end;
+  end;
+
+begin
+  if not Assigned(FMemoPreviewStream) then Exit;
+  if (Page < 0) or (Page >= FMemoPreviewPages) then Exit;
+  if FMemoPreviewStream.Size <> FMemoPreviewSize then
+    raise EStreamError.Create('Die Datei wurde in der Zwischenzeit geändert. Bitte Vorschau neu öffnen.');
+
+  // Zwei benachbarte Abschnitte im Memo halten. Beim Wechsel bleibt einer
+  // davon erhalten; dadurch lässt sich die sichtbare Textposition übernehmen.
+  OldFirstChars := FMemoPreviewFirstChars;
+  OldTop := 0;
+  OldSelStart := 0;
+  OldSelEnd := 0;
+  if AutoDirection <> 0 then
+  begin
+    FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+    OldTop := Max(0, Integer(Memo1.Perform(EM_LINEINDEX, WPARAM(FirstLine), 0)));
+    OldSelStart := Memo1.SelStart;
+    OldSelEnd := OldSelStart + Memo1.SelLength;
+  end;
+  // Bei einem automatischen Wechsel nur den neuen Abschnitt nachladen.
+  // Der überlappende Abschnitt liegt bereits dekodiert im Speicher.
+  WindowStart := MemoPreviewBoundary(Page);
+  WindowSplit := MemoPreviewBoundary(Page + 1);
+  WindowEnd := WindowSplit;
+  if AutoDirection > 0 then
+    FirstText := FMemoPreviewNextText
+  else
+    FirstText := ReadPart(WindowStart, WindowSplit);
+  NextText := '';
+  if Page < FMemoPreviewPages - 1 then
+  begin
+    WindowEnd := MemoPreviewBoundary(Page + 2);
+    if AutoDirection < 0 then NextText := FMemoPreviewFirstText
+    else NextText := ReadPart(WindowSplit, WindowEnd);
+  end;
+
+  FMemoPreviewLoading := True;
+  FMemoPreviewKeepSearchView := True;
+  Memo1.Perform(WM_SETREDRAW, 0, 0);
+  try
+    Memo1.Text := FirstText + NextText;
+    FMemoPreviewPage := Page;
+    FMemoPreviewWindowStart := WindowStart;
+    FMemoPreviewWindowSplit := WindowSplit;
+    FMemoPreviewWindowEnd := WindowEnd;
+    FMemoPreviewFirstChars := Length(FirstText);
+    FMemoPreviewFirstText := FirstText;
+    FMemoPreviewNextText := NextText;
+    FMemoPreviewScrollFailed := False;
+    if AutoDirection = 0 then
+      MemoSelectAndScroll(0, 0)
+    else
+    begin
+      if AutoDirection > 0 then ShiftChars := -OldFirstChars
+      else ShiftChars := FMemoPreviewFirstChars;
+      NewLength := Memo1.GetTextLen;
+      NewTop := EnsureRange(OldTop + ShiftChars, 0, NewLength);
+      SelStart := OldSelStart + ShiftChars;
+      SelEnd := OldSelEnd + ShiftChars;
+      if (SelStart < 0) or (SelEnd > NewLength) then
+      begin
+        SelStart := NewTop;
+        SelEnd := NewTop;
+      end;
+      // Zeichenoffset auf die umgebrochenen Zeilen des neuen Fensters abbilden.
+      TargetLine := Integer(Memo1.Perform(EM_LINEFROMCHAR, WPARAM(NewTop), 0));
+      Memo1.Perform(EM_SETSEL, WPARAM(SelStart), LPARAM(SelEnd));
+      FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+      if TargetLine >= 0 then
+        Memo1.Perform(EM_LINESCROLL, 0, LPARAM(TargetLine - FirstLine));
+    end;
+  finally
+    Memo1.Perform(WM_SETREDRAW, 1, 0);
+    FMemoPreviewLoading := False;
+    RedrawWindow(Memo1.Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_FRAME);
+  end;
+  MemoPreviewUpdateControls;
+end;
+
+procedure TFreePDF64_Form.LoadMemoFilePreview(const FileName: string; var TempRoot: string);
 var
   Stream: TFileStream;
   Bytes: TBytes;
+  TextEncoding: TEncoding;
+  BOMSize, ReadSize: Integer;
+  FileSize: Int64;
+  Lines: TStringList;
 begin
   Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
   try
-    // Der Decoder und das native mehrzeilige Windows-Edit arbeiten mit
-    // 32-Bit-Zeichen-/Längenangaben. Größere Dateien nicht überlaufen lassen.
-    if Stream.Size > MaxInt then
-      raise EStreamError.Create('Die Datei ist für die Memo-Anzeige zu groß.');
-    SetLength(Bytes, Stream.Size);
-    if Length(Bytes) > 0 then Stream.ReadBuffer(Bytes[0], Length(Bytes));
-    Dest.Text := DecodeMemoPreviewText(Bytes);
+    FileSize := Stream.Size;
+    ReadSize := MemoPreviewBlockBytes;
+    if FileSize < ReadSize then ReadSize := Integer(FileSize);
+    SetLength(Bytes, ReadSize);
+    if ReadSize > 0 then Stream.ReadBuffer(Bytes[0], ReadSize);
+    TextEncoding := MemoPreviewEncoding(Bytes, FileSize > ReadSize, BOMSize);
+    MemoPreviewClear;
+    if FileSize <= ReadSize then
+    begin
+      // Kleine Dateien: unveränderte vollständige Vorschau und Suche.
+      Lines := TStringList.Create;
+      FMemoPreviewLoading := True;
+      try
+        if ReadSize > BOMSize then
+          Lines.Text := TextEncoding.GetString(Bytes, BOMSize, ReadSize - BOMSize)
+        else Lines.Clear;
+        Memo1.Lines.Assign(Lines);
+      finally
+        FMemoPreviewLoading := False;
+        Lines.Free;
+      end;
+      Exit;
+    end;
+
+    FMemoPreviewStream := Stream;
+    Stream := nil;
+    FMemoPreviewRoot := TempRoot;
+    TempRoot := '';
+    FMemoPreviewSize := FileSize;
+    FMemoPreviewEncoding := TextEncoding;
+    FMemoPreviewBOM := BOMSize;
+    FMemoPreviewPages := (FileSize - BOMSize - 1) div MemoPreviewBlockBytes + 1;
+    try
+      // Ein vollständig in die vorige Seite verschobenes Zeichen darf
+      // keine leere letzte Seite erzeugen.
+      if (FMemoPreviewPages > 1) and
+         (MemoPreviewBoundary(FMemoPreviewPages - 1) >= FileSize) then
+        Dec(FMemoPreviewPages);
+      MemoPreviewShowPage(0);
+    except
+      MemoPreviewClear;
+      raise;
+    end;
   finally
     Stream.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.MemoPreviewUpdateControls;
+var
+  Paged: Boolean;
+begin
+  if not Assigned(FMemoPageJump) or (csDestroying in ComponentState) then Exit;
+  Paged := Assigned(FMemoPreviewStream);
+  FMemoPageJump.Visible := Paged;
+  if Paged then
+  begin
+    FMemoSearchEdit.TextHint := 'Im angezeigten Text suchen';
+    MemoPreviewUpdatePosition;
+  end
+  else
+    FMemoSearchEdit.TextHint := 'Im Ausgabebereich suchen';
+end;
+
+procedure TFreePDF64_Form.MemoPreviewUpdatePosition;
+var
+  FirstLine, TopChar, RemainingChars: Integer;
+  BytePos: Double;
+  S: string;
+begin
+  if (csDestroying in ComponentState) or not Assigned(FMemoPageJump) or
+     not Assigned(FMemoPreviewStream) or FMemoPreviewLoading or
+     not Memo1.HandleAllocated or (FMemoPreviewSize <= FMemoPreviewBOM) then Exit;
+  FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+  TopChar := Max(0, Integer(Memo1.Perform(EM_LINEINDEX, WPARAM(FirstLine), 0)));
+  // Die native Scrollposition bezieht sich nur auf das geladene Textfenster.
+  // Zeichenposition auf die tatsächlichen Dateigrenzen interpolieren.
+  if (FMemoPreviewPage = 0) and (TopChar = 0) then
+    FMemoPreviewPercent := 0
+  else if (FMemoPreviewWindowEnd >= FMemoPreviewSize) and
+          MemoPreviewAtScrollEdge(1, True) then
+    FMemoPreviewPercent := 100
+  else
+  begin
+    if TopChar <= FMemoPreviewFirstChars then
+      BytePos := FMemoPreviewWindowStart +
+        (FMemoPreviewWindowSplit - FMemoPreviewWindowStart) *
+        (TopChar / Max(1, FMemoPreviewFirstChars))
+    else
+    begin
+      RemainingChars := Length(FMemoPreviewNextText);
+      BytePos := FMemoPreviewWindowSplit +
+        (FMemoPreviewWindowEnd - FMemoPreviewWindowSplit) *
+        (Min(TopChar - FMemoPreviewFirstChars, RemainingChars) /
+          Max(1, RemainingChars));
+    end;
+    FMemoPreviewPercent := EnsureRange(Integer(Round(
+      100.0 * (BytePos - FMemoPreviewBOM) /
+      (FMemoPreviewSize - FMemoPreviewBOM))), 0, 99);
+  end;
+  S := IntToStr(FMemoPreviewPercent) + ' %';
+  if FMemoPageJump.Caption <> S then FMemoPageJump.Caption := S;
+end;
+
+procedure TFreePDF64_Form.MemoPreviewPageClick(Sender: TObject);
+var
+  N, TargetChar, TargetLine, FirstLine: Integer;
+  Page, TargetByte, DataSize: Int64;
+  S: string;
+begin
+  if TransferUIActive or not Assigned(FMemoPreviewStream) then Exit;
+  S := IntToStr(FMemoPreviewPercent);
+  if not InputQuery('Dateiposition', 'Gehe zu (0 bis 100 %):', S) then Exit;
+  if not TryStrToInt(Trim(S), N) or (N < 0) or (N > 100) then
+  begin
+    MessageDlgCenter('Bitte einen Wert von 0 bis 100 eingeben.', mtInformation, [mbOK]);
+    Exit;
+  end;
+  try
+    if N = 100 then
+    begin
+      MemoPreviewShowPage(FMemoPreviewPages - 1);
+      MemoSelectAndScroll(Memo1.GetTextLen, Memo1.GetTextLen);
+    end
+    else
+    begin
+      DataSize := FMemoPreviewSize - FMemoPreviewBOM;
+      // Ganzzahlberechnung ohne Überlauf bei großen Dateien.
+      TargetByte := FMemoPreviewBOM + (DataSize div 100) * N +
+        ((DataSize mod 100) * N) div 100;
+      Page := Min((TargetByte - FMemoPreviewBOM) div MemoPreviewBlockBytes,
+        FMemoPreviewPages - 1);
+      if (Page > 0) and (MemoPreviewBoundary(Page) > TargetByte) then Dec(Page);
+      MemoPreviewShowPage(Page);
+      if TargetByte <= FMemoPreviewWindowSplit then
+        TargetChar := Round(FMemoPreviewFirstChars *
+          (Max(Int64(0), TargetByte - FMemoPreviewWindowStart) /
+          Max(Int64(1), FMemoPreviewWindowSplit - FMemoPreviewWindowStart)))
+      else
+        TargetChar := FMemoPreviewFirstChars + Round(Length(FMemoPreviewNextText) *
+          (Min(TargetByte, FMemoPreviewWindowEnd) - FMemoPreviewWindowSplit) /
+          Max(Int64(1), FMemoPreviewWindowEnd - FMemoPreviewWindowSplit));
+      TargetChar := EnsureRange(TargetChar, 0, Memo1.GetTextLen);
+      Memo1.Perform(EM_SETSEL, WPARAM(TargetChar), LPARAM(TargetChar));
+      TargetLine := Integer(Memo1.Perform(EM_LINEFROMCHAR, WPARAM(TargetChar), 0));
+      FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+      if TargetLine >= 0 then
+        Memo1.Perform(EM_LINESCROLL, 0, LPARAM(TargetLine - FirstLine));
+    end;
+    MemoPreviewUpdatePosition;
+    if Memo1.CanFocus then Memo1.SetFocus;
+  except
+    on E: Exception do MessageDlg(E.Message, mtError, [mbOK], 0);
+  end;
+end;
+
+function TFreePDF64_Form.MemoPreviewKey(Key: Word; Shift: TShiftState): Boolean;
+var
+  N: Int64;
+begin
+  Result := False;
+  if not Assigned(FMemoPreviewStream) or TransferUIActive then Exit;
+  N := FMemoPreviewPage;
+  if (Shift = [ssCtrl]) and (Key in [VK_PRIOR, VK_NEXT]) then
+  begin
+    if Key = VK_PRIOR then Dec(N) else Inc(N);
+  end
+  else if (Shift = []) and (Key in [VK_HOME, VK_END]) and
+     (Memo1.Focused or (Assigned(FMemoSearchEdit) and FMemoSearchEdit.Focused
+       and (FMemoSearchEdit.GetTextLen = 0))) then
+  begin
+    if Key = VK_HOME then N := 0 else N := FMemoPreviewPages - 1;
+  end
+  else Exit;
+  Result := True;
+  try
+    if (N >= 0) and (N < FMemoPreviewPages) and (N <> FMemoPreviewPage) then
+      MemoPreviewShowPage(N);
+    if (Shift = []) and (Key = VK_HOME) then MemoSelectAndScroll(0, 0);
+    if (Shift = []) and (Key = VK_END) then
+      MemoSelectAndScroll(Memo1.GetTextLen, Memo1.GetTextLen);
+    MemoPreviewUpdatePosition;
+  except
+    on E: Exception do MessageDlg(E.Message, mtError, [mbOK], 0);
   end;
 end;
 
@@ -7590,7 +8038,6 @@ end;
 function TFreePDF64_Form.PreviewSearchText(const Source: string): Boolean;
 var
   Root, LocalName: string;
-  Lines: TStringList;
 begin
   Result := False;
   if TransferUIActive or DirectoryExists(Source) or
@@ -7600,11 +8047,10 @@ begin
   if SameText(ExtractFileExt(Source), '.zip') then
     raise Exception.Create('ZIP-Archive können nicht als Text angezeigt werden.');
   Root := '';
-  Lines := TStringList.Create;
   try
     LocalName := ZipPreviewPath(Source, Root);
     if not FileExists(LocalName) then Exit;
-    LoadMemoPreviewText(LocalName, Lines);
+    LoadMemoFilePreview(LocalName, Root);
 
     FavClose;
     if TrayIcon1.Visible or FInitialTrayRestore or not Visible or
@@ -7622,7 +8068,6 @@ begin
     FInfoPreviewSource := nil;
     FInfoPreviewName := '';
     MemoSearchClear(False);
-    Memo1.Lines.Assign(Lines);
     PaneloverPrgB.Visible := True;
     PaneloverPrgB.Caption := Source;
     ShowBottomPreview;
@@ -7635,13 +8080,12 @@ begin
     MemoSearchOpen;
     Result := True;
   finally
-    Lines.Free;
     DeleteZipRoot(Root);
   end;
 end;
 
 procedure TFreePDF64_Form.ZipPreviewCommand(EditMode: Boolean);
-var Paths: TStringList; P, Root, LocalName: string; S: TStringList;
+var Paths: TStringList; P, Root, LocalName: string;
 begin
   if not (FActiveListSide in [1, 2]) or not Assigned(FZipViews[FActiveListSide]) then Exit;
   Paths := TStringList.Create;
@@ -7663,13 +8107,8 @@ begin
         Root := '';
         try
           LocalName := ZipPreviewPath(P, Root);
-    S := TStringList.Create;
-    try
-      LoadMemoPreviewText(LocalName, S);
-      Memo1.Lines.Assign(S);
-    finally
-      S.Free;
-    end;
+    MemoSearchClear(False);
+    LoadMemoFilePreview(LocalName, Root);
 
     if Memo1.Lines.Count > 0 then
     begin
@@ -7701,7 +8140,6 @@ procedure TFreePDF64_Form.Btn_ViewClick(Sender: TObject);
 var
   I: Integer;
   Param: String;
-  S: TStringList;
   PreviewSource: TLMDShellList;
   PreviewRoot, OriginalPath: string;
 begin
@@ -7786,12 +8224,15 @@ begin
   end
   else
   begin
-    S := TStringList.Create;
     try
-      LoadMemoPreviewText(Auswahl, S);
-      Memo1.Lines.Assign(S);
-    finally
-      S.Free;
+      MemoSearchClear(False);
+      LoadMemoFilePreview(Auswahl, PreviewRoot);
+    except
+      on E: Exception do
+      begin
+        MessageDlg(E.Message, mtError, [mbOK], 0);
+        Exit;
+      end;
     end;
 
     if Memo1.Lines.Count > 0 then
@@ -10210,6 +10651,18 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Beim Öffnen hat das Suchfeld den Fokus. Das Mausrad über der großen
+  // Memo-Vorschau soll trotzdem direkt das Memo scrollen.
+  if (Msg.message = WM_MOUSEWHEEL) and FormLoaded and
+     (Screen.ActiveForm = Self) and FBottomPreviewActive and
+     Assigned(FMemoPreviewStream) and Memo1.HandleAllocated and
+     Memo1.Visible and (Msg.hwnd <> Memo1.Handle) and
+     (WindowFromPoint(Msg.pt) = Memo1.Handle) then
+  begin
+    SendMessage(Memo1.Handle, WM_MOUSEWHEEL, Msg.wParam, Msg.lParam);
+    Handled := True;
+    Exit;
+  end;
   // Die lokale Memo-Suche hat Vorrang vor den globalen Tastenkürzeln.
   if (Msg.message = WM_KEYDOWN) and FormLoaded and
      (Screen.ActiveForm = Self) and (Memo1.Focused or MemoSearchOwnsFocus) then
@@ -14429,6 +14882,7 @@ begin
     EnableAlign;
   end;
   MemoSearchOpen;
+  MemoPreviewUpdateControls;
 end;
 
 procedure TFreePDF64_Form.ExpandBottomDetails;
@@ -19374,6 +19828,7 @@ var TextPos: Integer;
 begin
   Result := True;
   Shift := Shift * [ssCtrl, ssShift, ssAlt];
+  if MemoPreviewKey(Key, Shift) then Exit(True);
   if (Key = Ord('F')) and (Shift = [ssCtrl]) then
   begin
     MemoSearchOpen;
@@ -19491,6 +19946,18 @@ begin
       FMemoSearchCount.Left := FMemoSearchPrev.Left - FMemoSearchCount.Width;
       FMemoSearchCount.Align := alRight;
 
+      FMemoPageJump := TSpeedButton.Create(FMemoSearchPanel);
+      FMemoPageJump.Visible := False;
+      FMemoPageJump.Parent := FMemoSearchPanel;
+      FMemoPageJump.Width := ScaleValue(64);
+      FMemoPageJump.Left := FMemoSearchCount.Left - FMemoPageJump.Width;
+      FMemoPageJump.Align := alRight;
+      FMemoPageJump.Caption := '0 %';
+      FMemoPageJump.Hint := 'Ungefähre Dateiposition – klicken für Gehe zu...' +
+        #13#10 + 'Suche nur im angezeigten Text';
+      FMemoPageJump.ShowHint := True;
+      FMemoPageJump.OnClick := MemoPreviewPageClick;
+
       FMemoSearchEdit := TEdit.Create(FMemoSearchPanel);
       FMemoSearchEdit.Parent := FMemoSearchPanel;
       FMemoSearchEdit.TextHint := 'Im Ausgabebereich suchen';
@@ -19537,6 +20004,7 @@ end;
 
 procedure TFreePDF64_Form.MemoSearchClear(ReturnFocus: Boolean);
 begin
+  FMemoPreviewKeepSearchView := False;
   if not Assigned(FMemoSearchPanel) then Exit;
   FMemoSearchTimer.Enabled := False;
   FMemoSearchDirty := False;
@@ -19554,6 +20022,7 @@ procedure TFreePDF64_Form.MemoSearchChanged(Sender: TObject);
 begin
   if (csDestroying in ComponentState) or not Assigned(FMemoSearchPanel) or
      not FMemoSearchPanel.Visible then Exit;
+  if Sender = FMemoSearchEdit then FMemoPreviewKeepSearchView := False;
   // Normaler Protokollbetrieb ohne Suchbegriff: keine Trefferliste anfassen.
   if (Sender = Memo1) and (FMemoSearchEdit.GetTextLen = 0) then Exit;
   FMemoSearchTimer.Enabled := False;
@@ -19656,6 +20125,7 @@ begin
   // Falls das native Edit die Auswahl bereits sichtbar gemacht hat,
   // entfällt auch dieser Scrollvorgang.
   EnsureVisible;
+  MemoPreviewUpdatePosition;
 end;
 
 procedure TFreePDF64_Form.MemoScrollPage(AKey: Word);
@@ -19666,9 +20136,137 @@ begin
   else if AKey = VK_NEXT then Memo1.Perform(EM_SCROLL, SB_PAGEDOWN, 0);
 end;
 
-procedure TFreePDF64_Form.MemoSearchMemoWndProc(var Msg: TMessage);
+function TFreePDF64_Form.MemoPreviewScrollDirection(const Msg: TMessage): Integer;
+var
+  Delta, CaretLine, LineCount: Integer;
 begin
-  FMemoOldWndProc(Msg);
+  Result := 0;
+  if not Assigned(FMemoPreviewStream) or not FBottomPreviewActive or
+     FMemoPreviewLoading or FMemoPreviewScrollBusy or FMemoPreviewScrollFailed or
+     TransferUIActive or (csDestroying in ComponentState) then Exit;
+  case Msg.Msg of
+    WM_MOUSEWHEEL:
+      begin
+        if (LoWord(Msg.WParam) and (MK_SHIFT or MK_CONTROL)) <> 0 then Exit;
+        Delta := SmallInt(HiWord(Msg.WParam));
+        if Delta < 0 then Result := 1 else if Delta > 0 then Result := -1;
+      end;
+    WM_VSCROLL, EM_SCROLL:
+      case LoWord(Msg.WParam) of
+        SB_LINEDOWN, SB_PAGEDOWN: Result := 1;
+        SB_LINEUP, SB_PAGEUP: Result := -1;
+      end;
+    WM_KEYDOWN:
+      begin
+        if ((Msg.WParam <> VK_UP) and (Msg.WParam <> VK_DOWN)) or
+           (GetKeyState(VK_CONTROL) < 0) or (GetKeyState(VK_SHIFT) < 0) or
+           (GetKeyState(VK_MENU) < 0) or (Memo1.SelLength <> 0) then Exit;
+        CaretLine := Integer(Memo1.Perform(EM_LINEFROMCHAR, WPARAM(Memo1.SelStart), 0));
+        LineCount := Integer(Memo1.Perform(EM_GETLINECOUNT, 0, 0));
+        if (Msg.WParam = VK_UP) and (CaretLine = 0) then Result := -1
+        else if (Msg.WParam = VK_DOWN) and (CaretLine >= LineCount - 1) then Result := 1;
+      end;
+  end;
+end;
+
+function TFreePDF64_Form.MemoPreviewAtScrollEdge(Direction: Integer;
+  CheckFileEnd: Boolean): Boolean;
+var
+  Wnd: HWND;
+  DC: HDC;
+  OldFont, EditFont: HGDIOBJ;
+  Metrics: TTextMetric;
+  R: TRect;
+  FirstLine, LineCount, LineHeight, Rows: Integer;
+  SI: TScrollInfo;
+begin
+  Result := False;
+  Wnd := Memo1.Handle;
+  FirstLine := Integer(SendMessage(Wnd, EM_GETFIRSTVISIBLELINE, 0, 0));
+  if Direction < 0 then
+  begin
+    if FMemoPreviewPage = 0 then Exit;
+    Result := FirstLine = 0;
+  end
+  else if Direction > 0 then
+  begin
+    // Der zweite Abschnitt ist nur Überlappung. Wenn er der letzte ist,
+    // am Dateiende stehen bleiben statt noch einmal denselben Text zu laden.
+    if not CheckFileEnd and (FMemoPreviewPage >= FMemoPreviewPages - 2) then Exit;
+    // Bei einer nativen Scrollleiste mit brauchbarer Seitengröße
+    // deren Endposition verwenden, ansonsten die sichtbaren Zeilen.
+    ZeroMemory(@SI, SizeOf(SI));
+    SI.cbSize := SizeOf(SI);
+    SI.fMask := SIF_RANGE or SIF_PAGE or SIF_POS;
+    if GetScrollInfo(Wnd, SB_VERT, SI) and (SI.nPage > 0) and
+       (SI.nMax > SI.nMin) then
+    begin
+      Result := Int64(SI.nPos) >= Int64(SI.nMax) - Int64(SI.nPage) + 1;
+      Exit;
+    end;
+    LineCount := Integer(SendMessage(Wnd, EM_GETLINECOUNT, 0, 0));
+    // Scrollleiste und tatsächliche Schrift-/Zeilenhöhe berücksichtigen,
+    // damit auch bei DPI-Wechsel und Zeilenumbruch kein Text übersprungen wird.
+    R := Rect(0, 0, Memo1.ClientWidth, Memo1.ClientHeight);
+    SendMessage(Wnd, EM_GETRECT, 0, LPARAM(@R));
+    LineHeight := Max(1, Abs(Memo1.Font.Height) + ScaleValue(2));
+    DC := GetDC(Wnd);
+    if DC <> 0 then
+    begin
+      EditFont := HGDIOBJ(SendMessage(Wnd, WM_GETFONT, 0, 0));
+      if EditFont = 0 then EditFont := Memo1.Font.Handle;
+      OldFont := SelectObject(DC, EditFont);
+      try
+        if GetTextMetrics(DC, Metrics) then
+          LineHeight := Max(1, Metrics.tmHeight + Metrics.tmExternalLeading);
+      finally
+        if OldFont <> 0 then SelectObject(DC, OldFont);
+        ReleaseDC(Wnd, DC);
+      end;
+    end;
+    Rows := Max(1, (R.Bottom - R.Top) div LineHeight);
+    Result := FirstLine + Rows >= LineCount;
+  end;
+end;
+
+procedure TFreePDF64_Form.MemoSearchMemoWndProc(var Msg: TMessage);
+var
+  Direction: Integer;
+begin
+  if not (csDestroying in ComponentState) and Assigned(FMemoPreviewStream) and
+     not FMemoPreviewLoading and ((Msg.Msg = WM_SETTEXT) or (Msg.Msg = EM_REPLACESEL)) then MemoPreviewClear;
+
+  Direction := MemoPreviewScrollDirection(Msg);
+  if Direction <> 0 then
+  begin
+    FMemoPreviewScrollBusy := True;
+    try
+      if MemoPreviewAtScrollEdge(Direction) then
+        try
+          MemoPreviewShowPage(FMemoPreviewPage + Direction, Direction);
+        except
+          on E: Exception do
+          begin
+            FMemoPreviewScrollFailed := True;
+            MessageDlg(E.Message, mtError, [mbOK], 0);
+          end;
+        end;
+      // Dieselbe Maus-/Tastaturaktion noch normal im neuen Text ausführen.
+      // Der Guard verhindert rekursive Wechsel durch native Scrollnachrichten.
+      FMemoOldWndProc(Msg);
+    finally
+      FMemoPreviewScrollBusy := False;
+    end;
+  end
+  else
+    FMemoOldWndProc(Msg);
+
+  if not FMemoPreviewScrollBusy then
+    case Msg.Msg of
+      WM_MOUSEWHEEL, WM_VSCROLL, EM_SCROLL, EM_LINESCROLL, EM_SCROLLCARET,
+      WM_KEYDOWN, WM_LBUTTONUP, WM_SIZE:
+        MemoPreviewUpdatePosition;
+    end;
   if (Msg.Msg = WM_SETTEXT) or (Msg.Msg = EM_REPLACESEL) then
     MemoSearchChanged(Memo1);
 end;
@@ -19684,10 +20282,13 @@ procedure TFreePDF64_Form.MemoSearchFind(Direction: Integer);
 var
   S, Q: string;
   P, L: Integer;
+  KeepView: Boolean;
 begin
   if not Assigned(FMemoSearchPanel) or not FMemoSearchPanel.Visible or
      TransferUIActive then Exit;
   FMemoSearchTimer.Enabled := False;
+  KeepView := FMemoPreviewKeepSearchView and (Direction = 0);
+  FMemoPreviewKeepSearchView := False;
   Q := FMemoSearchEdit.Text;
   if Q = '' then Exit;
   L := Length(Q);
@@ -19720,8 +20321,18 @@ begin
   if FMemoSearchHits.Count = 0 then
   begin
     FMemoSearchCount.Caption := '0 / 0';
-    if Memo1.SelLength > 0 then
+    if not KeepView and (Memo1.SelLength > 0) then
       Memo1.Perform(EM_SETSEL, Memo1.SelStart, Memo1.SelStart);
+    Exit;
+  end;
+
+  // Nach automatischem Nachladen nur Trefferzahl aktualisieren.
+  // Ein neuer Treffer wird erst beim expliziten Suchbefehl angesteuert.
+  if KeepView then
+  begin
+    FMemoSearchPrev.Enabled := True;
+    FMemoSearchNext.Enabled := True;
+    FMemoSearchCount.Caption := Format('– / %d', [FMemoSearchHits.Count]);
     Exit;
   end;
 
@@ -19769,7 +20380,13 @@ procedure TFreePDF64_Form.Memo1MouseDown(Sender: TObject; Button: TMouseButton;
 begin
   // mbRight: Rechte Maustaste
   if Button = mbRight then
-    if Trim(Memo1.Text) <> '' then
+    if Assigned(FMemoPreviewStream) then
+    begin
+      MessageDlgCenter('Bei großen Dateien wird nur der aktuelle Abschnitt angezeigt. ' +
+        'Die vollständige Datei bitte im Dateifenster über F4 öffnen.', mtInformation, [mbOK]);
+      Exit;
+    end
+    else if Trim(Memo1.Text) <> '' then
     begin
       Memo1.Lines.SaveToFile(ExtractFilePath(Application.ExeName) +
         'Metadata.txt');
@@ -19800,6 +20417,7 @@ begin
      (SearchPreview and Suche_Form.Visible));
   FSearchTextPreviewActive := False;
   MemoHadFocus := Memo1.Focused or MemoSearchOwnsFocus;
+  MemoPreviewClear;
   MemoSearchClear(False);
   ZipSide := FZipTextPreviewSide;
   FZipTextPreviewSide := 0;
@@ -19910,6 +20528,11 @@ procedure TFreePDF64_Form.Memo1KeyDown(Sender: TObject; var Key: Word;
 var
   TextPos: Integer;
 begin
+  if MemoPreviewKey(Key, Shift * [ssCtrl, ssShift, ssAlt]) then
+  begin
+    Key := 0;
+    Exit;
+  end;
   // Seitenweise blättern, ohne die Textauswahl unnötig zu verschieben.
   if (Shift = []) and (Key in [VK_PRIOR, VK_NEXT]) then
   begin

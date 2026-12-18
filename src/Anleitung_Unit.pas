@@ -167,6 +167,9 @@ begin
     'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
+    'Große Textdateien|F3 lädt bei Dateien über 128 KiB zwei benachbarte Abschnitte. Beim Scrollen über Anfang/Ende wird automatisch nachgeladen. Strg+Bild hoch/runter wechselt den Abschnitt. Die Suchleiste zeigt die ungefähre Dateiposition in Prozent; ein Klick darauf ermöglicht den direkten Sprung (0 bis 100 %).' + #10 +
+    'Pos1 / Ende|Bei großen Dateien zum tatsächlichen Dateianfang beziehungsweise Dateiende springen.' + #10 +
+    'Suche bei großen Dateien|Die Suche gilt nur für den aktuell geladenen Text. Beim automatischen Nachladen wird die Trefferzahl aktualisiert, ohne die Scrollposition zu ändern. F4 im Dateifenster öffnet die vollständige Datei im eingestellten Editor.' + #10 +
     '@Dateioperationen im Suchfenster' + #10 +
     'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien außer ZIP-Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 +
     'F5|Kopieren.' + #10 +
