@@ -1093,7 +1093,12 @@ type
   TDriveChoiceForm = class(TForm)
   public
     Choices: TListBox;
+    DriveIcons: TImageList;
+    DriveIconIndices: array[1..27] of Integer;
+    IconInset, IconGap: Integer;
     SelectedCommand: Integer;
+    procedure ChoiceDrawItem(Control: TWinControl; Index: Integer;
+      Rect: TRect; State: TOwnerDrawState);
     procedure ConfirmChoice;
     procedure CMDialogKey(var Msg: TCMDialogKey); message CM_DIALOGKEY;
     procedure ChoiceKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -3552,7 +3557,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '17.12.2026';
+  Datum := '18.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -14738,6 +14743,8 @@ begin
     with FDriveBars[Side] do
     begin
       if Side = 1 then Parent := PanelL else Parent := PanelLMDShellList2;
+      ParentColor := False;
+      Color := clBtnFace;
       BorderStyle := bsNone;
       VertScrollBar.Visible := False;
       HorzScrollBar.Visible := False;
@@ -14946,6 +14953,36 @@ begin
   else inherited;
 end;
 
+procedure TDriveChoiceForm.ChoiceDrawItem(Control: TWinControl; Index: Integer;
+  Rect: TRect; State: TOwnerDrawState);
+var
+  C: TCanvas;
+  Cmd, ImageIndex: Integer;
+  TextRect: TRect;
+  S: string;
+begin
+  if (Index < 0) or (Index >= Choices.Items.Count) then Exit;
+  C := Choices.Canvas;
+  C.FillRect(Rect);
+
+  Cmd := NativeInt(Choices.Items.Objects[Index]);
+  if (Cmd >= Low(DriveIconIndices)) and (Cmd <= High(DriveIconIndices)) then
+  begin
+    ImageIndex := DriveIconIndices[Cmd];
+    if ImageIndex >= 0 then
+      DriveIcons.Draw(C, Rect.Left + IconInset,
+        Rect.Top + (Rect.Height - DriveIcons.Height) div 2, ImageIndex);
+  end;
+
+  TextRect := Rect;
+  Inc(TextRect.Left, IconInset + DriveIcons.Width + IconGap);
+  TextRect.Right := Max(TextRect.Left, TextRect.Right - IconInset);
+  S := Choices.Items[Index];
+  SetBkMode(C.Handle, TRANSPARENT);
+  DrawText(C.Handle, PChar(S), Length(S), TextRect,
+    DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+end;
+
 procedure TDriveChoiceForm.ConfirmChoice;
 begin
   if Choices.ItemIndex < 0 then Exit;
@@ -15006,6 +15043,7 @@ var
   Pt: TPoint;
   Work: TRect;
   B: TSpeedButton;
+  GlyphCopy: TBitmap;
 begin
   if not FormLoaded or (Side < 1) or (Side > 2) or FDriveMenuActive then Exit;
   if not Assigned(FDriveBars[Side]) then Exit;
@@ -15018,12 +15056,33 @@ begin
       Popup.Position := poDesigned;
       Popup.PopupMode := pmExplicit;
       Popup.PopupParent := Self;
+      Popup.Color := clBtnFace;
       Popup.Font.Assign(FDriveBars[Side].Font);
+      // Bereits vorhandene Laufwerkssymbole nutzen, ohne Shell-Abfragen.
+      Popup.DriveIcons := TImageList.Create(Popup);
+      Popup.DriveIcons.Width := MulDiv(16, Self.CurrentPPI, 96);
+      Popup.DriveIcons.Height := Popup.DriveIcons.Width;
+      Popup.DriveIcons.DrawingStyle := dsTransparent;
+      Popup.DriveIcons.BkColor := clNone;
+      Popup.IconInset := MulDiv(5, Self.CurrentPPI, 96);
+      Popup.IconGap := MulDiv(6, Self.CurrentPPI, 96);
+      for I := Low(Popup.DriveIconIndices) to High(Popup.DriveIconIndices) do
+        Popup.DriveIconIndices[I] := -1;
+
       Popup.Choices := TListBox.Create(Popup);
       Popup.Choices.Parent := Popup;
+      Popup.Choices.Color := clBtnFace;
+      Popup.Choices.Font.Color := clBtnText;
       Popup.Choices.Align := alClient;
       Popup.Choices.OnKeyDown := Popup.ChoiceKeyDown;
       Popup.Choices.OnMouseUp := Popup.ChoiceMouseUp;
+
+      Popup.Choices.Style := lbOwnerDrawFixed;
+      Popup.Choices.OnDrawItem := Popup.ChoiceDrawItem;
+      Popup.Choices.Canvas.Font.Assign(Popup.Choices.Font);
+      Popup.Choices.ItemHeight := Max(Popup.DriveIcons.Height,
+        Popup.Choices.Canvas.TextHeight('Ag')) + MulDiv(4, Self.CurrentPPI, 96);
+
       Current := -1;
       for I := 0 to 26 do
       begin
@@ -15035,6 +15094,28 @@ begin
           CaptionText := Char(Ord('A') + I) + ':';
           if (FDriveOfflineMask and (DWORD(1) shl I)) <> 0 then
             CaptionText := CaptionText + '  (nicht erreichbar)';
+        end;
+        // AddMasked darf nur die Kopie, nicht das Originalsymbol verändern.
+        if not B.Glyph.Empty then
+        begin
+          GlyphCopy := TBitmap.Create;
+          try
+            if (B.Glyph.Width = Popup.DriveIcons.Width) and
+               (B.Glyph.Height = Popup.DriveIcons.Height) then
+              GlyphCopy.Assign(B.Glyph)
+            else
+            begin
+              GlyphCopy.SetSize(Popup.DriveIcons.Width, Popup.DriveIcons.Height);
+              GlyphCopy.Canvas.Brush.Color := clBtnFace;
+              GlyphCopy.Canvas.FillRect(Rect(0, 0, GlyphCopy.Width, GlyphCopy.Height));
+              GlyphCopy.Canvas.StretchDraw(Rect(0, 0, GlyphCopy.Width, GlyphCopy.Height),
+                B.Glyph);
+            end;
+            Popup.DriveIconIndices[I + 1] :=
+              Popup.DriveIcons.AddMasked(GlyphCopy, clBtnFace);
+          finally
+            GlyphCopy.Free;
+          end;
         end;
         Row := Popup.Choices.Items.AddObject(CaptionText, TObject(NativeInt(I + 1)));
         if B.Down then Current := Row;
