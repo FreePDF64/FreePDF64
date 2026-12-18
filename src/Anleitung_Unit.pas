@@ -125,7 +125,7 @@ begin
   FChapters.Add('Dateioperationen');
   FContent.Add('@Dateien öffnen und umbenennen' + #10 +
     'F2|Umbenennen.' + #10 +
-    'F3|PS/PDF/Bilder sowie Textdateien anzeigen.' + #10 +
+    'F3|PS/PDF/Bilder sowie Textdateien anzeigen. ZIP-Archive mit Enter öffnen.' + #10 +
     'F4|Im Editor öffnen.' + #10 +
     '@Dateien und Ordner verwalten' + #10 +
     'F5|Kopieren.' + #10 +
@@ -139,7 +139,7 @@ begin
   FContent.Add('Alt+F5|Packen.' + #10 +
     'Alt+F9|Entpacken.' + #10 +
     'Enter|ZIP-Eintrag öffnen.' + #10 +
-    'F3 / F4|Vorschau bzw. Editor.' + #10 +
+    'F3 / F4|Vorschau bzw. Editor. ZIP-Dateien selbst werden nicht als Text angezeigt.' + #10 +
     'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 +
     'Strg+A|Archiveinträge markieren.' + #10 +
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
@@ -167,7 +167,7 @@ begin
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
     '@Dateioperationen im Suchfenster' + #10 +
-    'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 +
+    'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien außer ZIP-Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 +
     'F5|Kopieren.' + #10 +
     'F6|Bewegen.' + #10 +
     'F8 / Entf|Löschen.' + #10 +

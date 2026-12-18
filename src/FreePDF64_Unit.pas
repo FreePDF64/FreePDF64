@@ -7562,6 +7562,9 @@ begin
   if TransferUIActive or DirectoryExists(Source) or
      MatchText(ExtractFileExt(Source), ['.pdf', '.bmp', '.jpg', '.jpeg',
        '.png', '.tif', '.tiff']) then Exit;
+  // ZIP-Archive sind Binärdateien und keine Memo-Textvorschau.
+  if SameText(ExtractFileExt(Source), '.zip') then
+    raise Exception.Create('ZIP-Archive können nicht als Text angezeigt werden.');
   Root := '';
   Lines := TStringList.Create;
   try
@@ -7613,6 +7616,12 @@ begin
     for P in Paths do
     try
       if EditMode then OpenSearchEditor(P)
+      else if SameText(ExtractFileExt(P), '.zip') then
+      begin
+        MessageDlgCenter('ZIP-Archive können nicht als Text angezeigt werden.',
+          mtInformation, [mbOK]);
+        Break;
+      end
       else if MatchText(ExtractFileExt(P), ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
         OpenZipPDFPreview(P)
       else
@@ -7676,6 +7685,13 @@ begin
   end
   else
     Exit;
+
+  // ZIP-Dateien niemals als Text laden (auch nicht bei großen Archiven).
+  if SameText(ExtractFileExt(Auswahl), '.zip') then
+  begin
+    MessageDlgCenter('ZIP-Archive mit Enter öffnen.', mtInformation, [mbOK]);
+    Exit;
+  end;
 
   PreviewRoot := '';
   OriginalPath := Auswahl;
