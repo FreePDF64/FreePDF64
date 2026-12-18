@@ -4,6 +4,8 @@ uses System.SysUtils, System.Classes, System.Zip, System.Generics.Collections,
   System.Generics.Defaults, System.Math, Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.ComCtrls,
   Vcl.Dialogs, Vcl.ExtCtrls, Vcl.ImgList, Winapi.Windows, Winapi.Shlwapi, Winapi.ShellAPI, Winapi.CommCtrl, Winapi.Messages;
 type
+  TShiftArrowMarkMode = (samIdle, samMark, samUnmark);
+
   TZipSelectionList = class(TListView)
   private
     FMouseDownFocusIndex: Integer;
@@ -34,6 +36,7 @@ type
     FOnOpenFile: TNotifyEvent;
     FOnMouseDown: TMouseEvent;
     FMarkedEntries: TDictionary<string, Byte>;
+    FShiftArrowMode: TShiftArrowMarkMode;
     FLastBuiltPath: string;
     FMarkStatusTimer: TTimer;
     function MarkedKey(AIndex: Integer): string;
@@ -42,7 +45,8 @@ type
     procedure ToggleMarkedEntry(AIndex: Integer);
     procedure MarkAllEntries;
     procedure ClearMarkedEntries;
-    procedure MarkEntryRange(AFromIndex, AToIndex: Integer; ADeferredStatus: Boolean = False);
+    procedure MarkEntryRange(AFromIndex, AToIndex: Integer;
+      ADeferredStatus: Boolean = False; AArrowStep: Boolean = False);
     procedure NotifyPathChanged;
     procedure MarkStatusTimerTick(Sender: TObject);
     procedure ListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -68,6 +72,7 @@ type
     procedure SelectArchiveItems;
     procedure ClearTransferredSelection(Paths: TStrings; const Completed: TArray<Boolean>);
     procedure KeepSingleSelection;
+    procedure ResetShiftArrowMode;
     function FindName(const Query: string; Direction: Integer): string;
     procedure SelectedFilePaths(Paths: TStrings);
     procedure SelectedTransferPaths(Paths: TStrings);
@@ -85,7 +90,35 @@ type
   end;
 procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
 procedure InvalidateSortHeader(AList: TWinControl);
+function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
+  var AMode: TShiftArrowMarkMode): Boolean;
 implementation
+
+function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
+  var AMode: TShiftArrowMarkMode): Boolean;
+begin
+  Result := False;
+  // '..' ist kein markierbarer Eintrag und legt den Modus nicht fest.
+  if AKey = '' then Exit;
+  if AMode = samIdle then
+    if AMarks.ContainsKey(AKey) then AMode := samUnmark
+    else AMode := samMark;
+  // Der erste markierbare Eintrag bestimmt den Modus bis zum Loslassen
+  // von Umschalt. Vorhandene andere Markierungen bleiben unangetastet.
+  if AMode = samMark then
+  begin
+    if not AMarks.ContainsKey(AKey) then
+    begin
+      AMarks.Add(AKey, 0);
+      Result := True;
+    end;
+  end
+  else if (AMode = samUnmark) and AMarks.ContainsKey(AKey) then
+  begin
+    AMarks.Remove(AKey);
+    Result := True;
+  end;
+end;
 
 procedure InvalidateSortHeader(AList: TWinControl);
 var H: HWND;
@@ -170,6 +203,11 @@ end;
 
 procedure TZipSelectionList.WndProc(var Message: TMessage);
 begin
+  if Owner is TFreePDFZipList then
+    case Message.Msg of
+      WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
+        TFreePDFZipList(Owner).ResetShiftArrowMode;
+    end;
   // Fokus des Ausgangseintrags sichern, bevor die native Liste ihn aendert.
   if Message.Msg = WM_LBUTTONDOWN then
     FMouseDownFocusIndex := ListView_GetNextItem(Handle, -1, LVNI_FOCUSED);
@@ -380,6 +418,7 @@ var FocusName, SelectedName, K: string; I, FocusIndex, SelectedIndex: Integer;
     else Result := IntToStr(Ord(A.Folder)) + ':' + A.Name;
   end;
 begin
+  ResetShiftArrowMode;
   FocusName := ''; SelectedName := '';
   FocusIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
   SelectedIndex := NativeSelectedIndex;
@@ -410,6 +449,7 @@ procedure TFreePDFZipList.Rebuild(const FocusName: string);
 var A,E: TEntry; N, K: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
   ValidMarks: TDictionary<string, Byte>;
 begin
+  ResetShiftArrowMode;
   // Markierungen gelten nur innerhalb des aktuellen ZIP-Verzeichnisses.
   // Rebuilds durch Sortierung oder Refresh im selben Pfad behalten sie.
   if not SameText(FLastBuiltPath, CurrentPath) then
@@ -563,7 +603,7 @@ begin
 end;
 
 procedure TFreePDFZipList.MarkEntryRange(AFromIndex, AToIndex: Integer;
-  ADeferredStatus: Boolean);
+  ADeferredStatus, AArrowStep: Boolean);
 var I, FirstIndex, LastIndex, FirstChanged, LastChanged: Integer; K: string;
     CursorChanged: Boolean;
 begin
@@ -572,19 +612,32 @@ begin
   if AFromIndex < 0 then Exit;
   AFromIndex := Min(AFromIndex, Entries.Count - 1);
   AToIndex := EnsureRange(AToIndex, 0, Entries.Count - 1);
-  // Die vorhandenen roten Markierungen bleiben erhalten. Nur das
-  // aktuelle Intervall bearbeiten statt den gesamten bisherigen Bereich.
-  FirstIndex := Min(AFromIndex, AToIndex);
-  LastIndex := Max(AFromIndex, AToIndex);
   FirstChanged := -1;
   LastChanged := -1;
-  for I := FirstIndex to LastIndex do
+  if AArrowStep then
   begin
-    K := MarkedKey(I);
-    if (K = '') or FMarkedEntries.ContainsKey(K) then Continue;
-    FMarkedEntries.Add(K, 0);
-    if FirstChanged < 0 then FirstChanged := I;
-    LastChanged := I;
+    // Nur den verlassenen Eintrag bearbeiten, nie das Pfeiltastenziel.
+    if AFromIndex = AToIndex then Exit;
+    if ApplyShiftArrowMark(FMarkedEntries, MarkedKey(AFromIndex),
+      FShiftArrowMode) then
+    begin
+      FirstChanged := AFromIndex;
+      LastChanged := AFromIndex;
+    end;
+  end
+  else
+  begin
+    // Umschalt+Klick und die übrigen Bereichstasten bleiben inklusiv.
+    FirstIndex := Min(AFromIndex, AToIndex);
+    LastIndex := Max(AFromIndex, AToIndex);
+    for I := FirstIndex to LastIndex do
+    begin
+      K := MarkedKey(I);
+      if (K = '') or FMarkedEntries.ContainsKey(K) then Continue;
+      FMarkedEntries.Add(K, 0);
+      if FirstChanged < 0 then FirstChanged := I;
+      LastChanged := I;
+    end;
   end;
   CursorChanged := (ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED) <> AToIndex) or
     (NativeSelectedIndex <> AToIndex);
@@ -828,10 +881,21 @@ begin
   NotifyPathChanged;
 end;
 
+procedure TFreePDFZipList.ResetShiftArrowMode;
+begin
+  FShiftArrowMode := samIdle;
+end;
+
 procedure TFreePDFZipList.ListKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 var FocusIndex, TargetIndex: Integer;
+    ArrowStep: Boolean;
 begin
+  ArrowStep := (Shift * [ssShift, ssCtrl, ssAlt] = [ssShift]) and
+    (Key in [VK_UP, VK_DOWN]);
+  if not ArrowStep and not (Key in [VK_SHIFT, VK_LSHIFT, VK_RSHIFT]) then
+    ResetShiftArrowMode;
   FocusIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  if ArrowStep and (FocusIndex < 0) then FocusIndex := NativeSelectedIndex;
   if (Key = Ord('A')) and (Shift * [ssShift, ssCtrl, ssAlt] = [ssCtrl]) then
   begin Key := 0; SelectArchiveItems; end
   else if (Key = VK_INSERT) and (Shift = []) then
@@ -849,7 +913,8 @@ begin
       VK_PRIOR: Dec(TargetIndex, Max(1, List.Items.Count div 2));
       VK_NEXT: Inc(TargetIndex, Max(1, List.Items.Count div 2));
     end;
-    MarkEntryRange(FocusIndex, TargetIndex, True);
+    if not ArrowStep or (FocusIndex >= 0) then
+      MarkEntryRange(FocusIndex, TargetIndex, True, ArrowStep);
     Key := 0;
   end
   else if Key = VK_ESCAPE then begin Key := 0; if Assigned(FOnExitArchive) then FOnExitArchive(Self); end

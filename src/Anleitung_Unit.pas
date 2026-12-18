@@ -89,6 +89,7 @@ begin
     'Strg+A|Alle Einträge markieren.' + #10 +
     'Strg+Klick|Rote Markierung umschalten.' + #10 +
     'Umschalt+Klick|Einen Bereich markieren.' + #10 +
+    'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren. Der erste Eintrag bestimmt den Modus. Andere Markierungen bleiben erhalten.' + #10 +
     'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
     '@Favoriten' + #10 +
     'Lesezeichen-Symbol|Favoritenliste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
@@ -141,6 +142,7 @@ begin
     'F3 / F4|Vorschau bzw. Editor.' + #10 +
     'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 +
     'Strg+A|Archiveinträge markieren.' + #10 +
+    'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
     'F7|Neuen Ordner im Archiv erstellen.' + #10 +
     'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen.' + #10 +
     'Rücktaste|Eine Ebene nach oben wechseln.');

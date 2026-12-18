@@ -723,6 +723,7 @@ type
       FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
       FCenterSearchResult: array[1..2] of Boolean;
       FMarkedPaths: array[1..2] of TDictionary<string, Byte>;
+      FShiftArrowMode: array[1..2] of TShiftArrowMarkMode;
       FMarkedFolderPath: array[1..2] of string;
       FMouseDownFocusIndex: array[1..2] of Integer;
       FStatusUpdateSides: Integer;
@@ -794,7 +795,7 @@ type
       procedure PruneMissingMarkedItems(AList: TLMDShellList);
       procedure ApplyMarkedSelection(AList: TLMDShellList; AFolder: TLMDShellFolder; ASide: Integer);
       procedure MarkRange(AList: TLMDShellList; AFolder: TLMDShellFolder;
-        ASide, ACurrentIndex, ATargetIndex: Integer);
+        ASide, ACurrentIndex, ATargetIndex: Integer; AArrowStep: Boolean = False);
       procedure ApplyMarkedItemDraw(AList: TLMDShellList; AFolder: TLMDShellFolder;
         ASide: Integer; var Msg: TMessage);
       procedure InitExplorerDrop;
@@ -1255,6 +1256,10 @@ begin
   else
     Side := 2;
 
+  case uMsg of
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
+      Form.FShiftArrowMode[Side] := samIdle;
+  end;
 
   // Backspace im Stammverzeichnis vor der nativen LMD-Verarbeitung sperren.
   if ((Side = 1) and BlockRootBackspace(Form.LMDShellList1,
@@ -9543,7 +9548,20 @@ end;
 
 procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
 var Side: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
+    LeftList, RightList, TargetList: TWinControl;
 begin
+  // Umschalt kann auch außerhalb der Dateiliste losgelassen werden.
+  // Eine neue Betätigung setzt den Modus vorsorglich ebenfalls zurück.
+  if ((Msg.wParam = VK_SHIFT) or (Msg.wParam = VK_LSHIFT) or
+      (Msg.wParam = VK_RSHIFT)) and
+     (((Msg.message = WM_KEYUP) or (Msg.message = WM_SYSKEYUP)) or
+      (((Msg.message = WM_KEYDOWN) or (Msg.message = WM_SYSKEYDOWN)) and
+       ((NativeUInt(Msg.lParam) and $40000000) = 0))) then
+    for Side := 1 to 2 do
+    begin
+      FShiftArrowMode[Side] := samIdle;
+      if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
+    end;
   if Handled or TransferUIActive then Exit;
   // Die lokale Memo-Suche hat Vorrang vor den globalen Tastenkürzeln.
   if (Msg.message = WM_KEYDOWN) and FormLoaded and
@@ -9567,6 +9585,28 @@ begin
     if (NativeUInt(Msg.lParam) and $40000000) = 0 then
       Anleitung1Click(Self);
     Exit;
+  end;
+  // Tab wechselt direkt zwischen den sichtbaren Dateilisten, bevor VCL
+  // oder LMDShell die Nachricht als normale Dialognavigation verarbeiten.
+  // Nur der tatsächliche Tastaturfokus entscheidet über die Wechselfolge.
+  if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_TAB) and
+     FormLoaded and (Screen.ActiveForm = Self) and not FFolderTabBusy and
+     (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) and
+     not LMDShellList1.IsEditing and not LMDShellList2.IsEditing then
+  begin
+    if Assigned(FZipViews[1]) then LeftList := FZipViews[1].ListView
+    else LeftList := LMDShellList1;
+    if Assigned(FZipViews[2]) then RightList := FZipViews[2].ListView
+    else RightList := LMDShellList2;
+    TargetList := nil;
+    if LeftList.Focused then TargetList := RightList
+    else if RightList.Focused then TargetList := LeftList;
+    if Assigned(TargetList) and TargetList.CanFocus then
+    begin
+      Handled := True;
+      TargetList.SetFocus;
+      Exit;
+    end;
   end;
   // Tab-Shortcuts vor Dialognavigation und Menüverarbeitung abfangen.
   if (Msg.message = WM_KEYDOWN) and FormLoaded and
@@ -11289,6 +11329,7 @@ begin
   IsZip := ZipFolder(AList);
   FolderPath := AFolder.ActiveFolder.PathName;
   if not IsZip and not DirectoryExists(FolderPath) then Exit;
+  FShiftArrowMode[ASide] := samIdle;
   Names := TDictionary<string, Byte>.Create;
   FNormalSortBusy[ASide] := True;
   try
@@ -16836,6 +16877,7 @@ var
 begin
   if (ASide < 1) or (ASide > 2) or not Assigned(AList) then Exit;
 
+  FShiftArrowMode[ASide] := samIdle;
   // Interne rote Markierungen und den nativen ListView-Auswahlzustand
   // gemeinsam entfernen. LVIS_FOCUSED bleibt bewusst unangetastet,
   // damit Cursorposition und Tastaturfokus erhalten bleiben.
@@ -16889,30 +16931,67 @@ begin
 end;
 
 procedure TFreePDF64_Form.MarkRange(AList: TLMDShellList;
-  AFolder: TLMDShellFolder; ASide, ACurrentIndex, ATargetIndex: Integer);
+  AFolder: TLMDShellFolder; ASide, ACurrentIndex, ATargetIndex: Integer;
+  AArrowStep: Boolean);
 var
-  I, FirstIndex, LastIndex, FirstChanged, LastChanged: Integer;
+  I, FirstIndex, LastIndex, FirstChanged, LastChanged, SelectedIndex: Integer;
   Key: string;
   State: TLVItem;
 begin
   if (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) then Exit;
   if (ACurrentIndex < 0) or (ACurrentIndex >= AList.Items.Count) then Exit;
   ATargetIndex := EnsureRange(ATargetIndex, 0, AList.Items.Count - 1);
-  // Rote Markierungen sind additiv. Bei Tastaturwiederholung muss nur
-  // der Weg vom aktuellen Cursor zum Ziel markiert werden.
   FirstIndex := Min(ACurrentIndex, ATargetIndex);
   LastIndex := Max(ACurrentIndex, ATargetIndex);
   FirstChanged := -1;
   LastChanged := -1;
-  for I := FirstIndex to LastIndex do
+  if AArrowStep then
   begin
-    Key := MarkedItemKey(AFolder, AList, I);
-    if (Key = '') or FMarkedPaths[ASide].ContainsKey(Key) then Continue;
-    FMarkedPaths[ASide].Add(Key, 0);
-    if FirstChanged < 0 then FirstChanged := I;
-    LastChanged := I;
+    // Nur den verlassenen Eintrag bearbeiten, nie das Pfeiltastenziel.
+    if ACurrentIndex = ATargetIndex then Exit;
+    if ApplyShiftArrowMark(FMarkedPaths[ASide],
+      MarkedItemKey(AFolder, AList, ACurrentIndex), FShiftArrowMode[ASide]) then
+    begin
+      FirstChanged := ACurrentIndex;
+      LastChanged := ACurrentIndex;
+    end;
+  end
+  else
+  begin
+    // Umschalt+Klick und die übrigen Bereichstasten bleiben inklusiv.
+    for I := FirstIndex to LastIndex do
+    begin
+      Key := MarkedItemKey(AFolder, AList, I);
+      if (Key = '') or FMarkedPaths[ASide].ContainsKey(Key) then Continue;
+      FMarkedPaths[ASide].Add(Key, 0);
+      if FirstChanged < 0 then FirstChanged := I;
+      LastChanged := I;
+    end;
   end;
-  if ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED) <> ATargetIndex then
+  if AArrowStep then
+  begin
+    // Wie in der ZIP-Liste folgt die hellblaue native Einzelauswahl dem
+    // Cursor. Rote Markierungen bleiben unabhängig davon im Dictionary.
+    Inc(FRefreshDepth);
+    try
+      State := Default(TLVItem);
+      State.stateMask := LVIS_SELECTED;
+      if SendMessage(AList.Handle, LVM_GETSELECTEDCOUNT, 0, 0) > 1 then
+        SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State))
+      else
+      begin
+        SelectedIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_SELECTED);
+        if (SelectedIndex >= 0) and (SelectedIndex <> ATargetIndex) then
+          SendMessage(AList.Handle, LVM_SETITEMSTATE, SelectedIndex, LPARAM(@State));
+      end;
+      State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+      State.state := State.stateMask;
+      SendMessage(AList.Handle, LVM_SETITEMSTATE, ATargetIndex, LPARAM(@State));
+    finally
+      Dec(FRefreshDepth);
+    end;
+  end
+  else if ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED) <> ATargetIndex then
   begin
     State := Default(TLVItem);
     State.stateMask := LVIS_FOCUSED;
@@ -16985,8 +17064,13 @@ procedure TFreePDF64_Form.HandleListKeyDown(AList: TLMDShellList; AFolder: TLMDS
 var
   CurrentPath, Drive: string;
   FocusIndex, TargetIndex, PageCount: Integer;
+  ArrowStep: Boolean;
 begin
   FActiveListSide := ASide;
+  ArrowStep := (Shift * [ssShift, ssCtrl, ssAlt] = [ssShift]) and
+    (Key in [VK_UP, VK_DOWN]);
+  if not ArrowStep and not (Key in [VK_SHIFT, VK_LSHIFT, VK_RSHIFT]) then
+    FShiftArrowMode[ASide] := samIdle;
 
   if not AList.IsEditing and (Shift = [ssCtrl]) and (Key = Ord('A')) then
   begin
@@ -17036,7 +17120,7 @@ begin
           Inc(TargetIndex, Max(1, PageCount));
         end;
     end;
-    MarkRange(AList, AFolder, ASide, FocusIndex, TargetIndex);
+    MarkRange(AList, AFolder, ASide, FocusIndex, TargetIndex, ArrowStep);
     Key := 0;
     Exit;
   end;
