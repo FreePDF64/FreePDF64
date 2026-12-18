@@ -1,4 +1,4 @@
-17.12.2026 V9.0.0
+18.12.2026 V9.0.0
 Fix -> Entfernen von Zusatzkomponenten, wie: ImageMagick, pdftk, Xpdf. Alle wurden durch vorhandene Komponenten ersetzt.
 Neu -> Registerkartenverwaltung: Mehrere Verzeichnisse und ZIP-Archive in beiden Dateifenstern öffnen, Registerkarten umbenennen, duplizieren, sperren und per Drag & Drop sortieren.
 Neu -> Neue Funktionsübersicht - eine Integrierte Hilfe mit Live-Suche.
