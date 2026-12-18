@@ -1,15 +1,19 @@
 object Einstellungen_Form: TEinstellungen_Form
   Left = 14
   Top = 175
+  Margins.Left = 6
+  Margins.Top = 6
+  Margins.Right = 6
+  Margins.Bottom = 6
   BorderIcons = [biSystemMenu]
   BorderStyle = bsSingle
   Caption = 'Einstellungen f'#252'r '#220'berwachung und manuelle Erstellung'
-  ClientHeight = 612
-  ClientWidth = 954
+  ClientHeight = 1224
+  ClientWidth = 1908
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
   Font.Color = clWindowText
-  Font.Height = -15
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
   KeyPreview = True
@@ -17,22 +21,22 @@ object Einstellungen_Form: TEinstellungen_Form
   OnCloseQuery = FormCloseQuery
   OnCreate = FormCreate
   OnShow = FormShow
-  PixelsPerInch = 120
-  TextHeight = 20
+  PixelsPerInch = 240
+  TextHeight = 41
   object Label1: TLabel
-    Left = 14
-    Top = 8
-    Width = 234
-    Height = 20
+    Left = 28
+    Top = 16
+    Width = 470
+    Height = 41
     Hint = 'Homepage von Ghostscript aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Ghostscript 64-Bit (gswin64c.exe):   '
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -41,19 +45,19 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Label1Click
   end
   object Label2: TLabel
-    Left = 14
-    Top = 98
-    Width = 217
-    Height = 20
+    Left = 28
+    Top = 196
+    Width = 431
+    Height = 41
     Hint = 'Homepage von Notepad++ aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Auswahl des Editors (optional):   '
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -62,19 +66,19 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Label2Click
   end
   object Label3: TLabel
-    Left = 14
-    Top = 38
-    Width = 242
-    Height = 20
+    Left = 28
+    Top = 76
+    Width = 225
+    Height = 41
     Hint = 'Homepage von QPDF aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
-    Caption = 'QPDF (Kommandozeilenprogramm):'
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
+    Caption = 'QPDF (qpdf.exe):'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -83,21 +87,21 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Label3Click
   end
   object HintLabel: TLabel
-    Left = 278
-    Top = 528
-    Width = 188
-    Height = 34
+    Left = 556
+    Top = 1056
+    Width = 376
+    Height = 68
     Hint = 
       'F'#252'r die Verschl'#252'sselung von PDF-Dateien muss PDF/A oder PDF/X-3 ' +
       'deaktiviert sein!'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     AutoSize = False
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -105,30 +109,30 @@ object Einstellungen_Form: TEinstellungen_Form
     ShowHint = True
   end
   object Label8: TLabel
-    Left = 840
-    Top = 358
-    Width = 27
-    Height = 20
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 1680
+    Top = 716
+    Width = 56
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Vol.:'
   end
   object ExifTool: TLabel
-    Left = 14
-    Top = 68
-    Width = 216
-    Height = 20
+    Left = 28
+    Top = 136
+    Width = 429
+    Height = 41
     Hint = 'Homepage von ExifTool aufrufen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'ExifTool (Verzeichnis ausw'#228'hlen):'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -137,36 +141,36 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = ExifToolClick
   end
   object Edit1: TEdit
-    Left = 278
-    Top = 5
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 10
+    Width = 1244
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     TabOrder = 0
   end
   object MonitoringBtn: TButton
-    Left = 911
-    Top = 5
-    Width = 31
-    Height = 28
+    Left = 1822
+    Top = 10
+    Width = 62
+    Height = 56
     Hint = 'Pfad zur Datei '#39'gswin64c.exe'#39
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '>>'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -176,36 +180,36 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = MonitoringBtnClick
   end
   object Edit2: TEdit
-    Left = 278
-    Top = 95
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 190
+    Width = 1244
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     TabOrder = 6
   end
   object Button2: TButton
-    Left = 911
-    Top = 95
-    Width = 31
-    Height = 28
+    Left = 1822
+    Top = 190
+    Width = 62
+    Height = 56
     Hint = 'Pfad zum Editor'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '>>'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -215,18 +219,18 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Button2Click
   end
   object DistParam: TRadioGroup
-    Left = 481
-    Top = 135
-    Width = 222
-    Height = 155
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 962
+    Top = 270
+    Width = 444
+    Height = 310
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Distiller Parameter'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 2
@@ -243,18 +247,18 @@ object Einstellungen_Form: TEinstellungen_Form
     TabStop = True
   end
   object SchriftParams: TRadioGroup
-    Left = 278
-    Top = 270
-    Width = 188
-    Height = 213
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 540
+    Width = 376
+    Height = 426
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Schriftarten/F'#252'llmuster'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 3
@@ -270,18 +274,18 @@ object Einstellungen_Form: TEinstellungen_Form
     TabStop = True
   end
   object PDFLevel: TRadioGroup
-    Left = 278
-    Top = 135
-    Width = 188
-    Height = 126
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 270
+    Width = 376
+    Height = 252
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF-Kompatibilit'#228'tslevel'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 3
@@ -295,19 +299,19 @@ object Einstellungen_Form: TEinstellungen_Form
     TabStop = True
   end
   object OKBitBtn1: TBitBtn
-    Left = 278
-    Top = 559
-    Width = 163
-    Height = 44
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 1118
+    Width = 326
+    Height = 88
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Speichern'
     Default = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Glyph.Data = {
@@ -415,18 +419,18 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = OKBitBtn1Click
   end
   object AuswahlRG: TRadioGroup
-    Left = 14
-    Top = 135
-    Width = 249
-    Height = 408
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 28
+    Top = 270
+    Width = 498
+    Height = 816
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Formatauswahl'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 0
@@ -453,53 +457,53 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = AuswahlRGClick
   end
   object AusgabeRG: TGroupBox
-    Left = 481
-    Top = 299
-    Width = 222
-    Height = 70
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 962
+    Top = 598
+    Width = 444
+    Height = 140
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Ausgabe'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     TabOrder = 12
     object Label4: TLabel
-      Left = 8
-      Top = 30
-      Width = 26
-      Height = 20
-      Margins.Left = 4
-      Margins.Top = 4
-      Margins.Right = 4
-      Margins.Bottom = 4
+      Left = 16
+      Top = 60
+      Width = 53
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'DPI:'
     end
     object Label5: TLabel
-      Left = 92
-      Top = 30
-      Width = 56
-      Height = 20
-      Margins.Left = 4
-      Margins.Top = 4
-      Margins.Right = 4
-      Margins.Bottom = 4
+      Left = 184
+      Top = 60
+      Width = 111
+      Height = 41
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Caption = 'Qualit'#228't:'
     end
     object SpinEdit1: TSpinEdit
-      Left = 38
-      Top = 25
-      Width = 52
-      Height = 31
-      Margins.Left = 4
-      Margins.Top = 4
-      Margins.Right = 4
-      Margins.Bottom = 4
+      Left = 76
+      Top = 50
+      Width = 104
+      Height = 52
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Increment = 10
       MaxValue = 600
       MinValue = 0
@@ -507,17 +511,17 @@ object Einstellungen_Form: TEinstellungen_Form
       Value = 300
     end
     object SpinEdit2: TSpinEdit
-      Left = 156
-      Top = 25
-      Width = 53
-      Height = 31
+      Left = 312
+      Top = 50
+      Width = 106
+      Height = 52
       Hint = 
         'Kleiner Wert: Schlechte Qualit'#228't bei kleiner Dateigr'#246#223'e, '#13#10'Gro'#223'e' +
         'r Wert: Gute Qualit'#228't bei gro'#223'er Dateigr'#246#223'e'
-      Margins.Left = 4
-      Margins.Top = 4
-      Margins.Right = 4
-      Margins.Bottom = 4
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Increment = 10
       MaxValue = 100
       MinValue = 0
@@ -528,22 +532,22 @@ object Einstellungen_Form: TEinstellungen_Form
     end
   end
   object AnzeigenCB: TCheckBox
-    Left = 720
-    Top = 401
-    Width = 220
-    Height = 26
+    Left = 1440
+    Top = 802
+    Width = 440
+    Height = 52
     Hint = 
       'Zeigt die erstelle(n) PDF-Datei(en) im integrierten PDF-Anzeiger' +
       ' an'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Erstellte Datei(en) anzeigen'
     Checked = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -553,19 +557,19 @@ object Einstellungen_Form: TEinstellungen_Form
     TabOrder = 18
   end
   object EncryptBt: TBitBtn
-    Left = 278
-    Top = 500
-    Width = 188
-    Height = 43
+    Left = 556
+    Top = 1000
+    Width = 376
+    Height = 86
     Hint = 'PDF-Dateien verschl'#252'sseln mit 128-Bit RC4/AES oder 256-Bit AES'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Verschl'#252'sselung'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ImageIndex = 83
@@ -579,22 +583,22 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = EncryptBtClick
   end
   object AutoRP: TRadioGroup
-    Left = 720
-    Top = 135
-    Width = 220
-    Height = 105
+    Left = 1440
+    Top = 270
+    Width = 440
+    Height = 210
     Hint = 
       'Nein: beh'#228'lt die Ausrichtung jeder Seite bei'#13#10'Alle: dreht alle S' +
       'eiten'#13#10'Pro Seite: dreht die Seiten automatisch einzeln'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Seiten automatisch drehen'
     Ctl3D = True
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 1
@@ -611,21 +615,21 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = AutoRPClick
   end
   object PDFMark: TBitBtn
-    Left = 14
-    Top = 559
-    Width = 249
-    Height = 44
+    Left = 28
+    Top = 1118
+    Width = 498
+    Height = 88
     Hint = 
       #196'ndern von Titel, Verfasser, Thema, Schl'#252'sselw'#246'rter, Erstelldatu' +
       'm, '#196'nderungsdatum, Anwendung'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF-Metadaten'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ImageIndex = 84
@@ -639,19 +643,19 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDFMarkClick
   end
   object CancelBitBtn1: TBitBtn
-    Left = 459
-    Top = 559
-    Width = 163
-    Height = 44
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 918
+    Top = 1118
+    Width = 326
+    Height = 88
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Cancel = True
     Caption = 'Abbrechen'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Glyph.Data = {
@@ -759,21 +763,21 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = CancelBitBtn1Click
   end
   object SeitenBt: TBitBtn
-    Left = 481
-    Top = 385
-    Width = 222
-    Height = 43
+    Left = 962
+    Top = 770
+    Width = 444
+    Height = 86
     Hint = 
       'Ausgew'#228'hlte Seiten entnehmen aus allen Formaten bei der Erstellu' +
       'ng'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Seiten entnehmen'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ImageIndex = 94
@@ -787,18 +791,18 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = SeitenBtClick
   end
   object PDFA: TRadioGroup
-    Left = 720
-    Top = 279
-    Width = 102
-    Height = 114
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 1440
+    Top = 558
+    Width = 204
+    Height = 228
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF/A'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ItemIndex = 0
@@ -811,15 +815,15 @@ object Einstellungen_Form: TEinstellungen_Form
     TabStop = True
   end
   object PDFA_CB: TCheckBox
-    Left = 720
-    Top = 249
-    Width = 74
-    Height = 21
+    Left = 1440
+    Top = 498
+    Width = 148
+    Height = 42
     Hint = 'PDF/A-1 bis PDF/A-3 ist ein Dateiformat zur Langzeitarchivierung'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF/A'
     ParentShowHint = False
     ShowHint = True
@@ -827,15 +831,15 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDFA_CBClick
   end
   object Info: TButton
-    Left = 871
-    Top = 559
-    Width = 69
-    Height = 44
+    Left = 1742
+    Top = 1118
+    Width = 138
+    Height = 88
     Hint = 'Hilfe zu den Einstellungen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     BiDiMode = bdLeftToRight
     ImageAlignment = iaCenter
     ImageIndex = 46
@@ -848,19 +852,19 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = InfoClick
   end
   object FastCB: TCheckBox
-    Left = 720
-    Top = 461
-    Width = 220
-    Height = 26
+    Left = 1440
+    Top = 922
+    Width = 440
+    Height = 52
     Hint = 'PDF-Datei wird optimiert f'#252'r schnelle Webanzeige'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Schnelle Webanzeige'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -869,19 +873,19 @@ object Einstellungen_Form: TEinstellungen_Form
     TabOrder = 20
   end
   object UeberwachungBtn: TBitBtn
-    Left = 637
-    Top = 559
-    Width = 220
-    Height = 44
+    Left = 1274
+    Top = 1118
+    Width = 440
+    Height = 88
     Hint = #220'berwachungseinstellungen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = #220'berwachung'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     Images = FreePDF64_Form.VirtualImageList1
@@ -893,36 +897,36 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = UeberwachungBtnClick
   end
   object Edit4: TEdit
-    Left = 278
-    Top = 35
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 70
+    Width = 1244
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     TabOrder = 2
   end
   object Button1: TButton
-    Left = 911
-    Top = 35
-    Width = 31
-    Height = 28
+    Left = 1822
+    Top = 70
+    Width = 62
+    Height = 56
     Hint = 'Pfad zur Datei '#39'qpdf.exe'#39
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '>>'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -932,21 +936,21 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Button1Click
   end
   object PDF_Shrink: TCheckBox
-    Left = 720
-    Top = 491
-    Width = 220
-    Height = 26
+    Left = 1440
+    Top = 982
+    Width = 440
+    Height = 52
     Hint = 
       'Komprimiert die PDF-Datei beim Erstellen nochmals mittels Ghosts' +
       'cript'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '1ste PDF-Komprimierung'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -956,17 +960,17 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDF_ShrinkClick
   end
   object Zusatz: TBitBtn
-    Left = 573
-    Top = 500
-    Width = 130
-    Height = 43
+    Left = 1146
+    Top = 1000
+    Width = 260
+    Height = 86
     Hint = 
       'Entfernen von Zeichenketten aus den ermittelten Dateinamen beim ' +
       'Drucken in eine PDF-Datei'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Zeichenketten'
     ParentShowHint = False
     ShowHint = True
@@ -974,15 +978,15 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = ZusatzClick
   end
   object ZusatzAnAus: TCheckBox
-    Left = 494
-    Top = 511
-    Width = 72
-    Height = 21
+    Left = 988
+    Top = 1022
+    Width = 144
+    Height = 42
     Hint = 'Entfernung der Zeichenketten ein-/ausschalten'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'An/Aus'
     Checked = True
     ParentShowHint = False
@@ -992,19 +996,19 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = ZusatzAnAusClick
   end
   object SystemklangCB: TCheckBox
-    Left = 720
-    Top = 431
-    Width = 220
-    Height = 26
+    Left = 1440
+    Top = 862
+    Width = 440
+    Height = 52
     Hint = 'Ein Systemklang wird nach der Erstellung abgespielt'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Systemklang nach Erstellung'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -1013,17 +1017,17 @@ object Einstellungen_Form: TEinstellungen_Form
     TabOrder = 19
   end
   object Dateianlage: TBitBtn
-    Left = 481
-    Top = 440
-    Width = 222
-    Height = 43
+    Left = 962
+    Top = 880
+    Width = 444
+    Height = 86
     Hint = 
       'Eine ausgew'#228'hlte PS- oder PDF-Datei vorne/hinten bei PDF-Erstell' +
       'ung anf'#252'gen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Datei vorne/hinten anf'#252'gen'
     ParentShowHint = False
     ShowHint = True
@@ -1031,15 +1035,15 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = DateianlageClick
   end
   object PDFX: TCheckBox
-    Left = 830
-    Top = 248
-    Width = 80
-    Height = 23
+    Left = 1660
+    Top = 496
+    Width = 160
+    Height = 46
     Hint = 'PDF/X-3 ist f'#252'r den Austausch digitaler Druckvorlagen'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF/X-3'
     ParentShowHint = False
     ShowHint = True
@@ -1047,17 +1051,17 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDFXClick
   end
   object SoundSpin: TSpinEdit
-    Left = 871
-    Top = 353
-    Width = 69
-    Height = 31
+    Left = 1742
+    Top = 706
+    Width = 138
+    Height = 52
     Hint = 
       'Manuelles Anpassen der Lautst'#228'rke des Systemklangs:'#13#10'0: Ton aus'#13 +
       #10'65535: Ton am lautesten'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     TabStop = False
     Increment = 100
     MaxValue = 65535
@@ -1068,19 +1072,19 @@ object Einstellungen_Form: TEinstellungen_Form
     Value = 40000
   end
   object PDF_Shrink2: TCheckBox
-    Left = 720
-    Top = 521
-    Width = 190
-    Height = 26
+    Left = 1440
+    Top = 1042
+    Width = 380
+    Height = 52
     Hint = 'Komprimiert die PDF-Datei beim Erstellen nochmals mittels QPDF'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '2te PDF-Komprimierung'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -1090,36 +1094,36 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDF_Shrink2Click
   end
   object Edit8: TEdit
-    Left = 278
-    Top = 65
-    Width = 622
-    Height = 28
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Left = 556
+    Top = 130
+    Width = 1244
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
     TabOrder = 4
   end
   object Button7: TButton
-    Left = 911
-    Top = 65
-    Width = 31
-    Height = 28
+    Left = 1822
+    Top = 130
+    Width = 62
+    Height = 56
     Hint = 'Pfad zu den ExifTool-Tools'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = '>>'
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -15
+    Font.Height = -30
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
@@ -1129,18 +1133,18 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = Button7Click
   end
   object FontCB: TCheckBox
-    Left = 830
-    Top = 319
-    Width = 110
-    Height = 21
+    Left = 1660
+    Top = 638
+    Width = 220
+    Height = 42
     Hint = 
       'Umschalten zwischen Schriftart Consolas und Courier New im unter' +
       'en Anzeigefenster:'#13#10'Checked: Consolas 10, Unchecked: Courier New' +
       ' 10'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Consolas'
     Checked = True
     ParentShowHint = False
@@ -1150,17 +1154,17 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = FontCBClick
   end
   object PDFX4: TCheckBox
-    Left = 830
-    Top = 274
-    Width = 95
-    Height = 23
+    Left = 1660
+    Top = 548
+    Width = 190
+    Height = 46
     Hint = 
       'PDF/X-4a soll dem Anspruch an einen m'#246'glichst medienneutralen Au' +
       'stausch gerecht werden'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'PDF/X-4a'
     ParentShowHint = False
     ShowHint = True
@@ -1168,15 +1172,15 @@ object Einstellungen_Form: TEinstellungen_Form
     OnClick = PDFX4Click
   end
   object Shrink2CB: TCheckBox
-    Left = 910
-    Top = 525
-    Width = 18
-    Height = 21
+    Left = 1820
+    Top = 1050
+    Width = 36
+    Height = 42
     Hint = 'Nur komprimierte Datei erzeugen (ohne K_ am Anfang)'
-    Margins.Left = 4
-    Margins.Top = 4
-    Margins.Right = 4
-    Margins.Bottom = 4
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Checked = True
     Enabled = False
     ParentShowHint = False
