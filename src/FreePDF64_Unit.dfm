@@ -1169,6 +1169,12 @@
             Caption = 'Attr.'
             MaxWidth = 100
             Visible = True
+          end
+          item
+            DataType = cdAttributes
+            Caption = 'Status'
+            MaxWidth = 100
+            Visible = True
           end>
         StoreSettings = False
         DefaultColumns = False
@@ -1366,7 +1372,7 @@
         object Ziellabel: TPanel
           Left = 51
           Top = 1
-          Width = 545
+          Width = 575
           Height = 43
           Cursor = crHandPoint
           Margins.Left = 8
@@ -1386,6 +1392,7 @@
           TabOrder = 1
           OnClick = ZiellabelClick
           OnMouseEnter = ZiellabelMouseEnter
+          ExplicitWidth = 545
         end
       end
     end
@@ -1570,6 +1577,12 @@
           Caption = 'Attr.'
           MaxWidth = 100
           Visible = True
+        end
+        item
+          DataType = cdAttributes
+          Caption = 'Status'
+          MaxWidth = 100
+          Visible = True
         end>
       StoreSettings = False
       DefaultColumns = False
@@ -1749,7 +1762,7 @@
       object Quelllabel: TPanel
         Left = 51
         Top = 1
-        Width = 509
+        Width = 541
         Height = 43
         Cursor = crHandPoint
         Margins.Left = 8
@@ -1770,6 +1783,7 @@
         TabOrder = 1
         OnClick = QuelllabelClick
         OnMouseEnter = QuelllabelMouseEnter
+        ExplicitWidth = 509
       end
     end
   end

@@ -78,7 +78,7 @@ uses
   LMDShDlg,
   LMDShCombo,
   LMDShDriveListBox,
-  Vcl.Menus, LMDShListDlg, uFreePDFZipList,
+  Vcl.Menus, LMDShListDlg, uFreePDFZipList, uFreePDFOneDrive,
   LMDShConsts,
   ShellAPI,
   FileCtrl,
@@ -761,11 +761,15 @@ type
       FFolderRedrawLocked: array[1..2] of Boolean;
       FColumnQuietUntil: array[1..2] of UInt64;
       FColumnQuietTimer: TTimer;
+      FColumnLayoutPendingSides: Integer;
+      FListInputUntil: array[1..2] of UInt64;
       FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
       FCenterSearchResult: array[1..2] of Boolean;
       FMarkedPaths: array[1..2] of TDictionary<string, Byte>;
       FShiftArrowMode: array[1..2] of TShiftArrowMarkMode;
       FMarkedFolderPath: array[1..2] of string;
+      FMarkedDrawKnown, FMarkedDrawValue: array[1..2] of Boolean;
+      FMarkedDrawIndex: array[1..2] of Integer;
       FMouseDownFocusIndex: array[1..2] of Integer;
       FStatusUpdateSides: Integer;
       FStatusJobs: array[1..2] of IFolderStatusJob;
@@ -773,6 +777,15 @@ type
       FStatusJobHidden, FStatusJobSystem, FStatusJobPending: array[1..2] of Boolean;
       FStatusRevision, FStatusJobRevision: array[1..2] of UInt64;
       FStatusJobTimer: TTimer;
+      FOneDriveRoots: TStringList;
+      FOneDriveTimer: TTimer;
+      FOneDrivePath: array[1..2] of string;
+      FOneDriveWidth: array[1..2] of Integer;
+      FOneDriveRows: array[1..2] of TOneDriveRows;
+      FOneDrivePaintValid: array[1..2] of Boolean;
+      FOneDriveJob: array[1..2] of IOneDriveJob;
+      FOneDriveRevision, FOneDriveJobRevision, FOneDriveLastProbe: array[1..2] of UInt64;
+      FOneDriveTop, FOneDriveCount, FOneDrivePage: array[1..2] of Integer;
       FActiveListSide: Integer;
       FExplorerDropHandles: array[1..2] of HWND;
       FExplorerDropPaths: TStringList;
@@ -790,12 +803,14 @@ type
       FFolderOrder1, FFolderOrder2: TArray<string>;
       FFolderOrderPath1, FFolderOrderPath2: string;
       FDirectorySizes: TDictionary<string, string>;
+      FFormattedSizes: TDictionary<Int64, string>;
       FNavigationAttrs: array[1..2] of TDictionary<string, DWORD>;
       FNavigationAttrPath: array[1..2] of string;
       FNavigationAttrCount: array[1..2] of Integer;
       FNavigationAttrTick: array[1..2] of UInt64;
       FZipMeta: array[1..2] of TDictionary<string, string>;
       FZipMetaPath: array[1..2] of string;
+      FZipMetaFolder, FZipMetaEntry: array[1..2] of string;
       FDirectorySizeGeneration1, FDirectorySizeGeneration2: UInt64;
       FDirectorySizePath1, FDirectorySizePath2: string;
       FBottomCollapsed: Boolean;
@@ -1017,9 +1032,24 @@ type
       function DirectorySizeKey(AList: TLMDShellList; const Caption: string): string;
       procedure RequestDirectorySize(AList: TLMDShellList; var Key: Word);
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
+      function FormattedFileSize(Bytes: Int64): string;
+      function MarkedForDrawing(AList: TLMDShellList; AFolder: TLMDShellFolder;
+        ASide, AIndex: Integer): Boolean;
       function FreePDF64Speicher: UInt64;
       procedure StatusBarAnpassen;
       procedure FitShellListColumns(AList: TLMDShellList);
+      function FolderPaintLocked(ASide: Integer): Boolean;
+      function OneDriveColumnTransition(ASide: Integer): Boolean;
+      function FolderColumnQuietDelay(ASide: Integer): Cardinal;
+      procedure UpdateOneDrivePane(AList: TLMDShellList; ASide: Integer; Header: HWND);
+      procedure ClearOneDriveRows(ASide: Integer);
+      procedure OneDriveTimerTick(Sender: TObject);
+      procedure RedrawOneDriveChanges(AList: TLMDShellList;
+        const OldRows, NewRows: TOneDriveRows);
+      function CaptureOneDriveRows(AList: TLMDShellList; ASide, First, Last: Integer;
+        out Rows: TOneDriveRows): Boolean;
+      function OneDriveRowState(ASide, Index: Integer; const Caption: string): TOneDriveState;
+      procedure DrawOneDriveCell(AList: TLMDShellList; ASide: Integer; var Msg: TMessage);
       procedure RestoreStableInfoColumns(AList: TLMDShellList);
       procedure EnsureListSubclass(AList: TLMDShellList);
       procedure WMFreePDFHelp(var Msg: TMessage); message WM_HELP;
@@ -1422,6 +1452,7 @@ function FreePDF64ListSubclass(hWnd: HWND; uMsg: UINT; wParam: WPARAM;
 var
   Form: TFreePDF64_Form;
   Side, Col: Integer;
+  QuietUntil: UInt64;
   HeaderHandle: Winapi.Windows.HWND;
   NM: PNMHdr;
   ColumnMask: PCardinal;
@@ -1448,6 +1479,11 @@ begin
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
       Form.FShiftArrowMode[Side] := samIdle;
   end;
+  // Nur Nebenarbeiten zurueckstellen, niemals Eingabe oder Neuzeichnung.
+  case uMsg of
+    WM_MOUSEWHEEL, WM_MOUSEHWHEEL, WM_VSCROLL, WM_HSCROLL, WM_KEYDOWN:
+      Form.FListInputUntil[Side] := GetTickCount64 + 120;
+  end;
   // Eine schnelle Eingabe nach dem Loeschen hat Vorrang vor spaeten
   // Shell-Updates; der Timer darf dann den Cursor nicht mehr versetzen.
   if (uMsg = WM_KEYDOWN) or (uMsg = WM_LBUTTONDOWN) or
@@ -1471,15 +1507,20 @@ begin
   begin
     Form.FColumnQuietUntil[Side] := 0;
     Form.FFolderRedrawLocked[Side] := False;
+    Form.ClearOneDriveRows(Side);
   end;
   if (uMsg = WM_SETREDRAW) and (wParam <> 0) and
-     (Form.FColumnQuietUntil[Side] <> 0) then
+     Form.FolderPaintLocked(Side) then
   begin
     Result := 0;
     Exit;
   end;
-  if ((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) and
-     Form.FormLoaded and not Form.FFitColumns and
+  // Bei einem Wechsel mit/ohne Statusspalte auch den ersten nativen
+  // Mengenwechsel sperren, falls LMD ihn vor OnChange sendet.
+  if Form.FormLoaded and not Form.FFitColumns and
+     (((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) or
+      ((uMsg = LVM_SETITEMCOUNT) and not Form.FFolderRedrawLocked[Side] and
+       Form.OneDriveColumnTransition(Side))) and
      not Form.FHeaderTracking[Side] and
      (Form.FParentNavigationList = nil) and
      (Form.FFolderRedrawLocked[Side] or IsWindowVisible(hWnd)) then
@@ -1491,7 +1532,10 @@ begin
       Form.FColumnQuietTimer.Interval := 15;
       Form.FColumnQuietTimer.OnTimer := Form.ColumnQuietTimerTick;
     end;
-    Form.FColumnQuietUntil[Side] := GetTickCount64 + 50; //75;
+    QuietUntil := GetTickCount64 + Form.FolderColumnQuietDelay(Side);
+    // Eine noch laufende laengere Sperre (z.B. Elternnavigation) nie kuerzen.
+    if QuietUntil > Form.FColumnQuietUntil[Side] then
+      Form.FColumnQuietUntil[Side] := QuietUntil;
     Form.FColumnQuietTimer.Enabled := True;
     if not Form.FFolderRedrawLocked[Side] then
     begin
@@ -1502,11 +1546,40 @@ begin
         SendMessage(HeaderHandle, WM_SETREDRAW, 0, 0);
     end;
   end;
-  if (uMsg = WM_PAINT) and (Form.FColumnQuietUntil[Side] <> 0) then
+  if ((uMsg = WM_PAINT) or (uMsg = WM_ERASEBKGND)) and
+     Form.FolderPaintLocked(Side) then
   begin
-    ValidateRect(hWnd, nil);
-    Result := 0;
+    if uMsg = WM_PAINT then
+    begin
+      ValidateRect(hWnd, nil);
+      Result := 0;
+    end
+    else
+      Result := 1; // Hintergrund erst mit der fertigen Liste zeichnen.
     Exit;
+  end;
+
+  // Die reine Statusspalte ist fest und nimmt nicht an LMD-AutoSize teil.
+  if Form.FormLoaded and not Form.FFitColumns and (wParam = 5) then
+  begin
+    if uMsg = LVM_SETCOLUMNWIDTH then
+    begin
+      Result := 1;
+      Exit;
+    end;
+    if ((uMsg = LVM_FIRST + 26) or (uMsg = LVM_FIRST + 96)) and
+       (lParam <> 0) and ((PCardinal(lParam)^ and $0002) <> 0) then
+    begin
+      ColumnWidthPtr := PInteger(NativeUInt(lParam) + 8);
+      OriginalColumnWidth := ColumnWidthPtr^;
+      ColumnWidthPtr^ := Form.FOneDriveWidth[Side];
+      try
+        Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+      finally
+        ColumnWidthPtr^ := OriginalColumnWidth;
+      end;
+      Exit;
+    end;
   end;
 
   // Die native ListView-Nachricht abfangen. SendMessage-Aufrufe der
@@ -1555,6 +1628,14 @@ begin
   if (uMsg = WM_NOTIFY) and (lParam <> 0) then
   begin
     NM := PNMHdr(lParam);
+    if ((NM^.code = HDN_BEGINTRACKA) or (NM^.code = HDN_BEGINTRACKW) or
+        (NM^.code = HDN_DIVIDERDBLCLICKA) or (NM^.code = HDN_DIVIDERDBLCLICKW)) and
+       (NM^.hwndFrom = Winapi.Windows.HWND(SendMessage(hWnd, LVM_GETHEADER, 0, 0))) and
+       (PInteger(NativeUInt(lParam) + SizeOf(TNMHdr))^ = 5) then
+    begin
+      Result := 1;
+      Exit;
+    end;
     HeaderHandle := 0;
     if (NM^.code = HDN_BEGINTRACKA) or (NM^.code = HDN_BEGINTRACKW) or
        (NM^.code = HDN_ENDTRACKA) or (NM^.code = HDN_ENDTRACKW) then
@@ -1570,7 +1651,7 @@ begin
           Form.FStableWidths[Side, Col] :=
             SendMessage(hWnd, LVM_GETCOLUMNWIDTH, Col, 0);
         Form.FHeaderTracking[Side] := False;
-        PostMessage(Form.Handle, WM_APP + 173, 0, 0);
+        PostMessage(Form.Handle, WM_APP + 173, Side, 0);
       end;
       Exit;
     end;
@@ -1604,6 +1685,8 @@ begin
     end;
     Exit;
   end;
+  if (uMsg = LVM_SETITEMCOUNT) or (uMsg = $289E) then
+    Form.ClearOneDriveRows(Side);
   Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
   // LMD kann nach dem Setzen der Anzahl bzw. bei einer spaeten
   // Shell-Aktualisierung (auch ohne Anzahlwechsel) erneut sortieren.
@@ -3007,6 +3090,14 @@ begin
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
   FreeAndNil(FFolderTabLayoutTimer);
+  FreeAndNil(FOneDriveTimer);
+  FreeAndNil(FOneDriveRoots);
+  for I := 1 to 2 do
+  begin
+    FOneDriveJob[I] := nil;
+    FOneDriveRows[I] := nil;
+    FOneDrivePath[I] := '';
+  end;
   FreeAndNil(FStatusJobTimer);
   for I := 1 to 2 do FStatusJobs[I] := nil;
   for I := 0 to 25 do
@@ -3028,6 +3119,7 @@ begin
   FreeAndNil(FColumnQuietTimer);
   DirectorySizeClosing := True;
   FreeAndNil(FDirectorySizes);
+  FreeAndNil(FFormattedSizes);
   for I := 1 to 2 do ClearNavigationAttributes(I);
   FreeAndNil(FZipMeta[1]);
   FreeAndNil(FZipMeta[2]);
@@ -3928,7 +4020,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '18.12.2026';
+  Datum := '19.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -4554,7 +4646,7 @@ begin
     FReturnDisplay[Side] := '';
     FCenterSearchResult[Side] := True;
     FStatusUpdateSides := FStatusUpdateSides or Side;
-    PostMessage(Handle, WM_APP + 173, 0, 0);
+    PostMessage(Handle, WM_APP + 173, Side, 0);
     L.Invalidate;
   finally
     Suche_ItemAnzeigen := False;
@@ -4905,7 +4997,7 @@ var
           Exit;
         // LMD-Sortierung fuer alle Spalten, danach die bekannte Ordner-/Datei-
         // Gruppierung. Keine eigene Sortierung nach Dateimetadaten erfinden.
-        if (SortCol >= 0) and (SortCol < TShellListDragAccess(AList).Columns.Count) then
+        if (SortCol >= 0) and (SortCol <= 4) and (SortCol < TShellListDragAccess(AList).Columns.Count) then
         begin
           AList.SortColumn(SortCol);
           if Ascending then AList.SortDirection := sdAscending
@@ -4986,7 +5078,7 @@ begin
       AList.Invalidate;
     end;
     FColumnQuietUntil[Side] := 0;
-    Perform(WM_APP + 173, 0, 0);
+    Perform(WM_APP + 173, Side, 0);
     if Side = 1 then
     begin
       SB_Left(True);
@@ -6937,19 +7029,24 @@ end;
 // PS/PDF-Dateien anschauen mit Ghostscript oder...
 // ZIP-Pfade nur akzeptieren, wenn das Archiv physisch existiert.
 function SplitZipPath(const P: string; out Archive, Entry: string): Boolean;
-var I: Integer; N: string;
+var I: Integer; N, SearchPath: string;
 begin
   Result := False;
   Archive := ''; Entry := '';
   N := StringReplace(P, '/', '\', [rfReplaceAll]);
-  for I := 1 to Length(N)-4 do
-    if SameText(Copy(N,I,5), '.zip\') and FileExists(Copy(N,1,I+3)) then
+  SearchPath := LowerCase(N);
+  I := Pos('.zip\', SearchPath);
+  while I > 0 do
+  begin
+    if FileExists(Copy(N,1,I+3)) then
     begin
       Archive := Copy(N,1,I+3);
       Entry := Copy(N,I+5,MaxInt);
       Result := Entry <> '';
       Exit;
     end;
+    I := PosEx('.zip\', SearchPath, I+1);
+  end;
 end;
 
 function ZipFolder(AList: TLMDShellList): Boolean;
@@ -10323,6 +10420,17 @@ begin
     Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0)) + ' TB';
 end;
 
+function TFreePDF64_Form.FormattedFileSize(Bytes: Int64): string;
+begin
+  if not Assigned(FFormattedSizes) then
+    FFormattedSizes := TDictionary<Int64, string>.Create;
+  if FFormattedSizes.TryGetValue(Bytes, Result) then Exit;
+  Result := DirectorySizeText(Bytes);
+  // Begrenzter Cache: Schluessel ist der aktuelle Bytewert, nicht der Pfad.
+  if FFormattedSizes.Count >= 8192 then FFormattedSizes.Clear;
+  FFormattedSizes.AddOrSetValue(Bytes, Result);
+end;
+
 procedure TFreePDF64_Form.ResetDirectorySizes(AList: TLMDShellList;
   AFolder: TLMDShellFolder; var APath: string; var AGeneration: UInt64);
 var
@@ -10450,6 +10558,8 @@ begin
   if not SplitZipPath(P, A, E) then
     if SameText(ExtractFileExt(P), '.zip') and FileExists(P) then A := P
     else A := '';
+  FZipMetaFolder[Side] := P;
+  FZipMetaEntry[Side] := E;
   if SameText(FZipMetaPath[Side], A) then Exit;
   FZipMetaPath[Side] := A;
   FreeAndNil(FZipMeta[Side]);
@@ -10493,6 +10603,7 @@ var
   Bytes: Int64;
   SizeText, ArchivePath, P, A, E, Prefix: string;
   Folder: TLMDShellFolder;
+  Item: TListItem;
   FileData: WIN32_FILE_ATTRIBUTE_DATA;
   R: TRect;
   Selected: Boolean;
@@ -10509,7 +10620,8 @@ begin
   // Nur die Groessenspalte (erste Unterspalte) zeichnen.
   if (Msg.Msg <> CN_NOTIFY) and (Msg.Msg <> WM_NOTIFY) then Exit;
   if Msg.LParam = 0 then Exit;
-  if PNMHDR(Msg.LParam)^.code <> NM_CUSTOMDRAW then Exit;
+  if (PNMHDR(Msg.LParam)^.code <> NM_CUSTOMDRAW) or
+     (PNMHDR(Msg.LParam)^.hwndFrom <> AList.Handle) then Exit;
   CD := PNMLVCustomDraw(Msg.LParam);
   if CD^.nmcd.dwDrawStage <> (CDDS_ITEMPREPAINT or CDDS_SUBITEM) then Exit;
   Sub := CD^.iSubItem;
@@ -10520,42 +10632,48 @@ begin
   if AList = LMDShellList1 then
   begin Side := 1; Folder := LMDShellFolder1; end
   else begin Side := 2; Folder := LMDShellFolder2; end;
+  if (Sub = 3) and (not Assigned(FZipMeta[Side]) or (FZipMetaPath[Side] = '')) then Exit;
   P := '';
   if Assigned(FZipMeta[Side]) and (FZipMetaPath[Side] <> '') then
     if Assigned(Folder.ActiveFolder) then
       P := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
   if Assigned(FZipMeta[Side]) and (FZipMetaPath[Side] <> '') and
      (SameText(P, FZipMetaPath[Side]) or
+      SameText(P, FZipMetaFolder[Side]) or
       (SplitZipPath(P, A, E) and SameText(A, FZipMetaPath[Side]))) then
   begin
-    if SameText(P, FZipMetaPath[Side]) then E := '';
+    if SameText(P, FZipMetaPath[Side]) then E := ''
+    else if SameText(P, FZipMetaFolder[Side]) then E := FZipMetaEntry[Side];
     if E <> '' then E := IncludeTrailingPathDelimiter(E);
     if Sub = 1 then Prefix := 'S|' else Prefix := 'D|';
-    if not FZipMeta[Side].TryGetValue(Prefix + E + AList.Items[ItemIndex].Caption, SizeText) then Exit;
+    Item := AList.Items[ItemIndex];
+    if not FZipMeta[Side].TryGetValue(Prefix + E + Item.Caption, SizeText) then Exit;
   end
   else
   begin
   if Sub <> 1 then Exit;
+  // Virtuellen ListItem nur einmal pro tatsaechlich gezeichneter Zelle holen.
+  Item := AList.Items[ItemIndex];
   if not Assigned(FDirectorySizes) or (FDirectorySizes.Count = 0) or
      not FDirectorySizes.TryGetValue(DirectorySizeKey(AList,
-       AList.Items[ItemIndex].Caption), SizeText) then
+       Item.Caption), SizeText) then
   begin
-    if AList.Items[ItemIndex].SubItems.Count = 0 then Exit;
-    if not TryStrToInt64(Trim(AList.Items[ItemIndex].SubItems[0]), Bytes) then
+    if Item.SubItems.Count = 0 then Exit;
+    if not TryStrToInt64(Trim(Item.SubItems[0]), Bytes) then
     begin
       // ZIP-Archive sind Shell-Ordner, auf dem Datentraeger aber Dateien.
-      if not SameText(ExtractFileExt(AList.Items[ItemIndex].Caption), '.zip') then Exit;
+      if not SameText(ExtractFileExt(Item.Caption), '.zip') then Exit;
       if AList = LMDShellList1 then Folder := LMDShellFolder1
       else Folder := LMDShellFolder2;
       if not Assigned(Folder.ActiveFolder) then Exit;
       ArchivePath := IncludeTrailingPathDelimiter(Folder.ActiveFolder.PathName) +
-        AList.Items[ItemIndex].Caption;
+        Item.Caption;
       if not GetFileAttributesEx(PChar(ArchivePath), GetFileExInfoStandard, @FileData) then Exit;
       if (FileData.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then Exit;
       Bytes := (Int64(FileData.nFileSizeHigh) shl 32) or FileData.nFileSizeLow;
     end;
     if Bytes < 0 then Exit;
-    SizeText := DirectorySizeText(Bytes);
+    SizeText := FormattedFileSize(Bytes);
   end;
 
   end;
@@ -10605,8 +10723,8 @@ begin
     end;
     FillRect(CD^.nmcd.hdc, R, Brush);
   end;
-  if Assigned(FMarkedPaths[Side]) and
-     FMarkedPaths[Side].ContainsKey(MarkedItemKey(Folder, AList, ItemIndex)) then
+  if Msg.Msg <> CN_NOTIFY then FMarkedDrawKnown[Side] := False;
+  if MarkedForDrawing(AList, Folder, Side, ItemIndex) then
     SetTextColor(CD^.nmcd.hdc, RGB(255, 0, 0));
   // Die vom nativen ListView gezeichneten oberen/unteren Linien
   // in der Groessenspalte fortsetzen, statt eigene Rahmen zu erfinden.
@@ -12449,6 +12567,7 @@ begin
     CountMsg := Default(TMessage);
     ParentBeforeCount(AList, AFolder, CountMsg, True, @OrderChanged);
     if not OrderChanged then Exit;
+    if AList = LMDShellList1 then ClearOneDriveRows(1) else ClearOneDriveRows(2);
     // Zustandsbits ohne Abruf aller virtuellen ListItems entfernen.
     State := Default(TLVItem);
     State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
@@ -12583,6 +12702,7 @@ begin
      (Msg.LParam = 0) then Exit;
   if (PNMHdr(Msg.LParam)^.code <> LVN_COLUMNCLICK) or
      (PNMHdr(Msg.LParam)^.hwndFrom <> AList.Handle) then Exit;
+  ClearOneDriveRows(ASide);
   if not Assigned(AFolder.ActiveFolder) then Exit;
   IsZip := ZipFolder(AList);
   FolderPath := AFolder.ActiveFolder.PathName;
@@ -12705,6 +12825,29 @@ begin
     Msg.Result := 0;
     Exit;
   end;
+  // Perform umgeht das native Subclassing. Auch hier darf LMD die
+  // Zeichensperre nicht vor dem gemeinsamen Spaltenlayout aufheben.
+  if ((Msg.Msg = WM_SETREDRAW) or (Msg.Msg = WM_PAINT) or
+      (Msg.Msg = WM_ERASEBKGND)) and FolderPaintLocked(1) then
+    case Msg.Msg of
+      WM_SETREDRAW:
+        if Msg.WParam <> 0 then
+        begin
+          Msg.Result := 0;
+          Exit;
+        end;
+      WM_PAINT:
+        begin
+          if LMDShellList1.HandleAllocated then ValidateRect(LMDShellList1.Handle, nil);
+          Msg.Result := 0;
+          Exit;
+        end;
+      WM_ERASEBKGND:
+        begin
+          Msg.Result := 1;
+          Exit;
+        end;
+    end;
   if BlockRootBackspace(LMDShellList1, LMDShellFolder1, Msg.Msg, Msg.WParam) then
   begin
     Msg.Result := 0;
@@ -12719,6 +12862,15 @@ begin
             PNMListView(Msg.LParam)^.uNewState) and LVIS_SELECTED) <> 0))) then
       FNormalParentPending[1] := PostMessage(Handle, WM_APP + 199, 1, 0);
   EnsureListSubclass(LMDShellList1);
+  // Die Statusspalte dient nur der Anzeige.
+  if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) and
+     (PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK) and
+     (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList1.Handle) and
+     (PNMListView(Msg.LParam)^.iSubItem = 5) then
+  begin
+    Msg.Result := 0;
+    Exit;
+  end;
   // Den Cache vor dem Zeichnen gruppieren, nicht im Spaltenereignis.
   if (Msg.Msg = WM_PAINT) and FFolderSortPending1 and not FParentBusy and
      not FNormalSortBusy[1] then
@@ -12834,10 +12986,10 @@ begin
       FStableWidths[1, I] := SendMessage(LMDShellList1.Handle,
         LVM_GETCOLUMNWIDTH, I, 0);
     FHeaderTracking[1] := False;
-    PostMessage(Handle, WM_APP + 173, 0, 0);
+    PostMessage(Handle, WM_APP + 173, 1, 0);
   end;
   if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
-    PostMessage(Handle, WM_APP + 173, 0, 0);
+    PostMessage(Handle, WM_APP + 173, 1, 0);
   if (Msg.Msg = LVM_SETITEMCOUNT) or (Msg.Msg = $289E) then
     QueueNormalParentOrder(1);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
@@ -12846,6 +12998,7 @@ begin
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
   ApplyMarkedItemDraw(LMDShellList1, LMDShellFolder1, 1, Msg);
   DrawSizeCell(LMDShellList1, Msg);
+  DrawOneDriveCell(LMDShellList1, 1, Msg);
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then
     if (PNMHdr(Msg.LParam)^.code = NM_CUSTOMDRAW) and
        (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList1.Handle) then
@@ -12867,6 +13020,29 @@ begin
     Msg.Result := 0;
     Exit;
   end;
+  // Perform umgeht das native Subclassing. Auch hier darf LMD die
+  // Zeichensperre nicht vor dem gemeinsamen Spaltenlayout aufheben.
+  if ((Msg.Msg = WM_SETREDRAW) or (Msg.Msg = WM_PAINT) or
+      (Msg.Msg = WM_ERASEBKGND)) and FolderPaintLocked(2) then
+    case Msg.Msg of
+      WM_SETREDRAW:
+        if Msg.WParam <> 0 then
+        begin
+          Msg.Result := 0;
+          Exit;
+        end;
+      WM_PAINT:
+        begin
+          if LMDShellList2.HandleAllocated then ValidateRect(LMDShellList2.Handle, nil);
+          Msg.Result := 0;
+          Exit;
+        end;
+      WM_ERASEBKGND:
+        begin
+          Msg.Result := 1;
+          Exit;
+        end;
+    end;
   if BlockRootBackspace(LMDShellList2, LMDShellFolder2, Msg.Msg, Msg.WParam) then
   begin
     Msg.Result := 0;
@@ -12881,6 +13057,15 @@ begin
             PNMListView(Msg.LParam)^.uNewState) and LVIS_SELECTED) <> 0))) then
       FNormalParentPending[2] := PostMessage(Handle, WM_APP + 199, 2, 0);
   EnsureListSubclass(LMDShellList2);
+  // Die Statusspalte dient nur der Anzeige.
+  if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) and
+     (PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK) and
+     (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList2.Handle) and
+     (PNMListView(Msg.LParam)^.iSubItem = 5) then
+  begin
+    Msg.Result := 0;
+    Exit;
+  end;
   // Den Cache vor dem Zeichnen gruppieren, nicht im Spaltenereignis.
   if (Msg.Msg = WM_PAINT) and FFolderSortPending2 and not FParentBusy and
      not FNormalSortBusy[2] then
@@ -12996,10 +13181,10 @@ begin
       FStableWidths[2, I] := SendMessage(LMDShellList2.Handle,
         LVM_GETCOLUMNWIDTH, I, 0);
     FHeaderTracking[2] := False;
-    PostMessage(Handle, WM_APP + 173, 0, 0);
+    PostMessage(Handle, WM_APP + 173, 2, 0);
   end;
   if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
-    PostMessage(Handle, WM_APP + 173, 0, 0);
+    PostMessage(Handle, WM_APP + 173, 2, 0);
   if (Msg.Msg = LVM_SETITEMCOUNT) or (Msg.Msg = $289E) then
     QueueNormalParentOrder(2);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
@@ -13008,6 +13193,7 @@ begin
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
   ApplyMarkedItemDraw(LMDShellList2, LMDShellFolder2, 2, Msg);
   DrawSizeCell(LMDShellList2, Msg);
+  DrawOneDriveCell(LMDShellList2, 2, Msg);
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then
     if (PNMHdr(Msg.LParam)^.code = NM_CUSTOMDRAW) and
        (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList2.Handle) then
@@ -13024,6 +13210,9 @@ var
   ParentGuid: TGUID;
   PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
 begin
+  FOneDriveRoots := TStringList.Create;
+  FOneDriveRoots.CaseSensitive := False;
+  ReadOneDriveRoots(FOneDriveRoots);
   InitFavoritePopups;
   Anleitung1.Caption := 'Funktionsübersicht';
   FreePDFHowTo1.ShortCut := 0;
@@ -13281,6 +13470,10 @@ begin
       $F64002, NativeUInt(Self));
     FPSetListWindowTheme(LMDShellList2.Handle, PWideChar(#0), PWideChar(#0));
   end;
+  if LMDShellList1.HandleAllocated then
+    SendMessage(LMDShellList1.Handle, LVM_SETCOLUMNWIDTH, 5, 0);
+  if LMDShellList2.HandleAllocated then
+    SendMessage(LMDShellList2.Handle, LVM_SETCOLUMNWIDTH, 5, 0);
   CreateGUID(ParentGuid);
   FParentDummy := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) +
     'FreePDF64_Navigation_' + GUIDToString(ParentGuid);
@@ -15777,7 +15970,7 @@ begin
   try
     SortCol := StrToIntDef(S[2], 0);
     Ascending := S[3] = '1';
-    if (SortCol >= 0) and (SortCol < TShellListDragAccess(L).Columns.Count) then
+    if (SortCol >= 0) and (SortCol <= 4) and (SortCol < TShellListDragAccess(L).Columns.Count) then
     begin
       if Side = 1 then
       begin
@@ -17294,6 +17487,7 @@ var
   Root: string;
 begin
   if csDestroying in ComponentState then Exit;
+  if (GetTickCount64 < FListInputUntil[1]) or (GetTickCount64 < FListInputUntil[2]) then Exit;
   if FDriveMenuActive or FZipPilotActive or FFolderTabBusy or FPaneTabFocusSwitch or
      (FNavigationVisualHold <> 0) or FFolderChangeActive1 or FFolderChangeActive2 or
      FFolderRedrawLocked[1] or FFolderRedrawLocked[2] or Assigned(FParentNavigationList) or
@@ -17527,6 +17721,8 @@ begin
       FSortAscending2 := True;
       FSortColumn     := ReadInteger('Start', 'Sort ColumnL', FSortColumn);
       FSortColumn2    := ReadInteger('Start', 'Sort ColumnR', FSortColumn2);
+      if not (FSortColumn in [0..4]) then FSortColumn := 0;
+      if not (FSortColumn2 in [0..4]) then FSortColumn2 := 0;
       FSortAscending  := ReadBool('Start', 'SortDir ColumnL', FSortAscending);
       FSortAscending2 := ReadBool('Start', 'SortDir ColumnR', FSortAscending2);
 
@@ -17978,10 +18174,12 @@ var
   s: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache: Boolean;
+  RedrawLocked, UseCache, OneDriveRepaint: Boolean;
 begin
 
+  OneDriveRepaint := FOneDriveWidth[1] > 0;
   FFolderChangeActive1 := True;
+  ClearOneDriveRows(1);
   EnsureListSubclass(LMDShellList1);
   HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
   RedrawLocked := FParentNavigationList <> LMDShellList1;
@@ -18137,13 +18335,15 @@ begin
     FDirectoryNavigation1 := False;
     // Freigabe erst nach Rueckkehr aus der LMD-Navigation.
     if FFolderRedrawLocked[1] and FormLoaded and
-      PostMessage(Handle, WM_APP + 173, 0, 0) then
+      PostMessage(Handle, WM_APP + 173, 1, 0) then
     begin
       // Die Layout-Nachricht uebernimmt die abschliessende Neuzeichnung.
     end
     else
     begin
       try
+        // Fallback ohne Layout-Nachricht: die Sperre synchron abschliessen.
+        if FFolderRedrawLocked[1] then FColumnQuietUntil[1] := 0;
         RestoreStableInfoColumns(LMDShellList1);
         FitShellListColumns(LMDShellList1);
       finally
@@ -18154,8 +18354,12 @@ begin
           if HeaderHandle <> 0 then
             SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
           SendMessage(LMDShellList1.Handle, WM_SETREDRAW, 1, 0);
-          RedrawWindow(LMDShellList1.Handle, nil, 0,
-            RDW_INVALIDATE or RDW_ALLCHILDREN);
+          if OneDriveRepaint or (FOneDriveWidth[1] > 0) then
+            RedrawWindow(LMDShellList1.Handle, nil, 0,
+              RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_ALLCHILDREN)
+          else
+            RedrawWindow(LMDShellList1.Handle, nil, 0,
+              RDW_INVALIDATE or RDW_ALLCHILDREN);
         end;
         if ((FStatusUpdateSides and 1) <> 0) and not FStatusUpdatePending then
           FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
@@ -18172,10 +18376,12 @@ var
   s, fileName: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache: Boolean;
+  RedrawLocked, UseCache, OneDriveRepaint: Boolean;
 begin
 
+  OneDriveRepaint := FOneDriveWidth[2] > 0;
   FFolderChangeActive2 := True;
+  ClearOneDriveRows(2);
   EnsureListSubclass(LMDShellList2);
   HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
   RedrawLocked := FParentNavigationList <> LMDShellList2;
@@ -18332,13 +18538,15 @@ begin
       PostMessage(Handle, WM_APP + 197, 2, 0);
     // Freigabe erst nach Rueckkehr aus der LMD-Navigation.
     if FFolderRedrawLocked[2] and FormLoaded and
-      PostMessage(Handle, WM_APP + 173, 0, 0) then
+      PostMessage(Handle, WM_APP + 173, 2, 0) then
     begin
       // Die Layout-Nachricht uebernimmt die abschliessende Neuzeichnung.
     end
     else
     begin
       try
+        // Fallback ohne Layout-Nachricht: die Sperre synchron abschliessen.
+        if FFolderRedrawLocked[2] then FColumnQuietUntil[2] := 0;
         RestoreStableInfoColumns(LMDShellList2);
         FitShellListColumns(LMDShellList2);
       finally
@@ -18349,8 +18557,12 @@ begin
           if HeaderHandle <> 0 then
             SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
           SendMessage(LMDShellList2.Handle, WM_SETREDRAW, 1, 0);
-          RedrawWindow(LMDShellList2.Handle, nil, 0,
-            RDW_INVALIDATE or RDW_ALLCHILDREN);
+          if OneDriveRepaint or (FOneDriveWidth[2] > 0) then
+            RedrawWindow(LMDShellList2.Handle, nil, 0,
+              RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_ALLCHILDREN)
+          else
+            RedrawWindow(LMDShellList2.Handle, nil, 0,
+              RDW_INVALIDATE or RDW_ALLCHILDREN);
         end;
         if ((FStatusUpdateSides and 2) <> 0) and not FStatusUpdatePending then
           FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
@@ -18780,14 +18992,12 @@ procedure TFreePDF64_Form.LMDShellList1InfoTip(Sender: TObject; Item: TListItem;
   var InfoTip: string);
 begin
   InfoTip := '';
-
 end;
 
 procedure TFreePDF64_Form.LMDShellList2InfoTip(Sender: TObject; Item: TListItem;
   var InfoTip: string);
 begin
   InfoTip := '';
-
 end;
 
 procedure TFreePDF64_Form.WMSelectionCaption(var Msg: TMessage);
@@ -19004,41 +19214,47 @@ begin
     FMarkedPaths[ASide].Add(Key, 0)
   else
     FMarkedPaths[ASide].Remove(Key);
+  FMarkedDrawKnown[ASide] := False;
   SendMessage(AList.Handle, LVM_REDRAWITEMS, AIndex, AIndex);
-  AList.Invalidate;
 end;
 
 procedure TFreePDF64_Form.MarkAllItems(AList: TLMDShellList;
   AFolder: TLMDShellFolder; ASide: Integer);
 var
   I: Integer;
-  Key: string;
+  Prefix, Caption: string;
 begin
-  if (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) then Exit;
+  if (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) or
+     not Assigned(AFolder) or not Assigned(AFolder.ActiveFolder) then Exit;
+  Prefix := IncludeTrailingPathDelimiter(ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName));
   for I := 0 to AList.Items.Count - 1 do
   begin
-    Key := MarkedItemKey(AFolder, AList, I);
-    if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+    Caption := AList.Items[I].Caption;
+    if (Caption <> '') and (Caption <> '..') then
+      FMarkedPaths[ASide].AddOrSetValue(LowerCase(Prefix + Caption), 0);
   end;
+  FMarkedDrawKnown[ASide] := False;
   AList.Invalidate;
 end;
 
 procedure TFreePDF64_Form.ClearMarkedItems(AList: TLMDShellList; ASide: Integer);
 var
   State: TLVItem;
+  HadMarks: Boolean;
 begin
   if (ASide < 1) or (ASide > 2) or not Assigned(AList) then Exit;
 
   FShiftArrowMode[ASide] := samIdle;
+  HadMarks := Assigned(FMarkedPaths[ASide]) and (FMarkedPaths[ASide].Count > 0);
+  FMarkedDrawKnown[ASide] := False;
   // Interne rote Markierungen und den nativen ListView-Auswahlzustand
   // gemeinsam entfernen. LVIS_FOCUSED bleibt bewusst unangetastet,
   // damit Cursorposition und Tastaturfokus erhalten bleiben.
   Inc(FRefreshDepth);
   try
-    if Assigned(FMarkedPaths[ASide]) then
-      FMarkedPaths[ASide].Clear;
+    if HadMarks then FMarkedPaths[ASide].Clear;
 
-    if AList.HandleAllocated then
+    if AList.HandleAllocated and (SendMessage(AList.Handle, LVM_GETSELECTEDCOUNT, 0, 0) > 0) then
     begin
       State := Default(TLVItem);
       State.stateMask := LVIS_SELECTED;
@@ -19049,7 +19265,9 @@ begin
     Dec(FRefreshDepth);
   end;
 
-  AList.Invalidate;
+  // Der native Auswahlwechsel invalidiert seine Zeilen selbst. Nur das
+  // Entfernen roter, eigener Markierungen benoetigt alle sichtbaren Zeilen.
+  if HadMarks then AList.Invalidate;
 end;
 
 procedure TFreePDF64_Form.ApplyMarkedSelection(AList: TLMDShellList;
@@ -19174,12 +19392,26 @@ begin
   end;
 end;
 
+function TFreePDF64_Form.MarkedForDrawing(AList: TLMDShellList;
+  AFolder: TLMDShellFolder; ASide, AIndex: Integer): Boolean;
+var Key: string;
+begin
+  Result := False;
+  if not Assigned(FMarkedPaths[ASide]) or (FMarkedPaths[ASide].Count = 0) then Exit;
+  if FMarkedDrawKnown[ASide] and (FMarkedDrawIndex[ASide] = AIndex) then
+    Exit(FMarkedDrawValue[ASide]);
+  Key := MarkedItemKey(AFolder, AList, AIndex);
+  Result := (Key <> '') and FMarkedPaths[ASide].ContainsKey(Key);
+  FMarkedDrawKnown[ASide] := True;
+  FMarkedDrawIndex[ASide] := AIndex;
+  FMarkedDrawValue[ASide] := Result;
+end;
+
 procedure TFreePDF64_Form.ApplyMarkedItemDraw(AList: TLMDShellList;
   AFolder: TLMDShellFolder; ASide: Integer; var Msg: TMessage);
 var
   DrawInfo: PNMLVCustomDraw;
   ItemIndex: Integer;
-  Key: string;
 begin
   if (Msg.Msg <> CN_NOTIFY) or (Msg.LParam = 0) or
      (ASide < 1) or (ASide > 2) or not Assigned(FMarkedPaths[ASide]) then Exit;
@@ -19188,14 +19420,15 @@ begin
   DrawInfo := PNMLVCustomDraw(Msg.LParam);
   if DrawInfo^.nmcd.dwDrawStage = CDDS_PREPAINT then
   begin
+    FMarkedDrawKnown[ASide] := False;
     Msg.Result := CDRF_NOTIFYITEMDRAW;
     Exit;
   end;
   if DrawInfo^.nmcd.dwDrawStage = CDDS_ITEMPREPAINT then
   begin
+    FMarkedDrawKnown[ASide] := False;
     ItemIndex := Integer(DrawInfo^.nmcd.dwItemSpec);
-    Key := MarkedItemKey(AFolder, AList, ItemIndex);
-    if (Key <> '') and FMarkedPaths[ASide].ContainsKey(Key) then
+    if MarkedForDrawing(AList, AFolder, ASide, ItemIndex) then
     begin
       DrawInfo^.clrText := RGB(255, 0, 0);
       Msg.Result := CDRF_NEWFONT or CDRF_NOTIFYSUBITEMDRAW;
@@ -19205,8 +19438,7 @@ begin
   if DrawInfo^.nmcd.dwDrawStage = (CDDS_ITEMPREPAINT or CDDS_SUBITEM) then
   begin
     ItemIndex := Integer(DrawInfo^.nmcd.dwItemSpec);
-    Key := MarkedItemKey(AFolder, AList, ItemIndex);
-    if (Key <> '') and FMarkedPaths[ASide].ContainsKey(Key) then
+    if MarkedForDrawing(AList, AFolder, ASide, ItemIndex) then
     begin
       DrawInfo^.clrText := RGB(255, 0, 0);
       Msg.Result := CDRF_NEWFONT;
@@ -19407,7 +19639,12 @@ begin
             if (FMarkedPaths[ASide].Count = 0) and (FocusIndex <> HitIndex) then
             begin
               Key := MarkedItemKey(Folder, AList, FocusIndex);
-              if Key <> '' then FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+              if Key <> '' then
+              begin
+                FMarkedPaths[ASide].AddOrSetValue(Key, 0);
+                FMarkedDrawKnown[ASide] := False;
+                SendMessage(AList.Handle, LVM_REDRAWITEMS, FocusIndex, FocusIndex);
+              end;
             end;
             ToggleMarkedItem(AList, Folder, ASide, HitIndex);
             AList.Update;
@@ -21274,8 +21511,10 @@ begin
     if DirectorySizeClosing or not Assigned(FDirectorySizes) then Exit;
     if not FDirectorySizes.ContainsKey(UpdateData.CacheKey) then Exit;
     FDirectorySizes.AddOrSetValue(UpdateData.CacheKey, UpdateData.Display);
-    LMDShellList1.Invalidate;
-    LMDShellList2.Invalidate;
+    if StartsText(LMDShellList1.Name + '|', UpdateData.CacheKey) then
+      LMDShellList1.Invalidate
+    else if StartsText(LMDShellList2.Name + '|', UpdateData.CacheKey) then
+      LMDShellList2.Invalidate;
   finally
     UpdateData.Free;
   end;
@@ -21496,20 +21735,20 @@ end;
 
 procedure TFreePDF64_Form.ColumnQuietTimerTick(Sender: TObject);
 var
-  I: Integer;
-  Ready: Boolean;
+  I, ReadySides: Integer;
+  NowTick: UInt64;
 begin
-  Ready := False;
+  ReadySides := 0;
   if FFolderChangeActive1 or FFolderChangeActive2 then Exit;
+  NowTick := GetTickCount64;
   for I := 1 to 2 do
-    if (FColumnQuietUntil[I] <> 0) and
-       (GetTickCount64 >= FColumnQuietUntil[I]) then
+    if (FColumnQuietUntil[I] <> 0) and (NowTick >= FColumnQuietUntil[I]) then
     begin
       FColumnQuietUntil[I] := 0;
-      Ready := True;
+      ReadySides := ReadySides or I;
     end;
-  if Ready then
-    Perform(WM_APP + 173, 0, 0);
+  if ReadySides <> 0 then
+    Perform(WM_APP + 173, ReadySides, 0);
   FColumnQuietTimer.Enabled := (FColumnQuietUntil[1] <> 0) or
     (FColumnQuietUntil[2] <> 0);
 end;
@@ -21518,24 +21757,37 @@ procedure TFreePDF64_Form.WMFitShellListColumns(var Msg: TMessage);
 var
 
   Pending: TMsg;
-  I, TargetWidth: Integer;
+  I, TargetWidth, Sides: Integer;
   AList: TLMDShellList;
   HeaderHandle: HWND;
+  OneDriveRepaint: array[1..2] of Boolean;
+  function LayoutSides(AValue: WPARAM): Integer;
+  begin
+    Result := Integer(AValue and 3);
+    if Result = 0 then Result := 3;
+  end;
 begin
-
-  // Layoutanpassungen waehrend eines Verzeichniswechsels zurueckstellen.
-  // ProcessMessages darf keine Zwischenbreiten sichtbar anwenden.
-  if FFolderChangeActive1 or FFolderChangeActive2 then
-    Exit;
-
-  // Viele Resize-Ereignisse zu einer einzigen Anpassung zusammenfassen.
+  // 0 = globales Layout, 1/2 = nur die betroffene Seite. Anforderungen
+  // auch dann merken, wenn eine Navigation die Verarbeitung unterbricht.
+  FColumnLayoutPendingSides := FColumnLayoutPendingSides or LayoutSides(Msg.WParam);
+  if FFolderChangeActive1 or FFolderChangeActive2 then Exit;
   while PeekMessage(Pending, Handle, WM_APP + 173, WM_APP + 173, PM_REMOVE) do
-    ;
+    FColumnLayoutPendingSides := FColumnLayoutPendingSides or LayoutSides(Pending.wParam);
   // Im minimierten Fenster keine normalen Layoutläufe. Bereits gesperrte
   // Dateilisten müssen ihren Abschluss-/Freigabepfad weiterhin durchlaufen.
   if IsIconic(Handle) and not FFolderRedrawLocked[1] and
      not FFolderRedrawLocked[2] and not Assigned(FParentNavigationList) then Exit;
+  Sides := FColumnLayoutPendingSides;
+  FColumnLayoutPendingSides := 0;
+  for I := 1 to 2 do
+  begin
+    OneDriveRepaint[I] := FOneDriveWidth[I] > 0;
+    if FFolderRedrawLocked[I] or FParentOrderPending[I] or (FReturnChild[I] <> '') then
+      Sides := Sides or I;
+  end;
   AList := FParentNavigationList;
+  if Assigned(AList) then
+    if AList = LMDShellList1 then Sides := Sides or 1 else Sides := Sides or 2;
   try
   if not FormLoaded then
     Exit;
@@ -21546,7 +21798,11 @@ begin
       TargetWidth := (PanelL.Width + Panel_Right.Width + PanelR.Width) div 2
     else
       TargetWidth := (PanelL.Width + PanelR.Width) div 2;
-    if PanelR.Width <> TargetWidth then PanelR.Width := TargetWidth;
+    if PanelR.Width <> TargetWidth then
+    begin
+      PanelR.Width := TargetWidth;
+      Sides := 3; // Ausrichtung veraendert beide Fenster.
+    end;
   end;
   if Assigned(AList) and AList.HandleAllocated then
     for I := 1 to 4 do
@@ -21556,7 +21812,9 @@ begin
       if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FParentColumnWidths[I] then
         SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I, FParentColumnWidths[I]);
     end;
-  if FColumnQuietUntil[1] = 0 then
+  if ((Sides and 1) <> 0) and (FColumnQuietUntil[1] <> 0) then
+    FColumnLayoutPendingSides := FColumnLayoutPendingSides or 1;
+  if ((Sides and 1) <> 0) and (FColumnQuietUntil[1] = 0) then
   begin
     if FFolderRedrawLocked[1] then RestoreStableInfoColumns(LMDShellList1);
     FitShellListColumns(LMDShellList1);
@@ -21569,7 +21827,9 @@ begin
       CheckNormalParentOrder(1);
     if FParentNavigationList = nil then RestoreReturnFolder(1);
   end;
-  if FColumnQuietUntil[2] = 0 then
+  if ((Sides and 2) <> 0) and (FColumnQuietUntil[2] <> 0) then
+    FColumnLayoutPendingSides := FColumnLayoutPendingSides or 2;
+  if ((Sides and 2) <> 0) and (FColumnQuietUntil[2] = 0) then
   begin
     if FFolderRedrawLocked[2] then RestoreStableInfoColumns(LMDShellList2);
     FitShellListColumns(LMDShellList2);
@@ -21584,7 +21844,7 @@ begin
   end;
   finally
     for I := 1 to 2 do
-      if FFolderRedrawLocked[I] and (FColumnQuietUntil[I] = 0) then
+      if ((Sides and I) <> 0) and FFolderRedrawLocked[I] and (FColumnQuietUntil[I] = 0) then
       begin
         FFolderRedrawLocked[I] := False;
         if I = 1 then AList := LMDShellList1 else AList := LMDShellList2;
@@ -21594,8 +21854,11 @@ begin
           if HeaderHandle <> 0 then
             SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
           SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
-          RedrawWindow(AList.Handle, nil, 0,
-            RDW_INVALIDATE or RDW_ALLCHILDREN);
+          if OneDriveRepaint[I] or (FOneDriveWidth[I] > 0) then
+            RedrawWindow(AList.Handle, nil, 0,
+              RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_ALLCHILDREN)
+          else
+            RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
         end;
       end;
     AList := FParentNavigationList;
@@ -21608,7 +21871,12 @@ begin
         if HeaderHandle <> 0 then
           SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
         SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
-        RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+        if AList = LMDShellList1 then I := 1 else I := 2;
+        if OneDriveRepaint[I] or (FOneDriveWidth[I] > 0) then
+          RedrawWindow(AList.Handle, nil, 0,
+            RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_ALLCHILDREN)
+        else
+          RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
       end;
     end;
     if not FStatusUpdatePending and
@@ -21653,11 +21921,394 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.ClearOneDriveRows(ASide: Integer);
+begin
+  FOneDrivePaintValid[ASide] := False;
+  if FOneDrivePath[ASide] = '' then Exit;
+  Inc(FOneDriveRevision[ASide]);
+  FOneDriveRows[ASide] := nil;
+  FOneDriveLastProbe[ASide] := 0;
+end;
+
+function TFreePDF64_Form.FolderPaintLocked(ASide: Integer): Boolean;
+begin
+  Result := FFolderRedrawLocked[ASide] or (FColumnQuietUntil[ASide] <> 0) or
+    (Assigned(FParentNavigationList) and
+     (((ASide = 1) and (FParentNavigationList = LMDShellList1)) or
+      ((ASide = 2) and (FParentNavigationList = LMDShellList2))));
+end;
+
+function TFreePDF64_Form.OneDriveColumnTransition(ASide: Integer): Boolean;
+var
+  Folder: TLMDShellFolder;
+begin
+  Result := False;
+  if not Assigned(FOneDriveRoots) or (FOneDriveRoots.Count = 0) or
+     Assigned(FZipViews[ASide]) then Exit;
+  if ASide = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  // Nur den bekannten Verzeichnispfad vergleichen, keine Datei- oder
+  // Cloud-Attribute ermitteln. Die endgueltige Breite bestimmt weiterhin Fit.
+  Result := (FOneDriveWidth[ASide] > 0) <>
+    InOneDriveRoot(Folder.ActiveFolder.PathName, FOneDriveRoots);
+end;
+
+function TFreePDF64_Form.FolderColumnQuietDelay(ASide: Integer): Cardinal;
+var
+  Folder: TLMDShellFolder;
+  Path: string;
+begin
+  Result := 50;
+  if Assigned(FZipViews[ASide]) or (FOneDriveWidth[ASide] > 0) then Exit;
+  if ASide = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  Path := Folder.ActiveFolder.PathName;
+  // Nur normale Pfade auf lokalen, festen Laufwerken beschleunigen.
+  // Keine Verzeichnis- oder Datei-Abfrage; nur den Laufwerkstyp pruefen.
+  if LocalNavigationPath(Path) and (Pos('.zip', LowerCase(Path)) = 0) and
+     not InOneDriveRoot(Path, FOneDriveRoots) and
+     (GetDriveType(PChar(Copy(Path, 1, 3))) = DRIVE_FIXED) then Result := 30;
+end;
+
+procedure TFreePDF64_Form.UpdateOneDrivePane(AList: TLMDShellList; ASide: Integer;
+  Header: HWND);
+var
+  Folder: TLMDShellFolder;
+  Path: string;
+  Col: TLVColumn;
+  Buf: array[0..31] of Char;
+begin
+  Path := '';
+  FOneDriveWidth[ASide] := 0;
+  // Die sechste LMD-CustomColumn muss wirklich vorhanden sein; nie eine
+  // fremde oder von LMD nicht unterstuetzte Spalte als Status umdeuten.
+  if (SendMessage(Header, HDM_GETITEMCOUNT, 0, 0) = 6) and
+     Assigned(FOneDriveRoots) and (FOneDriveRoots.Count > 0) and
+     not Assigned(FZipViews[ASide]) then
+  begin
+    Col := Default(TLVColumn);
+    Col.mask := LVCF_TEXT;
+    Col.pszText := @Buf[0];
+    Col.cchTextMax := Length(Buf);
+    Buf[0] := #0;
+    if (SendMessage(AList.Handle, LVM_GETCOLUMNW, 5, LPARAM(@Col)) <> 0) and
+       SameText(string(PChar(@Buf[0])), 'Status') then
+    begin
+      if ASide = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+      if Assigned(Folder.ActiveFolder) then
+      begin
+        Path := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
+        if not InOneDriveRoot(Path, FOneDriveRoots) or ZipFolder(AList) then Path := '';
+      end;
+    end;
+  end;
+  if not SameText(Path, FOneDrivePath[ASide]) then
+  begin
+    Inc(FOneDriveRevision[ASide]);
+    FOneDriveRows[ASide] := nil;
+    FOneDrivePaintValid[ASide] := False;
+    FOneDriveLastProbe[ASide] := 0;
+    FOneDrivePath[ASide] := Path;
+  end;
+  if Path <> '' then
+  begin
+    FOneDriveWidth[ASide] := MulDiv(58, AList.CurrentPPI, 96);
+    if not Assigned(FOneDriveTimer) then
+    begin
+      FOneDriveTimer := TTimer.Create(Self);
+      FOneDriveTimer.Enabled := False;
+      FOneDriveTimer.Interval := 250;
+      FOneDriveTimer.OnTimer := OneDriveTimerTick;
+    end;
+    FOneDriveTimer.Enabled := True;
+  end;
+end;
+
+// Nur lesender Zugriff auf dieselbe LMD-Cache-Zuordnung, die bereits
+// fuer Navigation und Dateioperationen genutzt wird. Keine Auswahl aendern.
+function TFreePDF64_Form.CaptureOneDriveRows(AList: TLMDShellList;
+  ASide, First, Last: Integer; out Rows: TOneDriveRows): Boolean;
+var
+  Ctx: TRttiContext;
+  Field: TRttiField;
+  Cache, Obj: TObject;
+  Raw: TList;
+  Item: TLMDCustomShellItem;
+  I, N, J: Integer;
+  Direct, Reverse: Boolean;
+  Caption, Path: string;
+  function Matches(Index, CacheIndex: Integer): Boolean;
+  var SI: TLMDCustomShellItem; C: string;
+  begin
+    Result := False;
+    if not (TObject(Raw[CacheIndex]) is TLMDCustomShellItem) then Exit;
+    SI := TLMDCustomShellItem(Raw[CacheIndex]);
+    C := AList.Items[Index].Caption;
+    Result := (C = SI.DisplayName) or (C = SI.ExtDisplayName);
+  end;
+begin
+  Rows := nil;
+  Result := False;
+  Ctx := TRttiContext.Create;
+  try
+    try
+      Field := Ctx.GetType(AList.ClassType).GetField('FItemsCache');
+      if Field = nil then Exit;
+      Cache := Field.GetValue(AList).AsObject;
+      if Cache = nil then Exit;
+      Field := Ctx.GetType(Cache.ClassType).GetField('FList');
+      if Field = nil then Exit;
+      Obj := Field.GetValue(Cache).AsObject;
+      if not (Obj is TList) then Exit;
+      Raw := TList(Obj);
+      N := Raw.Count;
+      if (N <> AList.Items.Count) or (First < 0) or (Last >= N) or
+         (Last < First) then Exit;
+      Direct := Matches(0, 0) and Matches(N-1, N-1);
+      Reverse := Matches(0, N-1) and Matches(N-1, 0);
+      // Auch bei sichtbaren Namensdubletten keine falschen Pfade raten.
+      if Direct and Reverse and (N > 1) then
+        for I := First to Last do
+        begin
+          if Direct then Direct := Matches(I, I);
+          if Reverse then Reverse := Matches(I, N-1-I);
+          if Direct <> Reverse then Break;
+        end;
+      if (not Direct and not Reverse) or (Direct and Reverse and (N > 1)) then Exit;
+      SetLength(Rows, Last - First + 1);
+      for I := First to Last do
+      begin
+        J := I - First;
+        Rows[J].Index := I;
+        Caption := AList.Items[I].Caption;
+        Rows[J].Caption := Caption;
+        if (Caption = '') or (Caption = '..') then Continue;
+        if Reverse and not Direct then N := Raw.Count - 1 - I else N := I;
+        if not (TObject(Raw[N]) is TLMDCustomShellItem) then Continue;
+        Item := TLMDCustomShellItem(Raw[N]);
+        if (Caption <> Item.DisplayName) and (Caption <> Item.ExtDisplayName) then Continue;
+        Path := ExcludeTrailingPathDelimiter(Item.PathName);
+        if SameText(ExtractFileDir(Path), FOneDrivePath[ASide]) then Rows[J].Path := Path;
+      end;
+      Result := True;
+    except
+      Rows := nil;
+    end;
+  finally
+    Ctx.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.RedrawOneDriveChanges(AList: TLMDShellList;
+  const OldRows, NewRows: TOneDriveRows);
+var
+  I, Top, Last, FirstChanged, LastChanged, Count, Page: Integer;
+  OldRow, NewRow: TOneDriveRow;
+  HasOld, HasNew: Boolean;
+  function RowAt(const Rows: TOneDriveRows; Index: Integer; out Row: TOneDriveRow): Boolean;
+  var Offset: Integer;
+  begin
+    Row := Default(TOneDriveRow);
+    Result := False;
+    if Length(Rows) = 0 then Exit;
+    Offset := Index - Rows[0].Index;
+    if (Offset >= 0) and (Offset < Length(Rows)) and (Rows[Offset].Index = Index) then
+    begin
+      Row := Rows[Offset];
+      Result := True;
+    end;
+  end;
+begin
+  if not AList.HandleAllocated or not AList.Visible then Exit;
+  Count := AList.Items.Count;
+  if Count = 0 then Exit;
+  Top := Integer(SendMessage(AList.Handle, LVM_GETTOPINDEX, 0, 0));
+  Page := Integer(SendMessage(AList.Handle, LVM_GETCOUNTPERPAGE, 0, 0));
+  if (Top < 0) or (Top >= Count) or (Page <= 0) then Exit;
+  Last := Min(Count - 1, Top + Page); // teilweise sichtbare letzte Zeile
+  FirstChanged := -1;
+  LastChanged := -1;
+  for I := Top to Last do
+  begin
+    HasOld := RowAt(OldRows, I, OldRow);
+    HasNew := RowAt(NewRows, I, NewRow);
+    if (HasOld <> HasNew) or ((HasOld and HasNew) and
+       ((OldRow.Caption <> NewRow.Caption) or (OldRow.Path <> NewRow.Path) or
+        (OldRow.State <> NewRow.State))) then
+    begin
+      if FirstChanged < 0 then FirstChanged := I;
+      LastChanged := I;
+    end;
+  end;
+  if FirstChanged >= 0 then
+    SendMessage(AList.Handle, LVM_REDRAWITEMS, FirstChanged, LastChanged);
+end;
+
+procedure TFreePDF64_Form.OneDriveTimerTick(Sender: TObject);
+var
+  Side, Top, Page, Count, Last: Integer;
+  L: TLMDShellList;
+  Folder: TLMDShellFolder;
+  Rows, OldRows: TOneDriveRows;
+  NowTick: UInt64;
+begin
+  if (csDestroying in ComponentState) or not FormLoaded or TransferUIActive or
+     SearchShellGuardActive or (FRefreshDepth <> 0) or FFolderTabBusy or
+     FFolderChangeActive1 or FFolderChangeActive2 or FParentBusy or
+     Assigned(FParentNavigationList) then Exit;
+  NowTick := GetTickCount64;
+  for Side := 1 to 2 do
+  begin
+    if NowTick < FListInputUntil[Side] then Continue;
+    if Side = 1 then begin L := LMDShellList1; Folder := LMDShellFolder1; end
+    else begin L := LMDShellList2; Folder := LMDShellFolder2; end;
+    if Assigned(FOneDriveJob[Side]) then
+    begin
+      if not FOneDriveJob[Side].TryRead(Rows) then Continue;
+      FOneDriveJob[Side] := nil;
+      if (FOneDrivePath[Side] <> '') and
+         (FOneDriveJobRevision[Side] = FOneDriveRevision[Side]) and
+         Assigned(Folder.ActiveFolder) and
+         SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FOneDrivePath[Side]) and
+         not Assigned(FZipViews[Side]) then
+      begin
+        OldRows := FOneDriveRows[Side];
+        FOneDriveRows[Side] := Rows;
+        if not FolderPaintLocked(Side) then RedrawOneDriveChanges(L, OldRows, Rows);
+        OldRows := nil;
+      end;
+    end;
+    if (FOneDrivePath[Side] = '') or not L.HandleAllocated or
+       not L.Visible or IsIconic(Handle) or FFolderRedrawLocked[Side] or
+       FNormalSortBusy[Side] or FParentOrderPending[Side] or L.IsEditing or
+       Assigned(FZipViews[Side]) or not Assigned(Folder.ActiveFolder) or
+       not SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FOneDrivePath[Side]) then Continue;
+    Count := L.Items.Count;
+    Top := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
+    Page := Integer(SendMessage(L.Handle, LVM_GETCOUNTPERPAGE, 0, 0));
+    if (Count = 0) or (Page <= 0) then Continue;
+    if (FOneDriveLastProbe[Side] <> 0) and
+       (NowTick - FOneDriveLastProbe[Side] < 2000) and
+       (Top = FOneDriveTop[Side]) and (Count = FOneDriveCount[Side]) and
+       (Page = FOneDrivePage[Side]) then Continue;
+    FOneDriveTop[Side] := Top;
+    FOneDriveCount[Side] := Count;
+    FOneDrivePage[Side] := Page;
+    FOneDriveLastProbe[Side] := NowTick;
+    Last := Min(Count-1, Top + Page + 2);
+    if not CaptureOneDriveRows(L, Side, Top, Last, Rows) then Continue;
+    try
+      FOneDriveJobRevision[Side] := FOneDriveRevision[Side];
+      FOneDriveJob[Side] := NewOneDriveJob(Rows);
+    except
+      // Optionale Statusanzeige darf den Dateimanager nicht beeintraechtigen.
+    end;
+  end;
+  FOneDriveTimer.Enabled := (FOneDrivePath[1] <> '') or (FOneDrivePath[2] <> '') or
+    Assigned(FOneDriveJob[1]) or Assigned(FOneDriveJob[2]);
+end;
+
+function TFreePDF64_Form.OneDriveRowState(ASide, Index: Integer;
+  const Caption: string): TOneDriveState;
+var
+  I: Integer;
+begin
+  Result := odsUnknown;
+  if not FOneDrivePaintValid[ASide] or (Length(FOneDriveRows[ASide]) = 0) or
+     (Caption = '..') or Assigned(FZipViews[ASide]) then Exit;
+  I := Index - FOneDriveRows[ASide][0].Index;
+  if (I >= 0) and (I < Length(FOneDriveRows[ASide])) and
+     (FOneDriveRows[ASide][I].Index = Index) and
+     (FOneDriveRows[ASide][I].Caption = Caption) then
+    Result := FOneDriveRows[ASide][I].State;
+end;
+
+procedure TFreePDF64_Form.DrawOneDriveCell(AList: TLMDShellList; ASide: Integer;
+  var Msg: TMessage);
+var
+  CD: PNMLVCustomDraw;
+  R, Edge: TRect;
+  I, X, Y, Saved: Integer;
+  DC: HDC;
+  Back: COLORREF;
+  Brush: HBRUSH;
+  State: TOneDriveState;
+  Folder: TLMDShellFolder;
+begin
+  if (FOneDriveWidth[ASide] <= 0) or Assigned(FZipViews[ASide]) or
+     (Msg.Msg <> CN_NOTIFY) or (Msg.LParam = 0) then Exit;
+  if (PNMHdr(Msg.LParam)^.hwndFrom <> AList.Handle) or
+     (PNMHdr(Msg.LParam)^.code <> NM_CUSTOMDRAW) then Exit;
+  CD := PNMLVCustomDraw(Msg.LParam);
+  case CD^.nmcd.dwDrawStage of
+    CDDS_PREPAINT:
+      begin
+        if ASide = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+        FOneDrivePaintValid[ASide] := (FOneDrivePath[ASide] <> '') and
+          Assigned(Folder.ActiveFolder) and
+          SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FOneDrivePath[ASide]);
+        Msg.Result := Msg.Result or CDRF_NOTIFYITEMDRAW;
+      end;
+    CDDS_ITEMPREPAINT: Msg.Result := Msg.Result or CDRF_NOTIFYSUBITEMDRAW;
+    CDDS_ITEMPREPAINT or CDDS_SUBITEM:
+      begin
+        if CD^.iSubItem <> 5 then Exit;
+        I := Integer(CD^.nmcd.dwItemSpec);
+        if (I < 0) or (I >= AList.Items.Count) then Exit;
+        R.Left := LVIR_BOUNDS;
+        R.Top := 5;
+        if SendMessage(AList.Handle, LVM_GETSUBITEMRECT, I, LPARAM(@R)) = 0 then Exit;
+        if IsRectEmpty(R) then Exit;
+        DC := CD^.nmcd.hdc;
+        Saved := SaveDC(DC);
+        if Saved = 0 then Exit;
+        try
+          // Gleicher Hintergrund wie in der Nachbarspalte, Cursor-/Auswahl-
+          // rahmen nicht uebermalen. Nur diese eine Zelle wird ersetzt.
+          X := R.Left - 3;
+          Back := CLR_INVALID;
+          if X >= 0 then Back := GetPixel(DC, X, (R.Top + R.Bottom) div 2);
+          if Back = CLR_INVALID then
+            if (SendMessage(AList.Handle, LVM_GETITEMSTATE, I, LVIS_SELECTED) and LVIS_SELECTED) <> 0 then
+              Back := GetSysColor(COLOR_HIGHLIGHT)
+            else Back := ColorToRGB(AList.Color);
+          Brush := CreateSolidBrush(Back);
+          if Brush <> 0 then
+          begin
+            FillRect(DC, R, Brush);
+            DeleteObject(Brush);
+          end;
+          if X >= 0 then
+            for Y := 0 to 1 do
+            begin
+              Edge := R;
+              if Y = 0 then Edge.Bottom := Edge.Top + 1 else Edge.Top := Edge.Bottom - 1;
+              Back := GetPixel(DC, X, Edge.Top);
+              if Back = CLR_INVALID then Continue;
+              Brush := CreateSolidBrush(Back);
+              if Brush <> 0 then
+              begin
+                FillRect(DC, Edge, Brush);
+                DeleteObject(Brush);
+              end;
+            end;
+          IntersectClipRect(DC, R.Left, R.Top+1, R.Right, R.Bottom-1);
+          State := OneDriveRowState(ASide, I, AList.Items[I].Caption);
+          DrawOneDriveState(DC, R, AList.CurrentPPI, State);
+        finally
+          RestoreDC(DC, Saved);
+        end;
+        Msg.Result := CDRF_SKIPDEFAULT;
+      end;
+  end;
+end;
+
 procedure TFreePDF64_Form.FitShellListColumns(AList: TLMDShellList);
 var
 
-  Available, OtherTotal, I, NameWidth, ActualNameWidth: Integer;
+  Available, OtherTotal, I, NameWidth, ActualNameWidth, ActualCloudWidth: Integer;
   HeaderHandle: HWND;
+  ActualWidths: array[1..4] of Integer;
   ClientRect: TRect;
   ScrollInfo: TScrollInfo;
   Side: Integer;
@@ -21681,13 +22332,18 @@ begin
   RedrawLocked := False;
   WidthsChanged := False;
   try
-  OtherTotal := 0;
+  UpdateOneDrivePane(AList, Side, HeaderHandle);
+  ActualCloudWidth := 0;
+  if SendMessage(HeaderHandle, HDM_GETITEMCOUNT, 0, 0) = 6 then
+    ActualCloudWidth := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, 5, 0);
+  OtherTotal := FOneDriveWidth[Side];
+  if ActualCloudWidth <> FOneDriveWidth[Side] then WidthsChanged := True;
   for I := 1 to 4 do
   begin
-    if FStableWidths[Side, I] <= 0 then
-      FStableWidths[Side, I] := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0);
+    ActualWidths[I] := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0);
+    if FStableWidths[Side, I] <= 0 then FStableWidths[Side, I] := ActualWidths[I];
     Inc(OtherTotal, FStableWidths[Side, I]);
-    if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FStableWidths[Side, I] then
+    if ActualWidths[I] <> FStableWidths[Side, I] then
       WidthsChanged := True;
   end;
   // Die native Scrollbar erscheint ausschliesslich bei echtem Scrollbedarf.
@@ -21719,9 +22375,15 @@ begin
       RedrawLocked := True;
     end;
     for I := 1 to 4 do
-      if SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0) <> FStableWidths[Side, I] then
+      if ActualWidths[I] <> FStableWidths[Side, I] then
         SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, I, FStableWidths[Side, I]);
-    if ActualNameWidth <> NameWidth then
+    // Erst Platz freigeben, dann die andere Spalte verbreitern. So
+    // entsteht beim Statuswechsel keine voruebergehende Ueberbreite.
+    if ActualNameWidth > NameWidth then
+      SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, 0, NameWidth);
+    if ActualCloudWidth <> FOneDriveWidth[Side] then
+      SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, 5, FOneDriveWidth[Side]);
+    if ActualNameWidth < NameWidth then
       SendMessage(AList.Handle, LVM_SETCOLUMNWIDTH, 0, NameWidth);
   end;
   finally
@@ -21729,7 +22391,11 @@ begin
     begin
       if HeaderHandle <> 0 then SendMessage(HeaderHandle, WM_SETREDRAW, 1, 0);
       SendMessage(AList.Handle, WM_SETREDRAW, 1, 0);
-      RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+      if ActualCloudWidth <> FOneDriveWidth[Side] then
+        RedrawWindow(AList.Handle, nil, 0,
+          RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_ALLCHILDREN)
+      else
+        RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
     end;
     FFitColumns := False;
   end;

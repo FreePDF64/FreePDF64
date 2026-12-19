@@ -1,8 +1,22 @@
 ﻿unit Anleitung_Unit;
 interface
 uses Winapi.Windows, Winapi.RichEdit, Winapi.Messages, System.SysUtils, System.StrUtils, System.Classes, System.IniFiles, Vcl.Graphics, Vcl.Controls,
-  Vcl.Forms, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls;
+  Vcl.Forms, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls, System.Types, uFreePDFOneDrive;
 type
+  // Nur im Hilfefenster: native RichEdit-Textanzeige mit drei kleinen
+  // Symbolen an den Textpositionen der OneDrive-Erklaerungen.
+  TOneDriveHelpRichEdit = class(TRichEdit)
+  private
+    FIconStates: set of TOneDriveState;
+    FIconPositions: array[odsOnlineOnly..odsPinned] of Integer;
+    procedure PaintOneDriveIcons(DC: HDC);
+  protected
+    procedure WndProc(var Message: TMessage); override;
+  public
+    procedure ClearOneDriveIcons;
+    procedure LocateOneDriveIcons;
+  end;
+
   TAnleitung_Form = class(TForm)
     Memo1: TMemo;
     Button1: TButton;
@@ -12,7 +26,7 @@ type
   private
     FChapters, FContent: TStringList;
     FNav: TListBox;
-    FText: TRichEdit;
+    FText: TOneDriveHelpRichEdit;
     FSearch: TEdit;
     FSearching: Boolean;
     FLastQuery: string;
@@ -33,6 +47,157 @@ type
 var Anleitung_Form: TAnleitung_Form;
 implementation
 {$R *.dfm}
+
+procedure TOneDriveHelpRichEdit.ClearOneDriveIcons;
+begin
+  FIconStates := [];
+end;
+
+procedure TOneDriveHelpRichEdit.LocateOneDriveIcons;
+const
+  Labels: array[odsOnlineOnly..odsPinned] of string =
+    ('Blaue Wolke:', 'Grüner umrandeter Haken:', 'Ausgefüllter grüner Haken:');
+var
+  State: TOneDriveState;
+  P: Integer;
+begin
+  FIconStates := [];
+  // FindText liefert native RichEdit-Zeichenindizes (einschliesslich Tab).
+  for State := odsOnlineOnly to odsPinned do
+  begin
+    P := FindText(Labels[State], 0, GetTextLen, []);
+    if P >= 0 then
+    begin
+      FIconPositions[State] := P;
+      Include(FIconStates, State);
+    end;
+  end;
+end;
+
+procedure TOneDriveHelpRichEdit.PaintOneDriveIcons(DC: HDC);
+var
+  State: TOneDriveState;
+  TextRect, IconRect, VisibleRect: TRect;
+  Posn: TPoint;
+  Saved, IconSize, Gap: Integer;
+  PackedPos: LRESULT;
+begin
+  if (DC = 0) or (FIconStates = []) or not HandleAllocated then Exit;
+  TextRect := Default(TRect);
+  Perform(EM_GETRECT, 0, LPARAM(@TextRect));
+  if IsRectEmpty(TextRect) then Exit;
+  IconSize := MulDiv(22, CurrentPPI, 96);
+  Gap := MulDiv(6, CurrentPPI, 96);
+  Saved := SaveDC(DC);
+  if Saved = 0 then Exit;
+  try
+    IntersectClipRect(DC, TextRect.Left, TextRect.Top,
+      TextRect.Right, TextRect.Bottom);
+    for State := odsOnlineOnly to odsPinned do
+      if State in FIconStates then
+      begin
+        // RichEdit 3 und neuer: POINTL enthaelt die Clientkoordinaten.
+        Posn := Point(Low(Integer), Low(Integer));
+        Perform(EM_POSFROMCHAR, WPARAM(@Posn), FIconPositions[State]);
+        if (Posn.X = Low(Integer)) or (Posn.Y = Low(Integer)) then
+        begin
+          // Rueckfall auf die RichEdit-2-Schnittstelle mit gepackten Koordinaten.
+          PackedPos := Perform(EM_POSFROMCHAR, FIconPositions[State], 0);
+          if PackedPos = -1 then Continue;
+          Posn.X := SmallInt(LoWord(PackedPos));
+          Posn.Y := SmallInt(HiWord(PackedPos));
+        end;
+        IconRect := Rect(Posn.X - Gap - IconSize, Posn.Y,
+          Posn.X - Gap, Posn.Y + IconSize);
+        if IntersectRect(VisibleRect, IconRect, TextRect) then
+          DrawOneDriveState(DC, IconRect, CurrentPPI, State);
+      end;
+  finally
+    RestoreDC(DC, Saved);
+  end;
+end;
+
+procedure TOneDriveHelpRichEdit.WndProc(var Message: TMessage);
+const
+  HelpGetScrollPos = WM_USER + 221; // EM_GETSCROLLPOS, RichEdit 3+
+var
+  UpdateRegion: HRGN;
+  DC: HDC;
+  BeforeScroll, AfterScroll: TPoint;
+  CheckScroll, ForcePaint: Boolean;
+begin
+  // Ohne OneDrive-Abschnitt keine zusaetzlichen Zeichen- oder Scrollabfragen.
+  if (FIconStates = []) or not HandleAllocated then
+  begin
+    inherited WndProc(Message);
+    Exit;
+  end;
+  if Message.Msg = WM_PAINT then
+  begin
+    if Message.WParam <> 0 then
+    begin
+      inherited WndProc(Message);
+      PaintOneDriveIcons(HDC(Message.WParam));
+      Exit;
+    end;
+    // Das native RichEdit zeichnet zuerst. Danach nur im urspruenglichen
+    // Updatebereich die Symbole ergaenzen, nicht ueber schon fertige Pixel.
+    UpdateRegion := CreateRectRgn(0, 0, 0, 0);
+    if UpdateRegion = 0 then
+    begin
+      inherited WndProc(Message);
+      Exit;
+    end;
+    try
+      ForcePaint := GetUpdateRgn(Handle, UpdateRegion, False) > NULLREGION;
+      inherited WndProc(Message);
+      if ForcePaint and HandleAllocated then
+      begin
+        DC := GetDC(Handle);
+        if DC <> 0 then
+        try
+          if SelectClipRgn(DC, UpdateRegion) > NULLREGION then
+            PaintOneDriveIcons(DC);
+        finally
+          ReleaseDC(Handle, DC);
+        end;
+      end;
+    finally
+      DeleteObject(UpdateRegion);
+    end;
+    Exit;
+  end;
+  if (Message.Msg = WM_PRINTCLIENT) and (Message.WParam <> 0) then
+  begin
+    inherited WndProc(Message);
+    PaintOneDriveIcons(HDC(Message.WParam));
+    Exit;
+  end;
+  CheckScroll := False;
+  ForcePaint := Message.Msg = WM_SIZE;
+  case Message.Msg of
+    WM_VSCROLL, WM_HSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_TIMER, EM_SCROLL, EM_LINESCROLL, EM_SCROLLCARET:
+      CheckScroll := True;
+    WM_MOUSEMOVE:
+      CheckScroll := (Message.WParam and MK_LBUTTON) <> 0;
+  end;
+  if CheckScroll then
+  begin
+    BeforeScroll := Point(0, 0);
+    Perform(HelpGetScrollPos, 0, LPARAM(@BeforeScroll));
+  end;
+  inherited WndProc(Message);
+  if CheckScroll and HandleAllocated then
+  begin
+    AfterScroll := Point(0, 0);
+    Perform(HelpGetScrollPos, 0, LPARAM(@AfterScroll));
+    ForcePaint := (BeforeScroll.X <> AfterScroll.X) or
+      (BeforeScroll.Y <> AfterScroll.Y);
+  end;
+  if ForcePaint and HandleAllocated then InvalidateRect(Handle, nil, False);
+end;
+
 procedure TAnleitung_Form.FormCreate(Sender: TObject);
 var Bar: TPanel; B: TButton; Split: TSplitter;
 begin
@@ -101,7 +266,14 @@ begin
     'Der Eintrag Hinzufügen zu Favoriten ist durch eine Trennlinie abgesetzt und bleibt am unteren Ende auch beim Scrollen sichtbar.' + #10 +
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
     '@Dateiattribute' + #10 +
-    'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.');
+    'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
+    '@OneDrive-Status' + #10 +
+    'In erkannten OneDrive-Verzeichnissen erscheint in beiden Dateifenstern die Spalte Status.' + #10 +
+    'Blaue Wolke: Nur online bzw. nicht vollständig lokal verfügbar.' + #10 +
+    'Grüner umrandeter Haken: Lokal verfügbar.' + #10 +
+    'Ausgefüllter grüner Haken: Immer auf diesem Gerät verfügbar.' + #10 +
+    'Keine OneDrive-Tooltips in den Dateifenstern.' + #10 +
+    'Die Symbole zeigen die Dateiverfügbarkeit, nicht den Synchronisierungsfortschritt oder Fehler. Die Anzeige liest nur Metadaten, lädt keine Dateiinhalte und wird im Hintergrund aktualisiert. Die Statusspalte dient nur der Anzeige; alle bisherigen Sortierspalten bleiben nutzbar.');
   FChapters.Add('Registerkarten');
   FContent.Add('@Registerkarten öffnen und schließen' + #10 +
     'Strg+T|Neue Registerkarte.' + #10 +
@@ -221,7 +393,7 @@ begin
   FNav.Color := RGB(221, 230, 240); FNav.Font.Color := RGB(32, 45, 60);
   FNav.Width := MulDiv(230, CurrentPPI, 96); FNav.Items.Assign(FChapters); FNav.OnClick := SelectChapter;
   Split := TSplitter.Create(Self); Split.Parent := Self; Split.Align := alLeft;
-  FText := TRichEdit.Create(Self); FText.Parent := Self; FText.Align := alClient;
+  FText := TOneDriveHelpRichEdit.Create(Self); FText.Parent := Self; FText.Align := alClient;
   FText.ReadOnly := True; FText.ScrollBars := ssVertical; FText.WordWrap := True;
   FText.Font.Name := 'Segoe UI'; FText.Font.Size := 10;
   FText.Color := RGB(245, 246, 248);
@@ -312,12 +484,35 @@ var Lines: TStringList; S, KeyText: string; P, I, RowStart: Integer;
   begin
     Add(Value, True, 12); Add(#13#10, False, 10);
   end;
+  procedure AddOneDriveLine(const Value: string);
+  var Start: Integer;
+  begin
+    FText.SelStart := FText.GetTextLen;
+    FText.SelLength := 0;
+    Start := FText.SelStart;
+    // Ein grosser Tab reserviert Breite und Zeilenhoehe fuer das Symbol.
+    Add(#9, False, 14);
+    Add(Value, False, 10);
+    FText.SelStart := Start;
+    FText.SelLength := FText.GetTextLen - Start;
+    FText.Paragraph.LeftIndent := 24;
+    FText.Paragraph.FirstIndent := -24;
+    FText.Paragraph.TabCount := 1;
+    FText.Paragraph.Tab[0] := 24;
+    Add(#13#10, False, 10);
+    FText.SelStart := FText.GetTextLen;
+    FText.SelLength := 0;
+    FText.Paragraph.LeftIndent := 0;
+    FText.Paragraph.FirstIndent := 0;
+    FText.Paragraph.TabCount := 0;
+  end;
 begin
   if (Index < 0) or (Index >= FContent.Count) then Exit;
   Lines := TStringList.Create;
   try
     Lines.Text := FContent[Index]; FText.Lines.BeginUpdate;
     try
+      FText.ClearOneDriveIcons;
       FText.Clear;
       Add(FChapters[Index] + #13#10, True, 16);
       Add(#13#10, False, 10);
@@ -377,6 +572,16 @@ begin
               Add(S, False, 10);
             end;
           end else begin
+            if (FChapters[Index] = 'Dateifenster und Navigation') and
+              (StartsText('Blaue Wolke:', S) or
+               StartsText('Grüner umrandeter Haken:', S) or
+               StartsText('Ausgefüllter grüner Haken:', S)) then
+            begin
+              if StartsText('Blaue Wolke:', S) then Add(#13#10, False, 10);
+              AddOneDriveLine(S);
+              WasShortcut := False;
+              Continue;
+            end;
             if (I > 0) and not WasShortcut then Add(#13#10, False, 10);
             Add(S, False, 10);
           end;
@@ -384,9 +589,12 @@ begin
         end;
         WasShortcut := P > 0;
       end;
+      if FChapters[Index] = 'Dateifenster und Navigation' then
+        FText.LocateOneDriveIcons;
       FText.SelStart := 0; FText.SelLength := 0;
       FText.Perform(EM_SCROLLCARET,0,0);
     finally FText.Lines.EndUpdate; end;
+    FText.Invalidate;
   finally Lines.Free; end;
 end;
 procedure TAnleitung_Form.SelectChapter(Sender: TObject);
