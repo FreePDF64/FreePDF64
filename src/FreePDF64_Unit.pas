@@ -666,6 +666,7 @@ type
       FZipKeyEvents: TApplicationEvents;
       FZipViews: array[1..2] of TFreePDFZipList;
       FNormalParentPending: array[1..2] of Boolean;
+      FParentOrderPending: array[1..2] of Boolean;
       FZipDisabledControls: TList<TControl>;
       FZipDisabledMenus: TList<TMenuItem>;
       FQuickPanel: TPanel;
@@ -902,6 +903,7 @@ type
       procedure WMSelectionCaption(var Msg: TMessage); message WM_APP + 200;
       procedure WMApplyMenuRightJustify(var Msg: TMessage); message WM_APP + 201;
       procedure WMNormalParentSelection(var Msg: TMessage); message WM_APP + 199;
+      procedure WMNormalParentOrder(var Msg: TMessage); message WM_APP + 203;
       procedure WMZipExit(var Msg: TMessage); message WM_APP + 198;
       procedure RestartNormalClick(Sender: TObject);
       procedure QuickOpen(AList: TLMDShellList; const Initial: string);
@@ -998,6 +1000,8 @@ type
       procedure EnsureDeleteCursor;
       procedure DeleteSelectionTimerTick(Sender: TObject);
       procedure RegroupNormalAfterNavigation(AList: TLMDShellList; AFolder: TLMDShellFolder);
+      procedure QueueNormalParentOrder(ASide: Integer);
+      procedure CheckNormalParentOrder(ASide: Integer);
       procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage; ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil);
       function ParentInput(AList: TLMDShellList; var Msg: TMessage): Boolean;
       procedure ParentNavigate(AList: TLMDShellList);
@@ -1601,6 +1605,11 @@ begin
     Exit;
   end;
   Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+  // LMD kann nach dem Setzen der Anzahl bzw. bei einer spaeten
+  // Shell-Aktualisierung (auch ohne Anzahlwechsel) erneut sortieren.
+  // Erst nach Rueckkehr aus LMD pruefen, nicht mitten im Cache-Aufbau.
+  if (uMsg = LVM_SETITEMCOUNT) or (uMsg = $289E) then
+    Form.QueueNormalParentOrder(Side);
   // Die native Hover-Zeichnung besitzt einen eigenen Mauszustand.
   // Nur bei freier Mausbewegung zuruecksetzen, niemals beim Ziehen.
   MouseOverItem := (uMsg = WM_MOUSEMOVE) or (uMsg = WM_MOUSEHOVER);
@@ -4955,6 +4964,7 @@ begin
       // Nur bei unklarer Cache-Zuordnung oder abweichenden Metadaten auf
       // die vollstaendige LMD-Aktualisierung zurueckfallen.
       if not Success then AList.RefreshData;
+      CheckNormalParentOrder(Side);
       // Indexverschiebungen duerfen den Cursor/Markierungen nicht bewegen.
       State := Default(TLVItem);
       State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
@@ -12498,6 +12508,56 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.QueueNormalParentOrder(ASide: Integer);
+begin
+  if not FormLoaded or (csDestroying in ComponentState) then Exit;
+  if not (ASide in [1, 2]) then Exit;
+  if not FParentOrderPending[ASide] then
+    FParentOrderPending[ASide] := PostMessage(Handle, WM_APP + 203, ASide, 0);
+end;
+
+// Spaete LMD-Sortierung absichern, z.B. nach Packen, Kopieren und Backspace.
+// Im Normalfall nur die erste Zeile pruefen; weder RefreshData noch eine
+// zusaetzliche Sortierung/Dateisystemabfrage fuer bereits korrekte Listen.
+procedure TFreePDF64_Form.CheckNormalParentOrder(ASide: Integer);
+var
+  L: TLMDShellList;
+  F: TLMDShellFolder;
+  Path: string;
+begin
+  if not (ASide in [1, 2]) or (csDestroying in ComponentState) then Exit;
+  if FParentBusy or FNormalSortBusy[ASide] or
+     ((ASide = 1) and FFolderChangeActive1) or
+     ((ASide = 2) and FFolderChangeActive2) then Exit;
+  if ASide = 1 then begin L := LMDShellList1; F := LMDShellFolder1; end
+  else begin L := LMDShellList2; F := LMDShellFolder2; end;
+  if L.IsEditing then Exit;
+  FParentOrderPending[ASide] := False;
+  if FParentFailed or (FParentDummy = '') or not L.HandleAllocated or
+     not Assigned(F.ActiveFolder) then Exit;
+  if (L.Items.Count < 2) or (L.Items[0].Caption = '..') then Exit;
+  // Laufwerkswurzeln, virtuelle Ordner und ZIP-Ansichten ohne kuenstlichen
+  // Eltern-Eintrag unveraendert lassen.
+  Path := ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName);
+  if (Length(Path) <= 3) or ZipFolder(L) or not DirectoryExists(Path) then Exit;
+  if FindNavigationRow(L, '..', '', True, True) <= 0 then Exit;
+  // Stabile Gruppierung in sichtbarer Reihenfolge (auch bei umgekehrter
+  // LMD-Indexabbildung). Die Datumsreihenfolge innerhalb der Gruppen und
+  // die vorhandene Auswahl bleiben erhalten.
+  RegroupNormalAfterNavigation(L, F);
+end;
+
+procedure TFreePDF64_Form.WMNormalParentOrder(var Msg: TMessage);
+var Side: Integer;
+begin
+  Side := Integer(Msg.WParam);
+  if not FormLoaded or not (Side in [1, 2]) then Exit;
+  // Bei gesperrtem Listenaufbau prueft WMFitShellListColumns vor der
+  // Freigabe ohnehin. Damit gibt es keinen doppelten Gruppierungslauf.
+  if FFolderRedrawLocked[Side] or (FColumnQuietUntil[Side] <> 0) then Exit;
+  if FParentOrderPending[Side] then CheckNormalParentOrder(Side);
+end;
+
 // Normale Verzeichnisse: Auswahl vor LMD sichern, Gruppierung und
 // Auswahl unmittelbar nach dem nativen Spaltenereignis wiederherstellen.
 function TFreePDF64_Form.NormalColumnSort(AList: TLMDShellList;
@@ -12633,7 +12693,6 @@ end;
 
 procedure TFreePDF64_Form.List1WindowProc(var Msg: TMessage);
 var
-  CountMsg: TMessage;
   I: Integer;
   HeaderCode: Integer;
   ColumnMask: PCardinal;
@@ -12665,11 +12724,12 @@ begin
      not FNormalSortBusy[1] then
   begin
     FFolderSortPending1 := False;
-    CountMsg := Default(TMessage);
-    ParentBeforeCount(LMDShellList1, LMDShellFolder1, CountMsg, True);
+    RegroupNormalAfterNavigation(LMDShellList1, LMDShellFolder1);
     FFolderOrder1 := nil;
     FFolderOrderPath1 := '';
   end;
+  if (Msg.Msg = WM_PAINT) and FParentOrderPending[1] and
+     not FFolderRedrawLocked[1] then CheckNormalParentOrder(1);
   // Nur explizite Layoutberechnungen und Header-Dragging dürfen
   // die einmal festgelegten nativen Spaltenbreiten ändern.
   HeaderCode := 0;
@@ -12778,6 +12838,8 @@ begin
   end;
   if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
     PostMessage(Handle, WM_APP + 173, 0, 0);
+  if (Msg.Msg = LVM_SETITEMCOUNT) or (Msg.Msg = $289E) then
+    QueueNormalParentOrder(1);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
@@ -12793,7 +12855,6 @@ end;
 
 procedure TFreePDF64_Form.List2WindowProc(var Msg: TMessage);
 var
-  CountMsg: TMessage;
   I: Integer;
   HeaderCode: Integer;
   ColumnMask: PCardinal;
@@ -12825,11 +12886,12 @@ begin
      not FNormalSortBusy[2] then
   begin
     FFolderSortPending2 := False;
-    CountMsg := Default(TMessage);
-    ParentBeforeCount(LMDShellList2, LMDShellFolder2, CountMsg, True);
+    RegroupNormalAfterNavigation(LMDShellList2, LMDShellFolder2);
     FFolderOrder2 := nil;
     FFolderOrderPath2 := '';
   end;
+  if (Msg.Msg = WM_PAINT) and FParentOrderPending[2] and
+     not FFolderRedrawLocked[2] then CheckNormalParentOrder(2);
   // Nur explizite Layoutberechnungen und Header-Dragging dürfen
   // die einmal festgelegten nativen Spaltenbreiten ändern.
   HeaderCode := 0;
@@ -12938,6 +13000,8 @@ begin
   end;
   if (Msg.Msg = LVM_SETITEMCOUNT) and FormLoaded then
     PostMessage(Handle, WM_APP + 173, 0, 0);
+  if (Msg.Msg = LVM_SETITEMCOUNT) or (Msg.Msg = $289E) then
+    QueueNormalParentOrder(2);
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
@@ -17840,6 +17904,8 @@ begin
       LMDShellList2.ItemIndex := 0;
 
     FormLoaded := True;
+    CheckNormalParentOrder(1);
+    CheckNormalParentOrder(2);
     InitDriveBars;
     InitFolderTabs;
     if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
@@ -21495,7 +21561,12 @@ begin
     if FFolderRedrawLocked[1] then RestoreStableInfoColumns(LMDShellList1);
     FitShellListColumns(LMDShellList1);
     if FFolderRedrawLocked[1] or (FParentNavigationList = LMDShellList1) then
+    begin
+      FParentOrderPending[1] := False;
       RegroupNormalAfterNavigation(LMDShellList1, LMDShellFolder1);
+    end
+    else if FParentOrderPending[1] then
+      CheckNormalParentOrder(1);
     if FParentNavigationList = nil then RestoreReturnFolder(1);
   end;
   if FColumnQuietUntil[2] = 0 then
@@ -21503,7 +21574,12 @@ begin
     if FFolderRedrawLocked[2] then RestoreStableInfoColumns(LMDShellList2);
     FitShellListColumns(LMDShellList2);
     if FFolderRedrawLocked[2] or (FParentNavigationList = LMDShellList2) then
+    begin
+      FParentOrderPending[2] := False;
       RegroupNormalAfterNavigation(LMDShellList2, LMDShellFolder2);
+    end
+    else if FParentOrderPending[2] then
+      CheckNormalParentOrder(2);
     if FParentNavigationList = nil then RestoreReturnFolder(2);
   end;
   finally
