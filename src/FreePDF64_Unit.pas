@@ -19389,10 +19389,13 @@ begin
   if AArrowStep then
   begin
     // Nur den Ausgangseintrag bearbeiten, nie das Pfeiltastenziel.
-    // Am Listenrand einmal pro Tastendruck toggeln, nicht bei Wiederholung.
+    // Am Listenrand bei jeder Tastenwiederholung den Eintrag toggeln.
     Key := MarkedItemKey(AFolder, AList, ACurrentIndex);
-    if (ACurrentIndex = ATargetIndex) and
-       ((FShiftArrowMode[ASide] <> samIdle) or (Key = '')) then Exit;
+    if ACurrentIndex = ATargetIndex then
+    begin
+      if Key = '' then Exit;
+      FShiftArrowMode[ASide] := samIdle;
+    end;
     if ApplyShiftArrowMark(FMarkedPaths[ASide], Key, FShiftArrowMode[ASide]) then
     begin
       FirstChanged := ACurrentIndex;
