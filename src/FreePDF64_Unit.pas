@@ -12226,11 +12226,28 @@ var
   Used: array of Boolean;
   K, Rank, Step, StartIndex, EndIndex: Integer;
   FileFirst, FileLast, ActiveSortColumn: Integer;
-  NameDescending: Boolean;
+  NameDescending, HasShellFile, KeysReady: Boolean;
+  NumericKeys: TDictionary<Pointer, Int64>;
+  TypeKeys: TDictionary<Pointer, string>;
+  TypeCache: TDictionary<string, string>;
+  Data: WIN32_FILE_ATTRIBUTE_DATA;
+  Info: TSHFileInfo;
+  KeyPath, Ext, TypeText: string;
+  KeyValue, VA, VB: Int64;
   function CompareItems(A, B: Pointer): Integer;
   begin
-    Result := FreePDFLogicalCompare(PWideChar(TLMDCustomShellItem(A).DisplayName),
-      PWideChar(TLMDCustomShellItem(B).DisplayName));
+    Result := 0;
+    if ActiveSortColumn in [1, 3] then
+    begin
+      VA := NumericKeys[A]; VB := NumericKeys[B];
+      if VA < VB then Result := -1
+      else if VA > VB then Result := 1;
+    end
+    else if ActiveSortColumn = 2 then
+      Result := FreePDFLogicalCompare(PWideChar(TypeKeys[A]), PWideChar(TypeKeys[B]));
+    if Result = 0 then
+      Result := FreePDFLogicalCompare(PWideChar(TLMDCustomShellItem(A).DisplayName),
+        PWideChar(TLMDCustomShellItem(B).DisplayName));
     if NameDescending xor ReverseView then Result := -Result;
   end;
   procedure SortFileBlock(L, R: Integer);
@@ -12294,6 +12311,7 @@ begin
       // Preserve LMD's column order within each group. Reorder pointers only;
       // no shell item is deleted, recreated or transferred to another owner.
       HasParent := False;
+      HasShellFile := False;
       ListField := Ctx.GetType(Cache.ClassType).GetField('FList');
       if ListField = nil then Exit;
       ListObject := ListField.GetValue(Cache).AsObject;
@@ -12349,6 +12367,7 @@ begin
           else Groups[I] := 2;
         end
         else Groups[I] := 2;
+        if (Groups[I] = 2) and Item.IsFolder then HasShellFile := True;
       end;
       J := 0;
       for Group := 0 to 2 do
@@ -12438,7 +12457,7 @@ begin
       // der Gruppierung den Dateiblock bei aktiver Namenssortierung ordnen.
       if AList = LMDShellList1 then ActiveSortColumn := FSortColumn
       else ActiveSortColumn := FSortColumn2;
-      if (ActiveSortColumn = 0) and (Count > 1) then
+      if ((ActiveSortColumn = 0) or (HasShellFile and (ActiveSortColumn in [1..3]))) and (Count > 1) then
       begin
           NameDescending := AList.SortDirection = sdDescending;
           FileFirst := 0;
@@ -12452,7 +12471,54 @@ begin
           else
             for I := 0 to Count - 1 do
               if Groups[I] <> 2 then Inc(FileFirst);
-          if FileFirst < FileLast then
+          NumericKeys := nil;
+          TypeKeys := nil;
+          TypeCache := nil;
+          try
+            KeysReady := True;
+            if (ActiveSortColumn <> 0) and (FileFirst < FileLast) then
+            begin
+              NumericKeys := TDictionary<Pointer, Int64>.Create;
+              TypeKeys := TDictionary<Pointer, string>.Create;
+              TypeCache := TDictionary<string, string>.Create;
+              for I := FileFirst to FileLast do
+              begin
+                Item := TLMDCustomShellItem(Ordered[I]);
+                KeyPath := IncludeTrailingPathDelimiter(Path) + Item.ExtDisplayName;
+                if ActiveSortColumn = 2 then
+                begin
+                  Ext := LowerCase(ExtractFileExt(KeyPath));
+                  if not TypeCache.TryGetValue(Ext, TypeText) then
+                  begin
+                    FillChar(Info, SizeOf(Info), 0);
+                    if SHGetFileInfo(PChar(KeyPath), FILE_ATTRIBUTE_NORMAL, Info,
+                      SizeOf(Info), SHGFI_TYPENAME or SHGFI_USEFILEATTRIBUTES) = 0 then
+                    begin
+                      KeysReady := False;
+                      Break;
+                    end;
+                    TypeText := Info.szTypeName;
+                    TypeCache.Add(Ext, TypeText);
+                  end;
+                  TypeKeys.Add(Ordered[I], TypeText);
+                end
+                else
+                begin
+                  if not GetFileAttributesEx(PChar(KeyPath), GetFileExInfoStandard, @Data) then
+                  begin
+                    KeysReady := False;
+                    Break;
+                  end;
+                  if ActiveSortColumn = 1 then
+                    KeyValue := (Int64(Data.nFileSizeHigh) shl 32) or Data.nFileSizeLow
+                  else
+                    KeyValue := (Int64(Data.ftLastWriteTime.dwHighDateTime) shl 32) or
+                      Data.ftLastWriteTime.dwLowDateTime;
+                  NumericKeys.Add(Ordered[I], KeyValue);
+                end;
+              end;
+            end;
+          if KeysReady and (FileFirst < FileLast) then
             for I := FileFirst + 1 to FileLast do
               if CompareItems(Ordered[I - 1], Ordered[I]) >= 0 then
               begin
@@ -12460,6 +12526,11 @@ begin
                 SortFileBlock(FileFirst, FileLast);
                 Break;
               end;
+          finally
+            TypeCache.Free;
+            TypeKeys.Free;
+            NumericKeys.Free;
+          end;
       end;
       OrderChanged := False;
       for I := 0 to Count - 1 do
