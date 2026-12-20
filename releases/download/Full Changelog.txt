@@ -1,4 +1,8 @@
-20.12.2026 V9.0.0
+20.12.2026 V9.1.0
+Neu -> Startbox integriert: Programme, Dateien, Ordner und Webseiten direkt aus FreePDF64 aufrufen und verwalten.
+Neu -> Globaler Hotkey (Strg+Alt+F) zum Wiederherstellen aus dem Infobereich.
+Fix -> Diverse Verbesserungen der Benutzeroberfläche und Bedienung.
+19.12.2026 V9.0.0
 Fix -> Entfernen von Zusatzkomponenten, wie: ImageMagick, pdftk, Xpdf. Alle wurden durch vorhandene Komponenten ersetzt.
 Neu -> Registerkartenverwaltung: Mehrere Verzeichnisse und ZIP-Archive in beiden Dateifenstern öffnen, Registerkarten umbenennen, duplizieren, sperren und per Drag & Drop sortieren.
 Neu -> Neue Funktionsübersicht - eine Integrierte Hilfe mit Live-Suche.
