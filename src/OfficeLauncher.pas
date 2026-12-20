@@ -379,11 +379,13 @@ begin
   FPopup.OnPopup := PopupOpening;
   MenuEntry('Umbenennen...', 1);
   MenuEntry('Pfad/URL anpassen...', 2);
+  MenuEntry('-', 0);
   MenuEntry('Nach oben verschieben', 3);
   MenuEntry('Nach unten verschieben', 4);
-  MenuEntry('Löschen', 5);
   MenuEntry('-', 0);
   MenuEntry('Als Administrator ausführen', 6);
+  MenuEntry('-', 0);
+  MenuEntry('Löschen', 5);
 
   FAddPopup := TPopupMenu.Create(Self);
   Item := TMenuItem.Create(FAddPopup);
