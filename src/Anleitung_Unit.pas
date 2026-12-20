@@ -369,9 +369,17 @@ begin
     'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 +
     'Strg+I|FreePDF64.ini bearbeiten.' + #10 +
     'Strg+Z|Zielverzeichnis im Explorer öffnen.' + #10 +
+    'Strg+Alt+F|FreePDF64 global aus dem Infobereich oder der Taskleiste wiederherstellen und in den Vordergrund holen. Unter Optionen > Windows-Integration ein- oder ausschalten. Die Einstellung wird sofort gespeichert.' + #10 +
     'Alle Einstellungen speichern: Startverzeichnisse, Registerkarten und Zustand des unteren Ausgabebereichs sichern.' + #10 +
     'Die Pfeilschaltfläche klappt den Ausgabebereich ein oder aus. Bei ausgeklapptem Ausgabebereich ist die Memo-Suchleiste immer sichtbar. Die automatische Überwachung kann eingehende Dateien verarbeiten.' + #10 +
     'Beim Wiederherstellen aus der Taskleiste sowie beim ersten Aufruf aus dem Infobereich (Tray) wird das Hauptfenster vor der Anzeige fertig gezeichnet.');
+  FChapters.Add('StartBox');
+  FContent.Add('@Programmstarter' + #10 +
+    'StartBox über die Symbolleiste, Anderes > StartBox oder das Tray-Menü als Dropdown direkt unter der StartBox-Schaltfläche öffnen.' + #10 +
+    'Programme und Dateien über Hinzufügen > Datei(en) auswählen eintragen (Mehrfachauswahl möglich). Ordner, Pfade und Webseiten über Pfad / Internetadresse eingeben oder per Drag & Drop hinzufügen. ZIP-Einträge zuerst entpacken.' + #10 +
+    'Rechtsklick auf einen Eintrag: umbenennen, Ziel ändern, verschieben, löschen oder als Administrator ausführen. Buttons per Ziehen umsortieren.' + #10 +
+    'Office-Programme werden beim ersten Aufruf erkannt (erneut über Rechtsklick auf freie Fläche). Alle Einträge werden sofort in der FreePDF64.ini gespeichert.' + #10 +
+    'Beim Anklicken eines Programmeintrags wird das Dropdown automatisch geschlossen. Ein erneuter Klick auf die StartBox-Schaltfläche, ESC oder ein Klick außerhalb im Hauptfenster schließt es ebenfalls.');
   FChapters.Add('Weitere Befehle');
   FContent.Add('Strg+N|Netzwerkverbindungen.' + #10 +
     'Strg+S|Statusinformationen. Die Systemsteuerung ist über das Menü erreichbar.' + #10 +

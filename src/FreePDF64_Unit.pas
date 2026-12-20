@@ -108,6 +108,10 @@ const
 
   WM_START_IN_TRAY = WM_APP + 100;
   WM_ACTIVATE_FREEPDF_MAIN = WM_APP + 194;
+  FP_MAIN_HOTKEY_ID = 1;
+  FP_HOTKEY_NOREPEAT = $4000; // MOD_NOREPEAT, auch bei aelteren Delphi-Headers
+  FP_MAIN_HOTKEY_INI = 'Global Show Hotkey';
+  FP_MAIN_HOTKEY_CAPTION = 'Globaler Hotkey: Strg+Alt+F';
 
 type
   TProcessMemoryCountersEx2 = record
@@ -178,6 +182,9 @@ type
     Memo1: TMemo;
     BottomPanel: TPanel;
     ToolBar1: TToolBar;
+    StartBoxBtn: TToolButton;
+    StartBoxMenu: TMenuItem;
+    StartBoxTrayMenu: TMenuItem;
     Splitter1: TSplitter;
     BackBtn: TToolButton;
     FwdBtn: TToolButton;
@@ -390,7 +397,9 @@ type
     LMDShellRestartDialog1: TLMDShellRestartDialog;
     ToolButton1: TToolButton;
     ToolButton7: TToolButton;
-    MemoBtn: TToolButton;
+    MemoBtnSlot: TToolButton;
+    MemoBtnHost: TPanel;
+    MemoBtn: TSpeedButton;
     SuchenHistorylschen1: TMenuItem;
     Systray_Taskleiste: TMenuItem;
     PaneloverPrgB: TPanel;
@@ -418,7 +427,9 @@ type
     N22: TMenuItem;
     PrüfBtn: TToolButton;
     ToolButtonPDFViewer: TToolButton;
+    ToolButton8: TToolButton;
     function IsShortCut(var Message: TWMKey): Boolean; override;
+    procedure StartBoxClick(Sender: TObject);
     procedure BackBtnClick(Sender: TObject);
     procedure FwdBtnClick(Sender: TObject);
     procedure Speichern1Click(Sender: TObject);
@@ -821,6 +832,8 @@ type
       FBottomToggle: TSpeedButton;
       FInitialTrayRestore: Boolean;
       FRestoringMainWindow: Boolean;
+      FMainHotkeyHandle: HWND;
+      FMainHotkeyMenu: TMenuItem;
       FMainWasMinimized: Boolean;
       FSearchTextPreviewActive: Boolean;
       FMemoSearchPanel: TPanel;
@@ -864,6 +877,10 @@ type
       procedure MemoSelectAndScroll(AStart, AEnd: Integer);
       procedure MemoScrollPage(AKey: Word);
       procedure RestoreMainWindow(ForceNormal: Boolean);
+      function RegisterMainHotkey: Boolean;
+      procedure UnregisterMainHotkey;
+      procedure MainHotkeyClick(Sender: TObject);
+      procedure MainHotkeyWindowProc(var Msg: TMessage);
       procedure BeginMainRestore(Buffered: Boolean; out Wnd: HWND; out Cloaked: Boolean);
       procedure PaintRestoredMainWindow(Cloaked: Boolean);
       procedure EndMainRestore(Wnd: HWND; Cloaked: Boolean);
@@ -1087,6 +1104,8 @@ type
       procedure LayoutFavorites(Side: Integer);
       procedure ToggleFavoritePopup(Side: Integer);
       procedure ShowBottomPreview;
+      procedure LayoutMemoButton;
+      procedure SetMemoButtonVisible(AVisible: Boolean);
       function PreviewSearchText(const Source: string): Boolean;
       procedure PlaySoundFile(FileName: string);
       procedure WMSysCommand(var Message: TWMSysCommand); message WM_SYSCOMMAND;
@@ -1140,7 +1159,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -3071,6 +3090,8 @@ var
   IniFile: String;
   I: Integer;
 begin
+  UnregisterMainHotkey;
+  ReleaseStartBox;
   MemoPreviewClear(False);
   if Assigned(FMemoOldWndProc) then
   begin
@@ -3187,6 +3208,7 @@ begin
   end;
   // Bei aktiver Memo-Suche keine Datei- oder Menübefehle aus dem
   // Suchfeld bzw. Memo auslösen. F1 bleibt wie bisher verfügbar.
+  if StartBoxHasFocus then Exit(False);
   if MemoSearchOwnsFocus then Exit(False);
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
     (Message.CharCode = VK_RETURN) and
@@ -3528,6 +3550,7 @@ end;
 procedure TFreePDF64_Form.FormKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
+  if StartBoxHasFocus then Exit;
   if MemoSearchOwnsFocus then Exit;
   if Assigned(FQuickList) and (ActiveControl = FQuickEdit) then Exit;
   if FormLoaded and not TransferUIActive and (FActiveListSide in [1,2]) and
@@ -4036,7 +4059,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '19.12.2026';
+  Datum := '20.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -4499,7 +4522,6 @@ begin
       'Gespeichert wird alles, außer den Favoriten und der History!' + #13
       + 'Diese werden automatisch beim Beenden von FreePDF64 gespeichert.',
       mtInformation, [mbYes, mbNo]) = mrYes then
-      // AllesSpeichern aufrufen...
       AllesSpeichern;
 end;
 
@@ -4523,6 +4545,15 @@ begin
     // Speicher wird wieder freigeben
     IniDat.Free;
   end;
+end;
+
+procedure TFreePDF64_Form.StartBoxClick(Sender: TObject);
+begin
+  if not FormLoaded or TransferUIActive or (Application.ModalLevel > 0) then Exit;
+  if not Visible or (WindowState = wsMinimized) or IsIconic(Handle) then
+    RestoreMainWindow(False);
+  FavClose;
+  ToggleStartBox(Self, StartBoxBtn);
 end;
 
 // Windows-Eigenschaften (Toolbar, Menü, Alt+Eingabetaste).
@@ -5473,11 +5504,11 @@ begin
     PanelBottom.Visible    := False;
     FInfoPreviewSource := ShellList;
     FInfoPreviewName := SelFile;
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
     MemoSearchOpen;
   end;
 
-  MemoBtn.Visible := True;
+  SetMemoButtonVisible(True);
   Info_Anzeigen   := False;
 end;
 
@@ -5571,11 +5602,11 @@ begin
     PanelBottom.Visible    := False;
     FInfoPreviewSource := ShellList;
     FInfoPreviewName := SelFile;
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
     MemoSearchOpen;
   end;
 
-  MemoBtn.Visible := True;
+  SetMemoButtonVisible(True);
 end;
 
 // PDF Passwortschutz entfernen
@@ -6124,7 +6155,7 @@ begin
     PDF_Erstellung.Visible := False;
     FormatBtn.Visible := False;
     PanelBottom.Visible := False;
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
 
     // Ghostscript-Optimierung als separate, ausdrücklich bestätigte Aktion.
     if FileExists(GhostscriptExe) then
@@ -6272,7 +6303,7 @@ begin
 
   PDFReportActive := True;
   ShowBottomPreview;
-  MemoBtn.Visible := True;
+  SetMemoButtonVisible(True);
   PDF_Erstellung.Visible := False;
   FormatBtn.Visible := False;
   PanelBottom.Visible := False;
@@ -6512,6 +6543,95 @@ begin
   Application.BringToFront;
   BringToFront;
   SetForegroundWindow(Handle);
+end;
+
+// Ein eigenes, unsichtbares Nachrichtenfenster bleibt bei einer
+// Neuerzeugung des Hauptfenster-Handles gueltig (DPI, Fensterstil usw.).
+function TFreePDF64_Form.RegisterMainHotkey: Boolean;
+begin
+  if FMainHotkeyHandle <> 0 then Exit(True);
+  Result := False;
+  try
+    FMainHotkeyHandle := AllocateHWnd(MainHotkeyWindowProc);
+    if FMainHotkeyHandle = 0 then Exit;
+    Result := RegisterHotKey(FMainHotkeyHandle, FP_MAIN_HOTKEY_ID,
+      MOD_CONTROL or MOD_ALT or FP_HOTKEY_NOREPEAT, Ord('F'));
+  except
+    Result := False;
+  end;
+  if not Result then UnregisterMainHotkey;
+end;
+
+procedure TFreePDF64_Form.UnregisterMainHotkey;
+begin
+  if FMainHotkeyHandle = 0 then Exit;
+  UnregisterHotKey(FMainHotkeyHandle, FP_MAIN_HOTKEY_ID);
+  DeallocateHWnd(FMainHotkeyHandle);
+  FMainHotkeyHandle := 0;
+end;
+
+procedure TFreePDF64_Form.MainHotkeyWindowProc(var Msg: TMessage);
+var Dialog: TCustomForm;
+begin
+  if (Msg.Msg <> WM_HOTKEY) or (Msg.WParam <> FP_MAIN_HOTKEY_ID) then
+  begin
+    Msg.Result := DefWindowProc(FMainHotkeyHandle, Msg.Msg, Msg.WParam, Msg.LParam);
+    Exit;
+  end;
+  Msg.Result := 0;
+  if (FMainHotkeyHandle = 0) or not FormLoaded or FExplicitExit or
+     (csDestroying in ComponentState) or FRestoringMainWindow then Exit;
+  try
+    // Ein bereits geoeffneter modaler Dialog bleibt im Vordergrund;
+    // das deaktivierte Hauptfenster darf ihm nicht den Fokus entziehen.
+    if Application.ModalLevel > 0 then
+    begin
+      Dialog := Screen.ActiveForm;
+      if Assigned(Dialog) and (Dialog <> Self) and Dialog.Visible then
+      begin
+        Dialog.BringToFront;
+        SetForegroundWindow(Dialog.Handle);
+      end;
+      Exit;
+    end;
+    // Keine unnoetige Neuzeichnung oder Fokusverschiebung im Vordergrund.
+    if Visible and not TrayIcon1.Visible and (WindowState <> wsMinimized) and
+       not IsIconic(Handle) and (GetForegroundWindow = Handle) then Exit;
+    // Dieselbe optimierte Routine wie fuer Taskleiste und Infobereich.
+    RestoreMainWindow(False);
+  except
+    Application.HandleException(Self);
+  end;
+end;
+
+procedure TFreePDF64_Form.MainHotkeyClick(Sender: TObject);
+var Ini: TIniFile;
+begin
+  if FMainHotkeyHandle <> 0 then
+  begin
+    UnregisterMainHotkey;
+    FMainHotkeyMenu.Checked := False;
+  end
+  else
+  begin
+    FMainHotkeyMenu.Checked := RegisterMainHotkey;
+    if not FMainHotkeyMenu.Checked then
+    begin
+      FMainHotkeyMenu.Caption := FP_MAIN_HOTKEY_CAPTION + ' (nicht verfügbar)';
+      MessageDlgCenter('Strg+Alt+F ist bereits belegt oder kann nicht registriert werden.',
+        mtInformation, [mbOK]);
+      Exit;
+    end;
+  end;
+  FMainHotkeyMenu.Caption := FP_MAIN_HOTKEY_CAPTION;
+  // Nur diese bewusst geaenderte Option sofort sichern; keine
+  // Fensterpositionen, Registerkarten oder anderen Optionen ueberschreiben.
+  Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+  try
+    Ini.WriteBool('Start', FP_MAIN_HOTKEY_INI, FMainHotkeyMenu.Checked);
+  finally
+    Ini.Free;
+  end;
 end;
 
 // Einfacher Klick auf TrayIcon
@@ -8292,7 +8412,7 @@ begin
     PDF_Erstellung.Visible := False;
     FormatBtn.Visible := False;
     PanelBottom.Visible := False;
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
     MemoSelectAndScroll(0, 0);
     MemoSearchOpen;
     Result := True;
@@ -8338,7 +8458,7 @@ begin
       FormatBtn.Visible      := False;
       PanelBottom.Visible    := False;
 
-      MemoBtn.Visible := True;
+      SetMemoButtonVisible(True);
       FTextPreviewSource := nil;
       FZipTextPreviewSide := FActiveListSide;
       MemoSearchOpen;
@@ -8463,7 +8583,7 @@ begin
       FormatBtn.Visible      := False;
       PanelBottom.Visible    := False;
 
-      MemoBtn.Visible := True;
+      SetMemoButtonVisible(True);
       FZipTextPreviewSide := 0;
       FTextPreviewSource := PreviewSource;
       MemoSearchOpen;
@@ -10446,6 +10566,7 @@ end;
 procedure TFreePDF64_Form.FormCloseQuery(Sender: TObject;
   var CanClose: Boolean);
 begin
+  HideStartBox;
   // Nur das Hauptprogramm darf den Dateizaehler beim Beenden sichern.
   // AllesSpeichern wird dabei absichtlich NICHT aufgerufen.
   if FExplicitExit or not KlickaufX.Checked then
@@ -10874,6 +10995,7 @@ procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Bool
 var Side, PartialIndex: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     LeftList, RightList, TargetList: TWinControl;
 begin
+  if HandleStartBoxMessage(Msg, Handled) then Exit;
   // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
   // auch wenn Umschalt zwischen zwei Tastendrücken gehalten wird.
   // Nur die automatische Tastenwiederholung behält den bisherigen Modus.
@@ -11155,7 +11277,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
       if (C = FDriveBars[1]) or (C = FDriveBars[2]) then Continue;
       // Registerkarten auch bei aktiver ZIP-Ansicht bedienbar lassen.
       if (C = FFolderTabPanel[1]) or (C = FFolderTabPanel[2]) then Continue;
-      if (C = Btn_Copy) or (C = Btn_Move) or (C = Btn_View) or (C = BtnEditor) or (C = MemoBtn) or
+      if (C = StartBoxBtn) or IsStartBoxControl(C) then Continue;
+      if (C = Btn_Copy) or (C = Btn_Move) or (C = Btn_View) or (C = BtnEditor) or (C = MemoBtnSlot) or (C = MemoBtnHost) or (C = MemoBtn) or
          (C = Memo1) or (C = Btn_NewFolder) or (C = Btn_Delete) then Continue;
       if (C is TWinControl) and (TWinControl(C).ControlCount > 0) then
         Walk(TWinControl(C))
@@ -11174,10 +11297,11 @@ procedure TFreePDF64_Form.ZipTestGuard;
     end;
   begin
     // Schnellsuche und Dateien > Beenden bleiben immer erreichbar.
-    if (M = Schnellsuche1) or (M = Exit1) then Exit;
+    if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) then Exit;
     // Hilfe einschliesslich aller Untermenues auch im ZIP-Fenster freigeben.
     if M = Hilfe1 then Exit;
-    if IsAncestorOf(Schnellsuche1) or IsAncestorOf(Exit1) then
+    if IsAncestorOf(Schnellsuche1) or IsAncestorOf(Exit1) or
+       IsAncestorOf(StartBoxMenu) then
     begin
       for J := 0 to M.Count - 1 do GuardMenu(M.Items[J]);
     end
@@ -13412,7 +13536,9 @@ var
   Entry: string;
   ParentGuid: TGUID;
   PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
+  WantMainHotkey: Boolean;
 begin
+  WantMainHotkey := True;
   FOneDriveRoots := TStringList.Create;
   FOneDriveRoots.CaseSensitive := False;
   ReadOneDriveRoots(FOneDriveRoots);
@@ -13559,6 +13685,7 @@ begin
         'Folder', 'ShowSystemFiles', Systemdateienanzeigen1.Checked);
 
       // Startoptionen
+      WantMainHotkey := Ini.ReadBool('Start', FP_MAIN_HOTKEY_INI, True);
       InDenTray.Checked := Ini.ReadBool('Start', 'System Tray', InDenTray.Checked);
       Systray_Taskleiste.Checked := Ini.ReadBool('Start', 'System Tray/Taskbar', Systray_Taskleiste.Checked);
       KlickaufX.Checked := Ini.ReadBool('Start', 'Minimize', KlickaufX.Checked);
@@ -13626,6 +13753,20 @@ begin
   end
   else
     Splash1.Checked := True;
+
+  FMainHotkeyMenu := TMenuItem.Create(MainMenu1);
+  FMainHotkeyMenu.Caption := FP_MAIN_HOTKEY_CAPTION;
+  FMainHotkeyMenu.AutoCheck := False;
+  FMainHotkeyMenu.OnClick := MainHotkeyClick;
+  WindowsIntegration1.Insert(Autostart.MenuIndex + 1, FMainHotkeyMenu);
+  // Bei belegter Kombination keinen Startdialog erzwingen. Ein Klick
+  // auf den ungecheckten Eintrag erlaubt einen erneuten Versuch.
+  if WantMainHotkey then
+  begin
+    FMainHotkeyMenu.Checked := RegisterMainHotkey;
+    if not FMainHotkeyMenu.Checked then
+      FMainHotkeyMenu.Caption := FP_MAIN_HOTKEY_CAPTION + ' (nicht verfügbar)';
+  end;
 
   MenuItemRightJustify(Hilfe1);
 
@@ -13782,7 +13923,11 @@ var
 begin
   // Die minimierte Fenstergröße nicht für Spalten, Panels und Buttons verwenden.
   if (WindowState = wsMinimized) or
-     (HandleAllocated and IsIconic(Handle)) then Exit;
+     (HandleAllocated and IsIconic(Handle)) then
+  begin
+    HideStartBox;
+    Exit;
+  end;
   // Auch bei wsMaximized ausgleichen; nicht nur bei wsNormal.
   if FormLoaded and ResizeEqual.Checked then
   begin
@@ -13816,6 +13961,8 @@ begin
     QueueFolderTabLayout(nil);
     if FavoritePopupVisible(1) then LayoutFavorites(1);
     if FavoritePopupVisible(2) then LayoutFavorites(2);
+    LayoutStartBox;
+    if MemoBtnHost.Visible then LayoutMemoButton;
     PostMessage(Handle, WM_APP + 173, 0, 0);
   end;
 end;
@@ -14852,7 +14999,7 @@ begin
   // Fenster wurde minimiert
   if Message.CmdType and $FFF0 = SC_MINIMIZE then
   begin
-
+    HideStartBox;
     if FreePDF64_Form.Visible then
     begin
       if Systray_Taskleiste.Checked then
@@ -15341,11 +15488,16 @@ begin
   end;
   DisableAlign;
   try
-    PDFPanel.Parent := Self;
-    PDFPanel.Left := 0;
-    PDFPanel.Top := 0;
-    PDFPanel.Width := ClientWidth;
-    PDFPanel.Height := ClientHeight - ToolBar1.Height;
+    // Untere Bedienleiste und Splitter vor der Hoehenaenderung ausblenden.
+    // Sonst richtet VCL die bildschirmhohe Vorschau kurz oberhalb dieser
+    // Elemente aus und ueberdeckt dabei die Toolbar.
+    PanelBottom.Visible := False;
+    Splitter3.Visible := False;
+    // Vorschau direkt unter der Toolbar platzieren; kein Zwischenzustand
+    // mit Top = 0, der die Toolbar kurzfristig ueberdeckt.
+    if PDFPanel.Parent <> Self then PDFPanel.Parent := Self;
+    PDFPanel.SetBounds(0, TopPanel.Top + TopPanel.Height, ClientWidth,
+      Max(0, ClientHeight - TopPanel.Top - TopPanel.Height));
     PDFPanel.Visible := True;
     PDFPanel.BringToFront;
   finally
@@ -20079,7 +20231,7 @@ begin
     end;
 
     // Abbruch-Button für Memofenster
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
   end
 
   // Rechte Maustaste ? Panel schließen oder Log extern öffnen
@@ -20137,7 +20289,7 @@ begin
       PanelBottom.Visible    := False;
     end;
 
-    MemoBtn.Visible := True;
+    SetMemoButtonVisible(True);
   end;
 
   if FBottomPreviewActive and (Memo1.Lines.Count > 0) then
@@ -20167,7 +20319,7 @@ begin
     FormatBtn.Visible      := False;
     PanelBottom.Visible    := False;
   end;
-  MemoBtn.Visible := True;
+  SetMemoButtonVisible(True);
 
   if FBottomPreviewActive and (Memo1.Lines.Count > 0) then
     MemoSearchOpen;
@@ -20928,6 +21080,38 @@ begin
     end;
 end;
 
+// Der native Separator bleibt immer an seinem Platz. Der Memo-Button
+// ist ein Geschwisterfenster der Toolbar, kein eingebettetes Toolbar-Control.
+procedure TFreePDF64_Form.LayoutMemoButton;
+var
+  X, Y, W, H: Integer;
+begin
+  if not Assigned(MemoBtnHost) or not Assigned(MemoBtnSlot) then Exit;
+  X := ToolBar1.Left + MemoBtnSlot.Left;
+  Y := ToolBar1.Top + MemoBtnSlot.Top;
+  W := MemoBtnSlot.Width;
+  H := MemoBtnSlot.Height;
+  if (W <= 0) or (H <= 0) then Exit;
+  if (MemoBtnHost.Left <> X) or (MemoBtnHost.Top <> Y) or
+     (MemoBtnHost.Width <> W) or (MemoBtnHost.Height <> H) then
+    MemoBtnHost.SetBounds(X, Y, W, H);
+end;
+
+procedure TFreePDF64_Form.SetMemoButtonVisible(AVisible: Boolean);
+begin
+  if AVisible then
+  begin
+    LayoutMemoButton;
+    if not MemoBtnHost.Visible then
+    begin
+      MemoBtnHost.BringToFront;
+      MemoBtnHost.Visible := True;
+    end;
+  end
+  else if MemoBtnHost.Visible then
+    MemoBtnHost.Visible := False;
+end;
+
 procedure TFreePDF64_Form.MemoBtnClick(Sender: TObject);
 var
   PreviewSource, InfoSource: TLMDShellList;
@@ -20972,10 +21156,11 @@ begin
           PDFPanel.Visible := False;
         end;
         PDFPanel.Height := FBottomPreviewHeight;
+        Splitter3.Visible := not FBottomCollapsed;
       end
       else
         PDFPanel.Height := PDFPanelH;
-      MemoBtn.Visible := False;
+      SetMemoButtonVisible(False);
       PDF_Erstellung.Visible := True;
       FormatBtn.Visible := True;
       PanelBottom.Visible := True;
