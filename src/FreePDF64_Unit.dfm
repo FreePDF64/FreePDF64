@@ -2346,6 +2346,7 @@
       Caption = 'Anderes'
       object StartBoxMenu: TMenuItem
         Caption = 'StartBox'
+        ShortCut = 32851
         OnClick = StartBoxClick
       end
       object Editoraufrufen1: TMenuItem

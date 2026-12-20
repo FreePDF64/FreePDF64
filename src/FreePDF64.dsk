@@ -10,9 +10,9 @@ File_7=TSourceModule,'D:\Delphi\FreePDF64\Auswahl_Unit.pas',0,1,11,9,38,0,0,,
 File_8=TSourceModule,'D:\Delphi\FreePDF64\Encrypt_Unit.pas',0,1,1,1,1,0,0,,
 
 [Modules]
-Module0=D:\Delphi\FreePDF64\OfficeLauncher.pas
-Module1=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
-Module2=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module0=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
+Module1=D:\Delphi\FreePDF64\FreePDF64.dproj
+Module2=D:\Delphi\FreePDF64\OfficeLauncher.pas
 Module3=D:\Delphi\FreePDF64\Info_Unit.pas
 Module4=D:\Delphi\FreePDF64\Einstellungen_Unit.pas
 Module5=D:\Delphi\FreePDF64\uFreePDFDocumentTools.pas
@@ -22,14 +22,14 @@ Module8=D:\Delphi\FreePDF64\Suchen.pas
 Count=9
 EditWindowCount=1
 
-[D:\Delphi\FreePDF64\OfficeLauncher.pas]
-ModuleType=TSourceModule
-
 [D:\Delphi\FreePDF64\FreePDF64_Unit.pas]
 ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\FreePDF64.dproj]
 ModuleType=TBaseProject
+
+[D:\Delphi\FreePDF64\OfficeLauncher.pas]
+ModuleType=TSourceModule
 
 [D:\Delphi\FreePDF64\Info_Unit.pas]
 ModuleType=TSourceModule
@@ -51,7 +51,7 @@ ModuleType=TSourceModule
 
 [EditWindow0]
 ViewCount=9
-CurrentEditView=D:\Delphi\FreePDF64\OfficeLauncher.pas
+CurrentEditView=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 View0=0
 View1=1
 View2=2
@@ -83,13 +83,13 @@ BorlandEditorCodeExplorer=BorlandEditorCodeExplorer@EditWindow0
 TopPanelSize=0
 LeftPanelSize=1896
 LeftPanelClients=PropertyInspector,DockSite3
-LeftPanelData=00000800010100000000B30E0000000000000168070000000000000100000000570E000009000000446F636B53697465330100000000221A00001100000050726F7065727479496E73706563746F72FFFFFFFF
+LeftPanelData=0000080001010000000016120000000000000168070000000000000100000000570E000009000000446F636B53697465330100000000272000001100000050726F7065727479496E73706563746F72FFFFFFFF
 RightPanelSize=1997
 RightPanelClients=DockSite2,DockSite4
-RightPanelData=00000800010100000000B30E00000000000001CD0700000000000001000000004912000009000000446F636B53697465320100000000221A000009000000446F636B5369746534FFFFFFFF
-BottomPanelSize=1449
+RightPanelData=00000800010100000000161200000000000001CD0700000000000001000000004912000009000000446F636B536974653201000000002720000009000000446F636B5369746534FFFFFFFF
+BottomPanelSize=0
 BottomPanelClients=MessageView,DockSite1
-BottomPanelData=0000080001020100000009000000446F636B5369746531B94400000000000002A9050000000000000100000000B94400000F0000004D65737361676556696577466F726DFFFFFFFF
+BottomPanelData=000008000102020000000F0000004D65737361676556696577466F726D09000000446F636B53697465311534000000000000022606000000000000FFFFFFFF
 BottomMiddlePanelSize=0
 BottomMiddlePanelClients=DockSite0,GraphDrawingModel
 BottomMiddelPanelData=0000080001020200000009000000446F636B536974653010000000477261706844726177696E67566965779B1D00000000000002F206000000000000FFFFFFFF
@@ -99,7 +99,7 @@ CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 CursorX=32
 CursorY=7017
-TopLine=7001
+TopLine=6968
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -154,7 +154,7 @@ CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\Anleitung_Unit.pas
 CursorX=34
 CursorY=84
-TopLine=84
+TopLine=86
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -265,18 +265,18 @@ StayOnTop=0
 [MessageView]
 PercentageSizes=1
 Create=1
-Visible=1
+Visible=0
 Docked=1
 State=0
 Left=0
-Top=68
-Width=9896
-Height=1201
+Top=0
+Width=2771
+Height=1417
 MaxLeft=-1
 MaxTop=-1
-ClientWidth=9896
-ClientHeight=1201
-TBDockHeight=1201
+ClientWidth=2771
+ClientHeight=1417
+TBDockHeight=1417
 LRDockWidth=2771
 Dockable=1
 StayOnTop=0
@@ -290,11 +290,11 @@ State=0
 Left=0
 Top=0
 Width=1997
-Height=1794
+Height=3426
 MaxLeft=-1
 MaxTop=-1
 ClientWidth=1997
-ClientHeight=1794
+ClientHeight=3426
 TBDockHeight=7152
 LRDockWidth=1997
 Dockable=1
@@ -309,11 +309,11 @@ State=0
 Left=0
 Top=861
 Width=1896
-Height=2863
+Height=4495
 MaxLeft=-1
 MaxTop=-1
 ClientWidth=1896
-ClientHeight=2863
+ClientHeight=4495
 PixelsPerInch=240
 MonitorNum=0
 TBDockHeight=9010
@@ -321,6 +321,11 @@ LRDockWidth=1896
 Dockable=1
 StayOnTop=0
 SplitPos=111
+
+[PropInspDesignerSelection]
+ArrangeBy=Name
+SelectedItem=Action,
+ExpandedItems=Anchors=0,BorderIcons=0
 
 [frmDesignPreview]
 PercentageSizes=1
@@ -747,11 +752,11 @@ State=0
 Left=0
 Top=1079
 Width=1997
-Height=1794
+Height=3426
 MaxLeft=-1
 MaxTop=-1
 ClientWidth=1997
-ClientHeight=1794
+ClientHeight=3426
 PixelsPerInch=240
 MonitorNum=0
 TBDockHeight=9010

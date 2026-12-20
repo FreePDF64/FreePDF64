@@ -375,7 +375,7 @@ begin
     'Beim Wiederherstellen aus der Taskleiste sowie beim ersten Aufruf aus dem Infobereich (Tray) wird das Hauptfenster vor der Anzeige fertig gezeichnet.');
   FChapters.Add('StartBox');
   FContent.Add('@Programmstarter' + #10 +
-    'StartBox über die Symbolleiste, Anderes > StartBox oder das Tray-Menü als Dropdown direkt unter der StartBox-Schaltfläche öffnen.' + #10 +
+    'StartBox über die Symbolleiste, Anderes > StartBox, Alt+S oder das Tray-Menü als Dropdown direkt unter der StartBox-Schaltfläche öffnen.' + #10 +
     'Programme und Dateien über Hinzufügen > Datei(en) auswählen eintragen (Mehrfachauswahl möglich). Ordner, Pfade und Webseiten über Pfad / Internetadresse eingeben oder per Drag & Drop hinzufügen. ZIP-Einträge zuerst entpacken.' + #10 +
     'Rechtsklick auf einen Eintrag: umbenennen, Ziel ändern, verschieben, löschen oder als Administrator ausführen. Buttons per Ziehen umsortieren.' + #10 +
     'Office-Programme werden beim ersten Aufruf erkannt (erneut über Rechtsklick auf freie Fläche). Alle Einträge werden sofort in der FreePDF64.ini gespeichert.' + #10 +
