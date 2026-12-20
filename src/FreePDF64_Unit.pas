@@ -7001,22 +7001,26 @@ procedure TFreePDF64_Form.Btn_RenameClick(Sender: TObject);
 var
   OldPath, NewPath, NewName: string;
   Err: Cardinal;
-  TreeSide, SelectionLength: Integer;
+  TreeSide, SelectionLength, I, J: Integer;
   CenterControl: TWinControl;
+  TargetList: TLMDShellList;
 begin
   OldPath := '';
   CenterControl := LMDShellList1;
+  TargetList := nil;
   TreeSide := 0;
   if LMDShellList1.Focused and Assigned(LMDShellList1.Selected) then
   begin
     if LMDShellList1.Selected.Caption = '..' then Exit;
     OldPath := LMDShellList1.SelectedItem.PathName;
+    TargetList := LMDShellList1;
   end
   else if LMDShellList2.Focused and Assigned(LMDShellList2.Selected) then
   begin
     if LMDShellList2.Selected.Caption = '..' then Exit;
     OldPath := LMDShellList2.SelectedItem.PathName;
     CenterControl := LMDShellList2;
+    TargetList := LMDShellList2;
   end
   else if LMDShellTree1.Focused and Assigned(LMDShellTree1.Selected) then
   begin
@@ -7051,6 +7055,7 @@ begin
     ShowMessage('Ungültiger Datei- oder Verzeichnisname.');
     Exit;
   end;
+
   NewPath := ExtractFilePath(OldPath) + NewName;
   if not Winapi.Windows.MoveFile(PChar(OldPath), PChar(NewPath)) then
   begin
@@ -7058,9 +7063,37 @@ begin
     ShowMessage('Umbenennen fehlgeschlagen: ' + SysErrorMessage(Err));
     Exit;
   end;
+
+  if not (FileExists(NewPath) or DirectoryExists(NewPath)) then
+  begin
+    ShowMessage('Das Umbenennen wurde nicht bestätigt. Die Auswahl bleibt unverändert.');
+    Exit;
+  end;
+
   if TreeSide = 1 then LMDShellFolder1.ChDir(NewPath);
   if TreeSide = 2 then LMDShellFolder2.ChDir(NewPath);
+
   RefreshBtClick(Sender);
+
+  // Den nativen ListView-Fokus genauso setzen wie bei "Neuer Ordner".
+  // ItemIndex, Selected und Focused müssen auf denselben Eintrag zeigen,
+  // damit die nächste Cursortaste von der umbenannten Datei aus weitergeht.
+  if Assigned(TargetList) and (TreeSide = 0) then
+  begin
+    if TargetList.CanFocus then TargetList.SetFocus;
+    for I := 0 to TargetList.Items.Count - 1 do
+      if SameText(TargetList.Items[I].Caption, NewName) then
+      begin
+        for J := 0 to TargetList.Items.Count - 1 do
+          if J <> I then TargetList.Items[J].Selected := False;
+        TargetList.ItemIndex := I;
+        TargetList.Selected := TargetList.Items[I];
+        TargetList.Items[I].Selected := True;
+        TargetList.Items[I].Focused := True;
+        TargetList.Items[I].MakeVisible(False);
+        Break;
+      end;
+  end;
 end;
 
 procedure TFreePDF64_Form.Btn_RenameMouseDown(Sender: TObject;
