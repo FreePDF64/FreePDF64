@@ -99,7 +99,7 @@ CustomEditViewType=TEditView
 Module=D:\Delphi\FreePDF64\FreePDF64_Unit.pas
 CursorX=6
 CursorY=4041
-TopLine=4026
+TopLine=1
 LeftCol=1
 Elisions=
 Bookmarks=
@@ -316,7 +316,7 @@ ClientWidth=1896
 ClientHeight=2863
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
@@ -324,8 +324,8 @@ SplitPos=111
 
 [PropInspDesignerSelection]
 ArrangeBy=Name
-SelectedItem=Caption,
-ExpandedItems=Anchors=0,BorderIcons=0,LiveBindings=0,LiveBindings-Designer=0,Margins=0
+SelectedItem=Name,
+ExpandedItems=LiveBindings-Designer=0,Anchors=0,BevelEdges=0
 
 [frmDesignPreview]
 PercentageSizes=1
@@ -707,7 +707,7 @@ ClientWidth=1997
 ClientHeight=4525
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0
@@ -733,7 +733,7 @@ ClientWidth=1896
 ClientHeight=3456
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1896
 Dockable=1
 StayOnTop=0
@@ -759,7 +759,7 @@ ClientWidth=1997
 ClientHeight=1794
 PixelsPerInch=240
 MonitorNum=0
-TBDockHeight=8382
+TBDockHeight=9010
 LRDockWidth=1997
 Dockable=1
 StayOnTop=0

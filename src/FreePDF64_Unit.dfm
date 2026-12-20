@@ -103,8 +103,6 @@
       AllowTextButtons = True
       ShowHint = True
       TabOrder = 0
-      ExplicitLeft = 70
-      ExplicitTop = 32
       object FolderBtn: TToolButton
         Left = 0
         Top = 0
@@ -2512,10 +2510,6 @@
     object N18: TMenuItem
       Caption = '-'
     end
-    object StartBoxTrayMenu: TMenuItem
-      Caption = 'StartBox'
-      OnClick = StartBoxClick
-    end
     object Wiederherstellen2: TMenuItem
       Caption = 'Wiederherstellen'
       Visible = False
@@ -2550,6 +2544,12 @@
       ImageIndex = 1
       ImageName = 'Item16'
       OnClick = SearchBtnClick
+    end
+    object StartBoxTrayMenu: TMenuItem
+      Caption = 'StartBox'
+      ImageIndex = 13
+      ImageName = 'StartBox'
+      OnClick = StartBoxClick
     end
     object FreePDF64Viewerffnen1: TMenuItem
       Caption = 'FreePDF64-Viewer '#246'ffnen'
@@ -76883,6 +76883,11 @@
         CollectionIndex = 71
         CollectionName = 'Favoriten_Lesezeichen'
         Name = 'Favoriten_Lesezeichen'
+      end
+      item
+        CollectionIndex = 72
+        CollectionName = 'StartBox'
+        Name = 'StartBox'
       end>
     ImageCollection = ImageCollection1
     Width = 38
