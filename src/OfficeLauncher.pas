@@ -59,6 +59,7 @@ type
     FGeneralPopup: TPopupMenu;
     FPopupButton: TBitBtn;
     FReady, FLayoutBusy: Boolean;
+    FPreviousFocus: HWND;
     function Px(Value: Integer): Integer;
     function AddEntry(const ACaption, Target: string): TBitBtn;
     function AddTarget(const Target: string; Persist: Boolean = True): Boolean;
@@ -100,6 +101,7 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Reveal(AAnchor: TControl);
+    procedure Dismiss;
   end;
 
 var
@@ -570,11 +572,57 @@ end;
 procedure TStartBoxPanel.Reveal(AAnchor: TControl);
 begin
   FAnchor := AAnchor;
+  if not Visible then FPreviousFocus := GetFocus;
   LayoutButtons;
   BringToFront;
   Show;
   BringToFront;
   if FAdd.CanFocus then FAdd.SetFocus;
+end;
+
+// Das Dropdown ueberdeckt nur einen kleinen Ausschnitt des Hauptfensters.
+// Unter dem geschlossenen Panel genau diesen Ausschnitt in einem Durchgang
+// zeichnen; weder das Hauptfenster noch beide Dateilisten komplett invalidieren.
+procedure TStartBoxPanel.Dismiss;
+var
+  Host: TWinControl;
+  Previous: TWinControl;
+  R: TRect;
+  W: HWND;
+begin
+  if not Visible then Exit;
+  Host := Parent;
+  if (Host = nil) or not HandleAllocated or not Host.HandleAllocated then
+  begin
+    Hide;
+    FPreviousFocus := 0;
+    Exit;
+  end;
+  R := BoundsRect;
+  W := GetFocus;
+  // Den Fokus nicht vom VCL-Tabreihenfolge-Fallback auf einen zufaelligen
+  // Button bzw. das andere Dateifenster verschieben lassen.
+  if not (csDestroying in Host.ComponentState) and
+     (GetActiveWindow = Host.Handle) and not IsIconic(Host.Handle) and
+     ((W = Handle) or IsChild(Handle, W)) and
+     (FPreviousFocus <> 0) and IsChild(Host.Handle, FPreviousFocus) and
+     not IsChild(Handle, FPreviousFocus) then
+  begin
+    Previous := Vcl.Controls.FindControl(FPreviousFocus);
+    if Assigned(Previous) and Previous.CanFocus then Previous.SetFocus;
+  end;
+  FPreviousFocus := 0;
+  // Native Sichtbarkeit ohne loeschenden Zwischenaufbau aendern, dann
+  // VCL-Sichtbarkeit synchronisieren. Der Bereich wird sofort nachgezeichnet.
+  if IsWindowVisible(Handle) and not IsIconic(Host.Handle) then
+  begin
+    SetWindowPos(Handle, 0, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or
+      SWP_NOZORDER or SWP_NOACTIVATE or SWP_HIDEWINDOW or SWP_NOREDRAW);
+    Hide;
+    RedrawWindow(Host.Handle, @R, 0,
+      RDW_INVALIDATE or RDW_ALLCHILDREN or RDW_UPDATENOW);
+  end
+  else Hide;
 end;
 
 procedure TStartBoxPanel.Resized(Sender: TObject);
@@ -830,7 +878,7 @@ procedure TStartBoxPanel.Launch(const Target: string; AsAdmin: Boolean);
 var R: HINST; Verb, WorkDir: string;
     Shell, WindowsList, Loc, Root, DesktopHandle: OleVariant;
 begin
-  Hide;
+  Dismiss;
   if not IsTarget(Target) then
   begin
     MessageDlg('Das gespeicherte Ziel ist nicht erreichbar.', mtWarning, [mbOK], 0);
@@ -1075,7 +1123,7 @@ end;
 procedure ToggleStartBox(AOwner: TWinControl; AAnchor: TControl);
 begin
   EnsureStartBox(AOwner);
-  if StartBox.Visible then StartBox.Hide
+  if StartBox.Visible then StartBox.Dismiss
   else StartBox.Reveal(AAnchor);
 end;
 
@@ -1089,7 +1137,7 @@ end;
 
 procedure HideStartBox;
 begin
-  if Assigned(StartBox) and StartBox.Visible then StartBox.Hide;
+  if Assigned(StartBox) and StartBox.Visible then StartBox.Dismiss;
 end;
 
 procedure LayoutStartBox;

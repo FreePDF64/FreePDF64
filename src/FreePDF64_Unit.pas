@@ -771,6 +771,7 @@ type
       FFolderChangeActive1, FFolderChangeActive2: Boolean;
       FFolderRedrawLocked: array[1..2] of Boolean;
       FColumnQuietUntil: array[1..2] of UInt64;
+      FFastNavigationPaint: array[1..2] of Boolean;
       FColumnQuietTimer: TTimer;
       FColumnLayoutPendingSides: Integer;
       FListInputUntil: array[1..2] of UInt64;
@@ -1525,6 +1526,7 @@ begin
   if (uMsg = WM_NCDESTROY) then
   begin
     Form.FColumnQuietUntil[Side] := 0;
+    Form.FFastNavigationPaint[Side] := False;
     Form.FFolderRedrawLocked[Side] := False;
     Form.ClearOneDriveRows(Side);
   end;
@@ -8507,74 +8509,96 @@ end;
 
 procedure TFreePDF64_Form.Btn_ViewClick(Sender: TObject);
 var
-  I: Integer;
-  Param: String;
+  I, Side: Integer;
+  Param, Path: string;
   PreviewSource: TLMDShellList;
+  PreviewFolder: TLMDShellFolder;
+  Rows: TArray<Integer>;
+  Paths: TStringList;
   PreviewRoot, OriginalPath: string;
 begin
   if (FActiveListSide in [1, 2]) and Assigned(FZipViews[FActiveListSide]) then
   begin ZipPreviewCommand(False); Exit; end;
-  if (LMDShellList1.Focused and Assigned(LMDShellList1.Selected)) = True then
+  if LMDShellList1.Focused then
   begin
+    Side := 1;
     PreviewSource := LMDShellList1;
-    Auswahl := LMDShellList1.SelectedItem.PathName;
+    PreviewFolder := LMDShellFolder1;
   end
-  else if (LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True then
+  else if LMDShellList2.Focused then
   begin
+    Side := 2;
     PreviewSource := LMDShellList2;
-    Auswahl := LMDShellList2.SelectedItem.PathName;
+    PreviewFolder := LMDShellFolder2;
   end
   else
     Exit;
+  if PreviewSource.IsEditing then Exit;
 
-  // ZIP-Dateien niemals als Text laden (auch nicht bei großen Archiven).
-  if SameText(ExtractFileExt(Auswahl), '.zip') then
+  // Rote Markierungen haben Vorrang vor dem blauen Cursor.
+  // FileOperationRows schliesst den kuenstlichen Eltern-Eintrag bereits aus.
+  Rows := FileOperationRows(PreviewSource, PreviewFolder, Side);
+  if Length(Rows) = 0 then
   begin
-    MessageDlgCenter('ZIP-Archive mit Enter öffnen.', mtInformation, [mbOK]);
-    Exit;
+    if Assigned(FMarkedPaths[Side]) and (FMarkedPaths[Side].Count > 0) then Exit;
+    I := ListView_GetNextItem(PreviewSource.Handle, -1, LVNI_FOCUSED);
+    if (I < 0) or (I >= PreviewSource.Items.Count) then Exit;
+    if PreviewSource.Items[I].Caption = '..' then Exit;
+    SetLength(Rows, 1);
+    Rows[0] := I;
   end;
-
-  PreviewRoot := '';
-  OriginalPath := Auswahl;
+  Paths := TStringList.Create;
   try
-  try
-    if not MatchText(ExtractFileExt(Auswahl), ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
-      Auswahl := ZipPreviewPath(Auswahl, PreviewRoot);
-    if ZipFolder(PreviewSource) and not MatchText(ExtractFileExt(Auswahl), ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) and not FileExists(Auswahl) then
-      raise Exception.Create('ZIP-Pfad nicht auflösbar: ' + Auswahl);
-  except
-    on E: Exception do begin MessageDlg(E.Message, mtError, [mbOK], 0); Exit; end;
-  end;
+    if not CollectOperationPaths(PreviewSource, Rows, Paths) then Exit;
+    // Verzeichnisse (auch in einer Mehrfachmarkierung) nie als Datei laden.
+    for I := Paths.Count - 1 downto 0 do
+      if (Paths[I] = '') or
+         (ExtractFileName(ExcludeTrailingPathDelimiter(Paths[I])) = '..') or
+         DirectoryExists(Paths[I]) then
+        Paths.Delete(I);
+    if Paths.Count = 0 then Exit;
+    Auswahl := Paths[0];
 
-  // Bilder wie PDFs im portablen Viewer anzeigen.
-  if MatchText(ExtractFileExt(OriginalPath), ['.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
-  begin
-    for I := 0 to PreviewSource.SelCount - 1 do
-      OpenZipPDFPreview(PreviewSource.SelectedItems[I].PathName);
-    Exit;
-  end;
-
-  // Alle markierten PDFs in einem einzigen Viewer-Aufruf übergeben.
-  // So gehen beim gleichzeitigen Start keine Dateien durch die
-  // Single-Instance-Weiterleitung verloren.
-  if SameText(ExtractFileExt(Auswahl), '.pdf') then
-  begin
-    if PreviewSource.SelCount = 0 then
-      OpenZipPDFPreview(OriginalPath)
-    else
-      for I := 0 to PreviewSource.SelCount - 1 do
-        OpenZipPDFPreview(PreviewSource.SelectedItems[I].PathName);
-    Exit;
-  end;
-
-  if (Uppercase(ExtractFileExt(Auswahl)) = ('.PRN')) or
-    (Uppercase(ExtractFileExt(Auswahl)) = ('.PS')) then
-  begin
-    Ghostscript := Einstellungen_Form.Edit1.Text;
-
-    if ((LMDShellList1.Focused and Assigned(LMDShellList1.Selected)) = True) or
-      ((LMDShellList2.Focused and Assigned(LMDShellList2.Selected)) = True) then
+    // ZIP-Dateien niemals als Text laden (auch nicht bei großen Archiven).
+    if SameText(ExtractFileExt(Auswahl), '.zip') then
     begin
+      MessageDlgCenter('ZIP-Archive mit Enter öffnen.', mtInformation, [mbOK]);
+      Exit;
+    end;
+
+    PreviewRoot := '';
+    OriginalPath := Auswahl;
+    try
+    try
+      if not MatchText(ExtractFileExt(Auswahl), ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
+        Auswahl := ZipPreviewPath(Auswahl, PreviewRoot);
+      if ZipFolder(PreviewSource) and not MatchText(ExtractFileExt(Auswahl), ['.pdf', '.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) and not FileExists(Auswahl) then
+        raise Exception.Create('ZIP-Pfad nicht auflösbar: ' + Auswahl);
+    except
+      on E: Exception do begin MessageDlg(E.Message, mtError, [mbOK], 0); Exit; end;
+    end;
+
+    // Bilder wie PDFs im portablen Viewer anzeigen.
+    if MatchText(ExtractFileExt(OriginalPath), ['.bmp', '.jpg', '.jpeg', '.png', '.tif', '.tiff']) then
+    begin
+      for Path in Paths do
+        OpenZipPDFPreview(Path);
+      Exit;
+    end;
+
+    // Alle markierten PDFs ueber die vorhandene Viewer-Weiterleitung oeffnen.
+    if SameText(ExtractFileExt(Auswahl), '.pdf') then
+    begin
+      for Path in Paths do
+        OpenZipPDFPreview(Path);
+      Exit;
+    end;
+
+    if (Uppercase(ExtractFileExt(Auswahl)) = ('.PRN')) or
+      (Uppercase(ExtractFileExt(Auswahl)) = ('.PS')) then
+    begin
+      Ghostscript := Einstellungen_Form.Edit1.Text;
+
       Param := '-dSAFER -dBATCH -r120 -dAutoRotatePages=/PageByPage "' +
         Auswahl + '"';
 
@@ -8589,46 +8613,48 @@ begin
 
       MessageDlgCenter('Anzeigen beendet!', mtInformation, [mbOk]);
       KillTask(Ghostscript);
-    end;
-  end
-  else
-  begin
-    try
-      MemoSearchClear(False);
-      LoadMemoFilePreview(Auswahl, PreviewRoot);
-    except
-      on E: Exception do
-      begin
-        MessageDlg(E.Message, mtError, [mbOK], 0);
-        Exit;
-      end;
-    end;
-
-    if Memo1.Lines.Count > 0 then
-    begin
-      PaneloverPrgB.Visible := True;
-      PaneloverPrgB.Caption := OriginalPath;
-
-      ShowBottomPreview;
-
-      PDF_Erstellung.Visible := False;
-      FormatBtn.Visible      := False;
-      PanelBottom.Visible    := False;
-
-      SetMemoButtonVisible(True);
-      FZipTextPreviewSide := 0;
-      FTextPreviewSource := PreviewSource;
-      MemoSearchOpen;
     end
     else
     begin
-      if FBottomPreviewActive or
-         (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) then
-        MemoBtnClick(Sender);
+      try
+        MemoSearchClear(False);
+        LoadMemoFilePreview(Auswahl, PreviewRoot);
+      except
+        on E: Exception do
+        begin
+          MessageDlg(E.Message, mtError, [mbOK], 0);
+          Exit;
+        end;
+      end;
+
+      if Memo1.Lines.Count > 0 then
+      begin
+        PaneloverPrgB.Visible := True;
+        PaneloverPrgB.Caption := OriginalPath;
+
+        ShowBottomPreview;
+
+        PDF_Erstellung.Visible := False;
+        FormatBtn.Visible      := False;
+        PanelBottom.Visible    := False;
+
+        SetMemoButtonVisible(True);
+        FZipTextPreviewSide := 0;
+        FTextPreviewSource := PreviewSource;
+        MemoSearchOpen;
+      end
+      else
+      begin
+        if FBottomPreviewActive or
+           (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) then
+          MemoBtnClick(Sender);
+      end;
     end;
-  end;
+    finally
+      DeleteZipRoot(PreviewRoot);
+    end;
   finally
-    DeleteZipRoot(PreviewRoot);
+    Paths.Free;
   end;
 end;
 
@@ -11942,6 +11968,7 @@ begin
       if FormLoaded and (FolderColumnQuietDelay(Side) = 30) and
          not OneDriveColumnTransition(Side) then
       begin
+        FFastNavigationPaint[Side] := not AtOriginalFolder;
         FColumnQuietUntil[Side] := 0;
         if not PostMessage(Handle, WM_APP + 173, Side, 0) then
           Perform(WM_APP + 173, Side, 0);
@@ -11955,6 +11982,7 @@ begin
           FColumnQuietTimer.Interval := 15;
           FColumnQuietTimer.OnTimer := ColumnQuietTimerTick;
         end;
+        FFastNavigationPaint[Side] := False;
         FColumnQuietUntil[Side] := GetTickCount64 + 75;
         FColumnQuietTimer.Enabled := True;
       end;
@@ -13305,7 +13333,15 @@ begin
     try
       ParentBeforeCount(LMDShellList1, LMDShellFolder1, Msg);
     finally
-      ClearNavigationAttributes(1);
+      // Nur den Cache der laufenden Navigation bis zur Abschlussgruppierung
+      // behalten; bei normalen Refreshs die Attribute weiterhin verwerfen.
+      if not FormLoaded or not Assigned(LMDShellFolder1.ActiveFolder) or
+         (FolderColumnQuietDelay(1) <> 30) or OneDriveColumnTransition(1) or
+         (SameText(FSelectionFolder[1], ExcludeTrailingPathDelimiter(
+           LMDShellFolder1.ActiveFolder.PathName)) and
+          not FFolderRedrawLocked[1] and
+          (FParentNavigationList <> LMDShellList1)) then
+        ClearNavigationAttributes(1);
     end;
   end;
   if (Msg.Msg = WM_PAINT) and (not Assigned(FZipViews[1]) or LMDShellList1.Visible) then
@@ -13500,7 +13536,15 @@ begin
     try
       ParentBeforeCount(LMDShellList2, LMDShellFolder2, Msg);
     finally
-      ClearNavigationAttributes(2);
+      // Nur den Cache der laufenden Navigation bis zur Abschlussgruppierung
+      // behalten; bei normalen Refreshs die Attribute weiterhin verwerfen.
+      if not FormLoaded or not Assigned(LMDShellFolder2.ActiveFolder) or
+         (FolderColumnQuietDelay(2) <> 30) or OneDriveColumnTransition(2) or
+         (SameText(FSelectionFolder[2], ExcludeTrailingPathDelimiter(
+           LMDShellFolder2.ActiveFolder.PathName)) and
+          not FFolderRedrawLocked[2] and
+          (FParentNavigationList <> LMDShellList2)) then
+        ClearNavigationAttributes(2);
     end;
   end;
   if (Msg.Msg = WM_PAINT) and (not Assigned(FZipViews[2]) or LMDShellList2.Visible) then
@@ -18666,8 +18710,12 @@ begin
         if not ((Length(CurrentPath) = 3) and (CurrentPath[2] = ':') and
           (CurrentPath[3] = '\')) then
           begin
-            I := FindNavigationRow(LMDShellList1, '..', '', UseCache);
-            if I >= 0 then j := I;
+            // In der bereits gruppierten Liste steht '..' normalerweise oben.
+            if LMDShellList1.Items[0].Caption <> '..' then
+            begin
+              I := FindNavigationRow(LMDShellList1, '..', '', UseCache);
+              if I >= 0 then j := I;
+            end;
           end;
         LMDShellList1.ItemIndex := j;
         LMDShellList1.Items[j].Selected := True;
@@ -18739,13 +18787,15 @@ begin
 
 
   finally
-    ClearNavigationAttributes(1);
     FFolderChangeActive1 := False;
-    // Nach echtem lokalen Verzeichniswechsel sofort den wartenden
-    // Layoutlauf zulassen. Cloud-/Netz-/ZIP-Sonderfaelle bleiben unveraendert.
-    if FormLoaded and PathChanged and (FParentNavigationList = nil) and
-       (FolderColumnQuietDelay(1) = 30) and not OneDriveColumnTransition(1) then
-      FColumnQuietUntil[1] := 0;
+    // Die Freigabe erst nach Rueckkehr aus LMD. Spaete Spaltenmeldungen
+    // sollen einen fertigen lokalen Ordner nicht erneut kuenstlich verzoegern.
+    if PathChanged then
+      FFastNavigationPaint[1] := FormLoaded and (FParentNavigationList = nil) and
+        (FolderColumnQuietDelay(1) = 30) and not OneDriveColumnTransition(1);
+    if FFastNavigationPaint[1] then FColumnQuietUntil[1] := 0;
+    if not PathChanged and not FFolderRedrawLocked[1] and
+       (FParentNavigationList <> LMDShellList1) then ClearNavigationAttributes(1);
     SyncFolderTab(1);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 1, 0);
@@ -18764,8 +18814,11 @@ begin
         RestoreStableInfoColumns(LMDShellList1);
         FitShellListColumns(LMDShellList1);
       finally
+        if FParentNavigationList <> LMDShellList1 then
+          ClearNavigationAttributes(1);
         if FFolderRedrawLocked[1] then
         begin
+          FFastNavigationPaint[1] := False;
           FFolderRedrawLocked[1] := False;
           HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
           if HeaderHandle <> 0 then
@@ -18876,8 +18929,12 @@ begin
         if not ((Length(CurrentPath) = 3) and (CurrentPath[2] = ':') and
           (CurrentPath[3] = '\')) then
           begin
-            I := FindNavigationRow(LMDShellList2, '..', '', UseCache);
-            if I >= 0 then j := I;
+            // In der bereits gruppierten Liste steht '..' normalerweise oben.
+            if LMDShellList2.Items[0].Caption <> '..' then
+            begin
+              I := FindNavigationRow(LMDShellList2, '..', '', UseCache);
+              if I >= 0 then j := I;
+            end;
           end;
         LMDShellList2.ItemIndex := j;
         LMDShellList2.Items[j].Selected := True;
@@ -18952,13 +19009,15 @@ begin
 
 
   finally
-    ClearNavigationAttributes(2);
     FFolderChangeActive2 := False;
-    // Nach echtem lokalen Verzeichniswechsel sofort den wartenden
-    // Layoutlauf zulassen. Cloud-/Netz-/ZIP-Sonderfaelle bleiben unveraendert.
-    if FormLoaded and PathChanged and (FParentNavigationList = nil) and
-       (FolderColumnQuietDelay(2) = 30) and not OneDriveColumnTransition(2) then
-      FColumnQuietUntil[2] := 0;
+    // Die Freigabe erst nach Rueckkehr aus LMD. Spaete Spaltenmeldungen
+    // sollen einen fertigen lokalen Ordner nicht erneut kuenstlich verzoegern.
+    if PathChanged then
+      FFastNavigationPaint[2] := FormLoaded and (FParentNavigationList = nil) and
+        (FolderColumnQuietDelay(2) = 30) and not OneDriveColumnTransition(2);
+    if FFastNavigationPaint[2] then FColumnQuietUntil[2] := 0;
+    if not PathChanged and not FFolderRedrawLocked[2] and
+       (FParentNavigationList <> LMDShellList2) then ClearNavigationAttributes(2);
     SyncFolderTab(2);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 2, 0);
@@ -18976,8 +19035,11 @@ begin
         RestoreStableInfoColumns(LMDShellList2);
         FitShellListColumns(LMDShellList2);
       finally
+        if FParentNavigationList <> LMDShellList2 then
+          ClearNavigationAttributes(2);
         if FFolderRedrawLocked[2] then
         begin
+          FFastNavigationPaint[2] := False;
           FFolderRedrawLocked[2] := False;
           HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
           if HeaderHandle <> 0 then
@@ -22240,7 +22302,7 @@ procedure TFreePDF64_Form.WMFitShellListColumns(var Msg: TMessage);
 var
 
   Pending: TMsg;
-  I, TargetWidth, Sides: Integer;
+  I, TargetWidth, Sides, FastPaintSides: Integer;
   AList: TLMDShellList;
   HeaderHandle: HWND;
   OneDriveRepaint: array[1..2] of Boolean;
@@ -22262,6 +22324,7 @@ begin
      not FFolderRedrawLocked[2] and not Assigned(FParentNavigationList) then Exit;
   Sides := FColumnLayoutPendingSides;
   FColumnLayoutPendingSides := 0;
+  FastPaintSides := 0;
   for I := 1 to 2 do
   begin
     OneDriveRepaint[I] := FOneDriveWidth[I] > 0;
@@ -22274,6 +22337,20 @@ begin
   try
   if not FormLoaded then
     Exit;
+  // Die gepostete Nachricht laeuft nach dem synchronen LMD-Aufbau.
+  // Lokale Navigation nicht auf eine nochmals gestartete 30-ms-Ruhezeit
+  // warten lassen. Die finale Sortierung bleibt vor der Freigabe erhalten.
+  if FParentNavigationList = nil then
+    for I := 1 to 2 do
+      if ((Sides and I) <> 0) and FFastNavigationPaint[I] then
+      begin
+        FFastNavigationPaint[I] := False;
+        if (FolderColumnQuietDelay(I) = 30) and not OneDriveColumnTransition(I) then
+        begin
+          FColumnQuietUntil[I] := 0;
+          FastPaintSides := FastPaintSides or I;
+        end;
+      end;
   // Nach Abschluss des VCL-Alignments (auch Maximieren) zentrieren.
   if ResizeEqual.Checked then
   begin
@@ -22330,6 +22407,7 @@ begin
       if ((Sides and I) <> 0) and FFolderRedrawLocked[I] and (FColumnQuietUntil[I] = 0) then
       begin
         FFolderRedrawLocked[I] := False;
+        ClearNavigationAttributes(I);
         if I = 1 then AList := LMDShellList1 else AList := LMDShellList2;
         if AList.HandleAllocated then
         begin
@@ -22362,6 +22440,17 @@ begin
           RedrawWindow(AList.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
       end;
     end;
+    // Die fertige Auswahl vor Registerkarten, Laufwerken und Statusanzeige
+    // sichtbar machen. Kein ProcessMessages und kein globales Repaint.
+    for I := 1 to 2 do
+      if ((FastPaintSides and I) <> 0) and not FFolderRedrawLocked[I] and
+         (FParentNavigationList = nil) and not FFolderTabBusy and
+         not FPaneTabFocusSwitch and not Assigned(FZipViews[I]) then
+      begin
+        if I = 1 then AList := LMDShellList1 else AList := LMDShellList2;
+        if AList.HandleAllocated and AList.Visible and AList.Focused then
+          UpdateWindow(AList.Handle);
+      end;
     if not FStatusUpdatePending and
        ((((FStatusUpdateSides and 1) <> 0) and not FFolderRedrawLocked[1]) or
         (((FStatusUpdateSides and 2) <> 0) and not FFolderRedrawLocked[2])) then
