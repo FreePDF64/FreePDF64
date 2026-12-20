@@ -427,7 +427,6 @@ type
     N22: TMenuItem;
     PrüfBtn: TToolButton;
     ToolButtonPDFViewer: TToolButton;
-    ToolButton8: TToolButton;
     function IsShortCut(var Message: TWMKey): Boolean; override;
     procedure StartBoxClick(Sender: TObject);
     procedure BackBtnClick(Sender: TObject);
@@ -11902,19 +11901,30 @@ begin
           SendMessage(ListHandle, LVM_SETCOLUMNWIDTH, I, FParentColumnWidths[I]);
       end;
     finally
-      // Die bestehende Zeichensperre an den Ruhezeit-Timer uebergeben.
-      // Weitere LMD-Spaltennachrichten verlaengern nun dieselbe Ruhezeit.
+      // Lokale Elternnavigation ist synchron beendet. Die Auswahl nach
+      // der Gruppierung im naechsten Layoutlauf setzen, ohne pauschale
+      // 75-ms-Wartezeit. Spaete LMD-Spaltenmeldungen behalten ihren Schutz.
       FParentNavigationList := nil;
       FFolderRedrawLocked[Side] := True;
-      if not Assigned(FColumnQuietTimer) then
+      if FormLoaded and (FolderColumnQuietDelay(Side) = 30) and
+         not OneDriveColumnTransition(Side) then
       begin
-        FColumnQuietTimer := TTimer.Create(Self);
-        FColumnQuietTimer.Enabled := False;
-        FColumnQuietTimer.Interval := 15;
-        FColumnQuietTimer.OnTimer := ColumnQuietTimerTick;
+        FColumnQuietUntil[Side] := 0;
+        if not PostMessage(Handle, WM_APP + 173, Side, 0) then
+          Perform(WM_APP + 173, Side, 0);
+      end
+      else
+      begin
+        if not Assigned(FColumnQuietTimer) then
+        begin
+          FColumnQuietTimer := TTimer.Create(Self);
+          FColumnQuietTimer.Enabled := False;
+          FColumnQuietTimer.Interval := 15;
+          FColumnQuietTimer.OnTimer := ColumnQuietTimerTick;
+        end;
+        FColumnQuietUntil[Side] := GetTickCount64 + 75;
+        FColumnQuietTimer.Enabled := True;
       end;
-      FColumnQuietUntil[Side] := GetTickCount64 + 75;
-      FColumnQuietTimer.Enabled := True;
 
     end;
   end;
@@ -18539,11 +18549,12 @@ var
   s: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache, OneDriveRepaint: Boolean;
+  RedrawLocked, UseCache, OneDriveRepaint, PathChanged: Boolean;
 begin
 
   OneDriveRepaint := FOneDriveWidth[1] > 0;
   FFolderChangeActive1 := True;
+  PathChanged := False;
   ClearOneDriveRows(1);
   EnsureListSubclass(LMDShellList1);
   HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
@@ -18557,6 +18568,9 @@ begin
   end;
 
   try
+    PathChanged := Assigned(LMDShellFolder1.ActiveFolder) and
+      not SameText(FSelectionFolder[1], ExcludeTrailingPathDelimiter(
+        LMDShellFolder1.ActiveFolder.PathName));
     TrackReturnFolder(1, LMDShellFolder1);
 
     ResetDirectorySizes(LMDShellList1, LMDShellFolder1,
@@ -18694,6 +18708,11 @@ begin
   finally
     ClearNavigationAttributes(1);
     FFolderChangeActive1 := False;
+    // Nach echtem lokalen Verzeichniswechsel sofort den wartenden
+    // Layoutlauf zulassen. Cloud-/Netz-/ZIP-Sonderfaelle bleiben unveraendert.
+    if FormLoaded and PathChanged and (FParentNavigationList = nil) and
+       (FolderColumnQuietDelay(1) = 30) and not OneDriveColumnTransition(1) then
+      FColumnQuietUntil[1] := 0;
     SyncFolderTab(1);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 1, 0);
@@ -18741,11 +18760,12 @@ var
   s, fileName: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache, OneDriveRepaint: Boolean;
+  RedrawLocked, UseCache, OneDriveRepaint, PathChanged: Boolean;
 begin
 
   OneDriveRepaint := FOneDriveWidth[2] > 0;
   FFolderChangeActive2 := True;
+  PathChanged := False;
   ClearOneDriveRows(2);
   EnsureListSubclass(LMDShellList2);
   HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
@@ -18759,6 +18779,9 @@ begin
   end;
 
   try
+    PathChanged := Assigned(LMDShellFolder2.ActiveFolder) and
+      not SameText(FSelectionFolder[2], ExcludeTrailingPathDelimiter(
+        LMDShellFolder2.ActiveFolder.PathName));
     TrackReturnFolder(2, LMDShellFolder2);
 
     ResetDirectorySizes(LMDShellList2, LMDShellFolder2,
@@ -18898,6 +18921,11 @@ begin
   finally
     ClearNavigationAttributes(2);
     FFolderChangeActive2 := False;
+    // Nach echtem lokalen Verzeichniswechsel sofort den wartenden
+    // Layoutlauf zulassen. Cloud-/Netz-/ZIP-Sonderfaelle bleiben unveraendert.
+    if FormLoaded and PathChanged and (FParentNavigationList = nil) and
+       (FolderColumnQuietDelay(2) = 30) and not OneDriveColumnTransition(2) then
+      FColumnQuietUntil[2] := 0;
     SyncFolderTab(2);
     if FormLoaded and not FZipPilotActive then
       PostMessage(Handle, WM_APP + 197, 2, 0);
@@ -22084,6 +22112,7 @@ var
   AFolder: TLMDShellFolder;
   I: Integer;
   Item: TListItem;
+  State: TLVItem;
 begin
 
   if FReturnChild[Side] = '' then
@@ -22123,11 +22152,25 @@ begin
     begin
       FReturnChild[Side] := '';
       FReturnDisplay[Side] := '';
-      AList.ClearSelection;
-      AList.ItemIndex := I;
-      AList.Selected := Item;
-      Item.Selected := True;
-      Item.Focused := True;
+      if not FCenterSearchResult[Side] and (FolderColumnQuietDelay(Side) = 30) and
+         AList.HandleAllocated then
+      begin
+        // Dieselbe native Zustandssetzung wie beim Registerkartenwechsel.
+        // Keine mehrfachen LMD-Auswahlzuweisungen im virtuellen Dateifenster.
+        State := Default(TLVItem);
+        State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+        SendMessage(AList.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
+        State.state := LVIS_SELECTED or LVIS_FOCUSED;
+        SendMessage(AList.Handle, LVM_SETITEMSTATE, WPARAM(I), LPARAM(@State));
+      end
+      else
+      begin
+        AList.ClearSelection;
+        AList.ItemIndex := I;
+        AList.Selected := Item;
+        Item.Selected := True;
+        Item.Focused := True;
+      end;
       if FCenterSearchResult[Side] then
         CenterSearchListItem(AList, Item.Index)
       else
