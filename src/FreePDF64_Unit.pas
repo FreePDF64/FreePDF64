@@ -211,6 +211,7 @@ type
     LMDShellEditMoveFiles1: TLMDShellEditMoveFiles;
     MainMenu1: TMainMenu;
     Dateien1: TMenuItem;
+    Eigenschaften1: TMenuItem;
     Speichern1: TMenuItem;
     Exit1: TMenuItem;
     LMDShellFolder1: TLMDShellFolder;
@@ -3187,6 +3188,21 @@ begin
   // Bei aktiver Memo-Suche keine Datei- oder Menübefehle aus dem
   // Suchfeld bzw. Memo auslösen. F1 bleibt wie bisher verfügbar.
   if MemoSearchOwnsFocus then Exit(False);
+  if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
+    (Message.CharCode = VK_RETURN) and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssAlt]) then
+  begin
+    if ((ActiveControl = LMDShellList1) and not LMDShellList1.IsEditing) or
+       ((ActiveControl = LMDShellList2) and not LMDShellList2.IsEditing) then
+    begin
+      if (NativeUInt(Message.KeyData) and $40000000) = 0 then
+        PropertiesBtnClick(Self);
+      Exit(True);
+    end;
+    if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) and
+       FZipViews[FActiveListSide].ListView.Focused then Exit(True);
+    Exit(False);
+  end;
   // Registerkarte vor der Menue-Shortcut-Verarbeitung schliessen.
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
     (FActiveListSide in [1, 2]) and (Message.CharCode = Ord('W')) and
@@ -4509,21 +4525,18 @@ begin
   end;
 end;
 
-// Eigenschaften anzeigen mit Druck auf Leertaste
+// Windows-Eigenschaften (Toolbar, Menü, Alt+Eingabetaste).
 procedure TFreePDF64_Form.PropertiesBtnClick(Sender: TObject);
+var L: TLMDShellList;
 begin
+  if not FormLoaded or TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
+  if Assigned(FZipViews[FActiveListSide]) then Exit;
+  if FActiveListSide = 1 then L := LMDShellList1 else L := LMDShellList2;
+  if L.IsEditing or not Assigned(L.Selected) or
+     (L.Selected.Caption = '..') or not Assigned(L.SelectedItem) then Exit;
   FavClose;
-
-  // Was war die letzte aktive Komponente?
-  if wcActive.Name = 'LMDShellList1' then
-    LMDShellList1.SetFocus
-  else if wcActive.Name = 'LMDShellList2' then
-    LMDShellList2.SetFocus;
-
-  if LMDShellList1.Focused and (LMDShellList1.IsEditing = False) then
-    LMDShellList1.ShowProperties
-  else if LMDShellList2.Focused and (LMDShellList2.IsEditing = False) then
-    LMDShellList2.ShowProperties;
+  if L.CanFocus then L.SetFocus;
+  if L.Focused then L.ShowProperties;
 end;
 
 procedure TFreePDF64_Form.PrüfBtnClick(Sender: TObject);
@@ -7140,11 +7153,19 @@ type
     FNames: TStringList;
     FRawNames: TArray<string>;
     FArchive: string;
+    FDeferredEntries: TDictionary<string, Integer>;
+    FDeferredMaterialized: TDictionary<string, Boolean>;
+    FDeferredChildren: TObjectDictionary<string, TStringList>;
+    FDeferredRoot: string;
     procedure EnsureArchive(const A: string);
+    procedure AddDeferredEntry(const Path: string; EntryIndex: Integer);
+    procedure DeferredProgress(Sender: TObject; FileName: string; Header: TZipHeader; Position: Int64);
   public
     constructor Create;
     destructor Destroy; override;
-    function Extract(const P, Root: string): string;
+    function Extract(const P, Root: string; Deferred: Boolean = False): string;
+    procedure MaterializeEntry(const Path: string);
+    procedure ListDeferredChildren(const Path: string; Names: TStrings);
     procedure CountSelection(const A, E: string; Seen: TStringList;
       var Files, Folders: Int64; var Total: UInt64);
   end;
@@ -7160,6 +7181,9 @@ end;
 
 destructor TZipSelectionReader.Destroy;
 begin
+  FDeferredChildren.Free;
+  FDeferredMaterialized.Free;
+  FDeferredEntries.Free;
   FNames.Free;
   FZip.Free;
   inherited;
@@ -7244,7 +7268,78 @@ begin
   begin CountEntry(J); Inc(J); end;
 end;
 
-function TZipSelectionReader.Extract(const P, Root: string): string;
+// Nur den Namensbaum aufbauen, ohne Nutzdaten zu entpacken. Auch implizite
+// Verzeichnisse abbilden; mehrdeutige Datei-/Ordnernamen weiterhin ablehnen.
+procedure TZipSelectionReader.AddDeferredEntry(const Path: string; EntryIndex: Integer);
+var Key, ParentPath, ParentKey: string; OldIndex: Integer; Children: TStringList;
+begin
+  if TransferPreparationCancelled then Abort;
+  Key := LowerCase(Path);
+  if FDeferredEntries.TryGetValue(Key, OldIndex) then
+  begin
+    if (EntryIndex >= 0) or (OldIndex >= 0) then
+      raise Exception.Create('Mehrdeutiger ZIP-Eintrag: ' + Path);
+    Exit;
+  end;
+  ParentPath := ExtractFileDir(Path);
+  if not SameText(Path, FDeferredRoot) then
+  begin
+    AddDeferredEntry(ParentPath, -1);
+    ParentKey := LowerCase(ParentPath);
+    if not FDeferredChildren.TryGetValue(ParentKey, Children) then
+    begin
+      Children := TStringList.Create;
+      FDeferredChildren.Add(ParentKey, Children);
+    end;
+    Children.Add(ExtractFileName(Path));
+  end;
+  FDeferredEntries.Add(Key, EntryIndex);
+end;
+
+procedure TZipSelectionReader.DeferredProgress(Sender: TObject; FileName: string;
+  Header: TZipHeader; Position: Int64);
+begin
+  ReportZipTransferPreparation(Position, Header.UncompressedSize64);
+end;
+
+procedure TZipSelectionReader.MaterializeEntry(const Path: string);
+var Index: Integer; Key: string;
+begin
+  if TransferPreparationCancelled then Abort;
+  Key := LowerCase(Path);
+  if not FDeferredEntries.TryGetValue(Key, Index) then
+    raise Exception.Create('ZIP-Eintrag nicht gefunden: ' + Path);
+  if FDeferredMaterialized.ContainsKey(Key) and FileExists(Path) then Exit;
+  if Index < 0 then
+  begin
+    if not ForceDirectories(Path) then
+      raise Exception.Create('ZIP-TEMP-Verzeichnis konnte nicht erstellt werden: ' + Path);
+    Exit;
+  end;
+  if not ForceDirectories(ExtractFileDir(Path)) then
+    raise Exception.Create('ZIP-TEMP-Verzeichnis konnte nicht erstellt werden: ' + Path);
+  if FileExists(Path) then raise Exception.Create('Mehrdeutiger ZIP-Eintrag: ' + Path);
+  FZip.OnProgress := DeferredProgress;
+  try
+    FZip.Extract(Index, ExtractFileDir(Path), False);
+  finally
+    FZip.OnProgress := nil;
+  end;
+  if not FileExists(Path) then raise Exception.Create('ZIP-Entpacken fehlgeschlagen: ' + Path);
+  FDeferredMaterialized.AddOrSetValue(Key, True);
+  if TransferPreparationCancelled then Abort;
+end;
+
+procedure TZipSelectionReader.ListDeferredChildren(const Path: string; Names: TStrings);
+var Children: TStringList;
+begin
+  if FDeferredChildren.TryGetValue(LowerCase(Path), Children) then
+    Names.Assign(Children)
+  else
+    Names.Clear;
+end;
+
+function TZipSelectionReader.Extract(const P, Root: string; Deferred: Boolean): string;
 var A,E,N,Raw,OutName,Prefix: string; J,K: Integer; Found,IsDir: Boolean;
   procedure ExtractEntry(Index: Integer);
   begin
@@ -7255,7 +7350,11 @@ var A,E,N,Raw,OutName,Prefix: string; J,K: Integer; Found,IsDir: Boolean;
     N := ExcludeTrailingPathDelimiter(Raw);
     if not SafeZipName(N) then raise Exception.Create('Unsicherer ZIP-Pfad: '+N);
     OutName := TPath.Combine(Root, ExtractFileName(E)+Copy(N,Length(E)+1,MaxInt));
-    if IsDir then ForceDirectories(OutName)
+    if Deferred then
+    begin
+      if IsDir then AddDeferredEntry(OutName, -1) else AddDeferredEntry(OutName, K);
+    end
+    else if IsDir then ForceDirectories(OutName)
     else
     begin
       ForceDirectories(ExtractFileDir(OutName));
@@ -7272,6 +7371,17 @@ begin
   if not SafeZipName(E) then raise Exception.Create('Unsicherer ZIP-Pfad: '+E);
   EnsureArchive(A);
   Result := TPath.Combine(Root, ExtractFileName(E));
+  if Deferred then
+  begin
+    if FDeferredEntries = nil then FDeferredEntries := TDictionary<string, Integer>.Create;
+    if FDeferredMaterialized = nil then FDeferredMaterialized := TDictionary<string, Boolean>.Create;
+    FDeferredMaterialized.Clear;
+    if FDeferredChildren = nil then
+      FDeferredChildren := TObjectDictionary<string, TStringList>.Create([doOwnsValues]);
+    FDeferredEntries.Clear;
+    FDeferredChildren.Clear;
+    FDeferredRoot := Result;
+  end;
   Found := False;
   if FNames.Find(E,J) then
   begin
@@ -7291,7 +7401,7 @@ end;
 // Bei einem Lesefehler/Sperre bleibt er fuer die abschliessende Root-Bereinigung
 // erhalten. So belegt eine grosse Mehrfachauswahl nicht komplett den TEMP-Platz.
 function PrepareNextZipTransfer(Reader: TZipSelectionReader; const Source, Root: string;
-  var Index: Integer): string;
+  var Index: Integer; Deferred: Boolean = False): string;
 var Previous: string;
 begin
   if Index > 0 then
@@ -7304,7 +7414,7 @@ begin
     end;
   end;
   if TransferPreparationCancelled then Abort;
-  Result := Reader.Extract(Source, TPath.Combine(Root, IntToStr(Index)));
+  Result := Reader.Extract(Source, TPath.Combine(Root, IntToStr(Index)), Deferred);
   Inc(Index);
 end;
 
@@ -10779,6 +10889,28 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Alt+Enter vor LMD und der VCL-Menüverarbeitung abfangen.
+  if (Msg.message = WM_SYSKEYDOWN) and (Msg.wParam = VK_RETURN) and
+     FormLoaded and (Screen.ActiveForm = Self) and
+     (KeyDataToShiftState(LongInt(Msg.lParam)) * [ssShift, ssCtrl, ssAlt] = [ssAlt]) then
+  begin
+    Side := 0;
+    if LMDShellList1.Focused and not LMDShellList1.IsEditing then Side := 1
+    else if LMDShellList2.Focused and not LMDShellList2.IsEditing then Side := 2;
+    if Side <> 0 then
+    begin
+      Handled := True;
+      FActiveListSide := Side;
+      if (NativeUInt(Msg.lParam) and $40000000) = 0 then PropertiesBtnClick(Self);
+      Exit;
+    end;
+    if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) and
+       FZipViews[FActiveListSide].ListView.Focused then
+    begin
+      Handled := True;
+      Exit;
+    end;
+  end;
   // Beim Öffnen hat das Suchfeld den Fokus. Das Mausrad über der großen
   // Memo-Vorschau soll trotzdem direkt das Memo scrollen.
   if (Msg.message = WM_MOUSEWHEEL) and FormLoaded and
@@ -14067,6 +14199,7 @@ var V: TFreePDFZipList; L: TLMDShellList; D: TLMDShellFolder;
   Totals: TTransferTotals;
   Paths: TStringList; Reader: TZipSelectionReader; Prepare: TTransferPrepare;
   Finish: TProc; FinishUI: TTransferFinishUI;
+  PrepareEntry: TTransferPrepareEntry; ListChildren: TTransferListChildren;
   Root, Dest, Digest, ActionName, SourceSyncStamp: string;
   SourceSide, Index, DoneCount, ConflictCount, FailedCount: Integer;
   Cancelled, Changed: Boolean; MovedItems: TArray<Boolean>;
@@ -14103,7 +14236,15 @@ begin
       begin
         if Root = '' then Root := ZipTempRoot;
         if Reader = nil then Reader := TZipSelectionReader.Create;
-        Result := PrepareNextZipTransfer(Reader, Source, Root, Index);
+        Result := PrepareNextZipTransfer(Reader, Source, Root, Index, True);
+      end;
+    PrepareEntry := procedure(const Source: string)
+      begin
+        Reader.MaterializeEntry(Source);
+      end;
+    ListChildren := procedure(const Source: string; Names: TStrings)
+      begin
+        Reader.ListDeferredChildren(Source, Names);
       end;
     Finish := procedure
       begin
@@ -14128,7 +14269,8 @@ begin
     try
       Changed := False;
       TransferBatch(Self, Paths, Dest, ActionName, False, False,
-        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish, FinishUI, @Changed, Totals);
+        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, Prepare, Finish, FinishUI, @Changed, Totals,
+        PrepareEntry, ListChildren);
       if not AMove then
         RememberZipSync(SourceSide, V.ArchivePath, SourceSyncStamp);
       if AMove then
@@ -19527,6 +19669,12 @@ var
   ArrowStep: Boolean;
 begin
   FActiveListSide := ASide;
+  if (Key = VK_RETURN) and (Shift = [ssAlt]) and not AList.IsEditing then
+  begin
+    Key := 0;
+    PropertiesBtnClick(Self);
+    Exit;
+  end;
   ArrowStep := (Shift * [ssShift, ssCtrl, ssAlt] = [ssShift]) and
     (Key in [VK_UP, VK_DOWN]);
   if not ArrowStep and not (Key in [VK_SHIFT, VK_LSHIFT, VK_RSHIFT]) then

@@ -8,6 +8,8 @@ function SearchShellGuardActive: Boolean;
 function DeferSearchShellMessage(AMessage: Cardinal): Boolean;
 type TTransferPrepare = reference to function(const Source: string): string;
   TTransferFinishUI = reference to procedure(Targets: TStrings);
+  TTransferPrepareEntry = reference to procedure(const Source: string);
+  TTransferListChildren = reference to procedure(const Source: string; Names: TStrings);
   TTransferSize = record
     Files, Folders: Int64;
     Bytes: UInt64;
@@ -26,6 +28,7 @@ type TTransferPrepare = reference to function(const Source: string): string;
 procedure RunArchiveProgress(AOwner: TForm; const Action: string; const Work: TProc);
 procedure ReportArchiveProgress(const Name: string; Index, Total: Integer);
 procedure ReportArchiveFileProgress(const Name: string; BytesRead, FileSize: Int64);
+procedure ReportZipTransferPreparation(BytesRead, FileSize: Int64);
 function TransferPreparationCancelled: Boolean;
 function TransferPathSupported(const Path: string; Attr: Cardinal): Boolean;
 procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: string;
@@ -33,11 +36,15 @@ procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: 
   out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
   const Prepare: TTransferPrepare = nil; const Finish: TProc = nil;
   const FinishUI: TTransferFinishUI = nil; HasChanges: PBoolean = nil;
-  Totals: TTransferTotals = nil);
+  Totals: TTransferTotals = nil;
+  const PrepareEntry: TTransferPrepareEntry = nil;
+  const ListChildren: TTransferListChildren = nil);
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean;
-  const Touched: TStrings = nil; HasChanges: PBoolean = nil);
+  const Touched: TStrings = nil; HasChanges: PBoolean = nil;
+  const PrepareEntry: TTransferPrepareEntry = nil;
+  const ListChildren: TTransferListChildren = nil);
 implementation
 uses Winapi.Windows, System.Math,
   Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
@@ -772,7 +779,8 @@ type TTransferItemResult = (tirDone, tirConflict, tirFailed, tirCancelled);
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean;
-  const Touched: TStrings; HasChanges: PBoolean);
+  const Touched: TStrings; HasChanges: PBoolean;
+  const PrepareEntry: TTransferPrepareEntry; const ListChildren: TTransferListChildren);
 var
   Progress: TTransferProgress;
   ItemResult: TTransferItemResult;
@@ -824,7 +832,7 @@ var
     Target, Base, Ext: string;
     SourceAttr, TargetAttr: DWORD;
     N, Choice, ErrorCode: Integer;
-    ReplaceOne, CanReplace, IsDir, FastMoved: Boolean;
+    ReplaceOne, CanReplace, IsDir, FastMoved, Prepared: Boolean;
 
     function DoDirectory(out Outcome: TTransferItemResult): Integer;
     var R: TSearchRec; Code: Integer; Names: TStringList; Name: string;
@@ -855,16 +863,21 @@ var
       // das Entfernen gerade verschobener Eintraege beeinflusst werden.
       Names := TStringList.Create;
       try
-        Code := FindFirst(IncludeTrailingPathDelimiter(Src) + '*', faAnyFile, R);
-        if Code = 0 then
-        try
-          repeat
-            if Stopped then Exit(ERROR_CANCELLED);
-            if (R.Name <> '.') and (R.Name <> '..') then Names.Add(R.Name);
-            Code := FindNext(R);
-          until Code <> 0;
-        finally System.SysUtils.FindClose(R); end;
-        if (Code <> ERROR_NO_MORE_FILES) and (Code <> ERROR_FILE_NOT_FOUND) then Exit(Code);
+        if Assigned(ListChildren) then
+          ListChildren(Src, Names)
+        else
+        begin
+          Code := FindFirst(IncludeTrailingPathDelimiter(Src) + '*', faAnyFile, R);
+          if Code = 0 then
+          try
+            repeat
+              if Stopped then Exit(ERROR_CANCELLED);
+              if (R.Name <> '.') and (R.Name <> '..') then Names.Add(R.Name);
+              Code := FindNext(R);
+            until Code <> 0;
+          finally System.SysUtils.FindClose(R); end;
+          if (Code <> ERROR_NO_MORE_FILES) and (Code <> ERROR_FILE_NOT_FOUND) then Exit(Code);
+        end;
         for Name in Names do
         begin
           if Stopped then Exit(ERROR_CANCELLED);
@@ -885,12 +898,21 @@ var
 
   begin
     Target := InitialTarget;
+    Prepared := False;
     repeat
       if Stopped then Exit(tirCancelled);
       ReplaceOne := False;
       TargetAttr := GetFileAttributes(PChar(Target));
       if SkipConflicts and not AutoRename and (TargetAttr <> INVALID_FILE_ATTRIBUTES) then
         Exit(tirConflict);
+      // ZIP-Datei erst jetzt bereitstellen; bei Wiederholung bleibt sie verfügbar.
+      if Assigned(PrepareEntry) and not Prepared then
+      begin
+        if Assigned(Progress) then Progress.SetCurrent('ZIP: ' + ExtractFileName(Src), True);
+        PrepareEntry(Src);
+        Prepared := True;
+        if Stopped then Exit(tirCancelled);
+      end;
       SourceAttr := GetFileAttributes(PChar(Src));
       if SourceAttr = INVALID_FILE_ATTRIBUTES then ErrorCode := GetLastError
       else if (not TopLevel or ((SourceAttr and FILE_ATTRIBUTE_DIRECTORY) <> 0)) and
@@ -1070,7 +1092,8 @@ procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: 
   AMove, AutoRename: Boolean; out MovedItems: TArray<Boolean>;
   out DoneCount, ConflictCount, FailedCount: Integer; out Cancelled: Boolean;
   const Prepare: TTransferPrepare; const Finish: TProc; const FinishUI: TTransferFinishUI;
-  HasChanges: PBoolean; Totals: TTransferTotals);
+  HasChanges: PBoolean; Totals: TTransferTotals;
+  const PrepareEntry: TTransferPrepareEntry; const ListChildren: TTransferListChildren);
 var
   D: TTransferProgress;
   PPI: Integer;
@@ -1142,12 +1165,16 @@ begin
               end;
               BeforeDone := DC;
               TransferOne(D, Source, Destination, Action, AMove, AutoRename,
-                SA, SC, RA, C, DC, CC, FC, M, Touched, HasChanges);
+                SA, SC, RA, C, DC, CC, FC, M, Touched, HasChanges,
+                PrepareEntry, ListChildren);
               if AMove then Results[I] := M
               else Results[I] := DC > BeforeDone;
               if C then Break;
             end;
-          except on E: Exception do begin Failure := E.Message; C := True; end; end;
+          except
+            on E: EAbort do C := True;
+            on E: Exception do begin Failure := E.Message; C := True; end;
+          end;
         finally
           // Der Abschluss gehoert zum Worker, nicht zum VCL-Hauptthread.
           // Auch nach Abbruch/Fehler bleibt der Dialog bis zur Bereinigung aktiv.
@@ -1238,6 +1265,23 @@ begin
   System.TMonitor.Enter(D);
   try
     if SameText(Name, D.CurrentFile) then D.ItemPercent := P;
+  finally System.TMonitor.Exit(D); end;
+end;
+
+// Entpackfortschritt nur im Einzelbalken zeigen. Die Gesamtbytes werden
+// weiterhin erst beim tatsächlichen Kopieren gezählt, nicht doppelt.
+procedure ReportZipTransferPreparation(BytesRead, FileSize: Int64);
+var D: TTransferProgress; P: Integer;
+begin
+  if TransferPreparationCancelled then Abort;
+  D := ActiveProgress;
+  if (D = nil) or D.ArchiveMode then Exit;
+  if FileSize > 0 then P := EnsureRange(Trunc(BytesRead * 100.0 / FileSize), 0, 100)
+  else P := 100;
+  System.TMonitor.Enter(D);
+  try
+    D.DirectoryMode := False;
+    D.ItemPercent := P;
   finally System.TMonitor.Exit(D); end;
 end;
 

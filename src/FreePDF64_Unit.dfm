@@ -215,7 +215,7 @@
       object PropertiesBtn: TToolButton
         Left = 400
         Top = 0
-        Hint = 'Eigenschaften anzeigen [LEERTASTE]'
+        Hint = 'Eigenschaften anzeigen [Alt+Eingabetaste]'
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -2009,6 +2009,11 @@
         Caption = 'Alle Dateien markieren'
         ShortCut = 16449
         OnClick = Allemarkieren1Click
+      end
+      object Eigenschaften1: TMenuItem
+        Caption = 'Eigenschaften'
+        ShortCut = 32781
+        OnClick = PropertiesBtnClick
       end
       object Sendenan1: TMenuItem
         Caption = 'Senden an...'

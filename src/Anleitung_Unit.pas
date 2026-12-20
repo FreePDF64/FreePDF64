@@ -307,6 +307,7 @@ begin
     'F8 / Entf|Löschen.' + #10 +
     'Umschalt+Entf|Endgültig löschen.' + #10 +
     '@Weitere Befehle' + #10 +
+    'Alt+Eingabetaste|Windows-Eigenschaften der Datei oder des Ordners anzeigen (nicht im ZIP-Archiv).' + #10 +
     'F9|Datei- oder Ordnerinformationen.');
   FChapters.Add('ZIP-Archive');
   FContent.Add('Alt+F5|Packen.' + #10 +
