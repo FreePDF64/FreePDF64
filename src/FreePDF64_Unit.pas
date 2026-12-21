@@ -4060,7 +4060,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '20.12.2026';
+  Datum := '21.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -6739,6 +6739,7 @@ begin
     if not (SameText(ExtractFileExt(Archive), '.zip') and FileExists(Archive)) then Exit;
     Entry := '';
   end;
+  if IsReadOnlyArchive(Archive) then Exit;
   Prefix := StringReplace(Entry, '/', '\', [rfReplaceAll]);
   Prefix := ExcludeTrailingPathDelimiter(Prefix);
   if Prefix <> '' then Prefix := IncludeTrailingPathDelimiter(Prefix);
@@ -6821,8 +6822,10 @@ begin
   if InZip then
   begin
     Archive := ExcludeTrailingPathDelimiter(BasePath);
+    if IsReadOnlyArchive(Archive) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
     if not (SameText(ExtractFileExt(Archive), '.zip') and FileExists(Archive)) then
       if not SplitZipPath(ExcludeTrailingPathDelimiter(BasePath), Archive, Entry) then Exit;
+    if IsReadOnlyArchive(Archive) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
     if Entry <> '' then Entry := IncludeTrailingPathDelimiter(Entry);
   end;
   BasePath := IncludeTrailingPathDelimiter(BasePath);
@@ -7196,24 +7199,26 @@ end;
 // PS/PDF-Dateien anschauen mit Ghostscript oder...
 // ZIP-Pfade nur akzeptieren, wenn das Archiv physisch existiert.
 function SplitZipPath(const P: string; out Archive, Entry: string): Boolean;
-var I: Integer; N, SearchPath: string;
+var I: Integer; N, Candidate, LowerPath: string;
 begin
   Result := False;
   Archive := ''; Entry := '';
   N := StringReplace(P, '/', '\', [rfReplaceAll]);
-  SearchPath := LowerCase(N);
-  I := Pos('.zip\', SearchPath);
-  while I > 0 do
-  begin
-    if FileExists(Copy(N,1,I+3)) then
+  LowerPath := LowerCase(N);
+  if (Pos('.zip\', LowerPath) = 0) and (Pos('.tar\', LowerPath) = 0) and
+     (Pos('.tgz\', LowerPath) = 0) and (Pos('.gz\', LowerPath) = 0) then Exit;
+  for I := 1 to Length(N) do
+    if N[I] = '\' then
     begin
-      Archive := Copy(N,1,I+3);
-      Entry := Copy(N,I+5,MaxInt);
-      Result := Entry <> '';
-      Exit;
+      Candidate := Copy(N, 1, I-1);
+      if IsSupportedArchive(Candidate) and FileExists(Candidate) then
+      begin
+        Archive := Candidate;
+        Entry := Copy(N, I+1, MaxInt);
+        Result := Entry <> '';
+        Exit;
+      end;
     end;
-    I := PosEx('.zip\', SearchPath, I+1);
-  end;
 end;
 
 function ZipFolder(AList: TLMDShellList): Boolean;
@@ -7224,7 +7229,7 @@ begin
   Result := False;
   if not Assigned(F.ActiveFolder) then Exit;
   P := ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName);
-  Result := (SameText(ExtractFileExt(P), '.zip') and FileExists(P)) or SplitZipPath(P,A,E);
+  Result := (IsSupportedArchive(P) and FileExists(P)) or SplitZipPath(P,A,E);
 end;
 
 procedure DeleteZipRoot(const Root: string);
@@ -7304,6 +7309,7 @@ type
   TZipSelectionReader = class
   private
     FZip: TZipFile;
+    FReadOnly: TFreePDFReadArchive;
     FNames: TStringList;
     FRawNames: TArray<string>;
     FArchive: string;
@@ -7311,6 +7317,8 @@ type
     FDeferredMaterialized: TDictionary<string, Boolean>;
     FDeferredChildren: TObjectDictionary<string, TStringList>;
     FDeferredRoot: string;
+    function EntrySize(Index: Integer): UInt64;
+    procedure ExtractReadOnly(Index: Integer; const OutputName: string);
     procedure EnsureArchive(const A: string);
     procedure AddDeferredEntry(const Path: string; EntryIndex: Integer);
     procedure DeferredProgress(Sender: TObject; FileName: string; Header: TZipHeader; Position: Int64);
@@ -7339,6 +7347,7 @@ begin
   FDeferredMaterialized.Free;
   FDeferredEntries.Free;
   FNames.Free;
+  FReadOnly.Free;
   FZip.Free;
   inherited;
 end;
@@ -7347,11 +7356,33 @@ procedure TZipSelectionReader.EnsureArchive(const A: string);
 var I: Integer;
 begin
   if SameText(FArchive, A) then Exit;
-  if FArchive <> '' then FZip.Close;
+  if Assigned(FReadOnly) then FreeAndNil(FReadOnly)
+  else if FArchive <> '' then FZip.Close;
   FArchive := '';
   FNames.Sorted := False;
   FNames.Clear;
   FRawNames := nil;
+  if IsReadOnlyArchive(A) then
+  begin
+    FReadOnly := TFreePDFReadArchive.Create(A);
+    try
+      SetLength(FRawNames, FReadOnly.Count);
+      FNames.Capacity := Length(FRawNames);
+      for I := 0 to High(FRawNames) do
+      begin
+        if TransferPreparationCancelled then Abort;
+        FRawNames[I] := StringReplace(FReadOnly[I].Name, '/', '\', [rfReplaceAll]);
+        FNames.AddObject(ExcludeTrailingPathDelimiter(FRawNames[I]), TObject(NativeInt(I)));
+      end;
+      FNames.Sorted := True;
+      FArchive := A;
+    except
+      FreeAndNil(FReadOnly);
+      FRawNames := nil;
+      raise;
+    end;
+    Exit;
+  end;
   FZip.Open(A, zmRead);
   try
     // FileNames ist eine Array-Eigenschaft; nur einmal pro Archiv abfragen.
@@ -7370,6 +7401,22 @@ begin
     FRawNames := nil;
     raise;
   end;
+end;
+
+function TZipSelectionReader.EntrySize(Index: Integer): UInt64;
+begin
+  if Assigned(FReadOnly) then Result := FReadOnly[Index].Size
+  else Result := FZip.FileInfo[Index].UncompressedSize64;
+end;
+
+procedure TZipSelectionReader.ExtractReadOnly(Index: Integer; const OutputName: string);
+begin
+  FReadOnly.Extract(Index, OutputName,
+    procedure(Position, Total: Int64)
+    begin
+      if TransferPreparationCancelled then Abort;
+      ReportZipTransferPreparation(Position, Total);
+    end);
 end;
 
 // Die Auswahlzaehlung verwendet denselben Metadatenindex wie das Entpacken.
@@ -7393,7 +7440,7 @@ var J: Integer; Prefix: string;
     if SameText(N, E) then
     begin
       Inc(Files);
-      Inc(Total, FZip.FileInfo[K].UncompressedSize64);
+      Inc(Total, EntrySize(K));
       Exit;
     end;
     if not SameText(Copy(N, 1, Length(Prefix)), Prefix) then Exit;
@@ -7403,7 +7450,7 @@ var J: Integer; Prefix: string;
     if (N <> '') and (N[Length(N)] <> '\') then
     begin
       Inc(Files);
-      Inc(Total, FZip.FileInfo[K].UncompressedSize64);
+      Inc(Total, EntrySize(K));
     end;
   end;
 begin
@@ -7473,11 +7520,15 @@ begin
   if not ForceDirectories(ExtractFileDir(Path)) then
     raise Exception.Create('ZIP-TEMP-Verzeichnis konnte nicht erstellt werden: ' + Path);
   if FileExists(Path) then raise Exception.Create('Mehrdeutiger ZIP-Eintrag: ' + Path);
-  FZip.OnProgress := DeferredProgress;
-  try
-    FZip.Extract(Index, ExtractFileDir(Path), False);
-  finally
-    FZip.OnProgress := nil;
+  if Assigned(FReadOnly) then ExtractReadOnly(Index, Path)
+  else
+  begin
+    FZip.OnProgress := DeferredProgress;
+    try
+      FZip.Extract(Index, ExtractFileDir(Path), False);
+    finally
+      FZip.OnProgress := nil;
+    end;
   end;
   if not FileExists(Path) then raise Exception.Create('ZIP-Entpacken fehlgeschlagen: ' + Path);
   FDeferredMaterialized.AddOrSetValue(Key, True);
@@ -7513,7 +7564,8 @@ var A,E,N,Raw,OutName,Prefix: string; J,K: Integer; Found,IsDir: Boolean;
     begin
       ForceDirectories(ExtractFileDir(OutName));
       if FileExists(OutName) then raise Exception.Create('Mehrdeutiger ZIP-Eintrag: '+N);
-      FZip.Extract(K, ExtractFileDir(OutName), False);
+      if Assigned(FReadOnly) then ExtractReadOnly(K, OutName)
+      else FZip.Extract(K, ExtractFileDir(OutName), False);
       if not FileExists(OutName) then raise Exception.Create('ZIP-Entpacken fehlgeschlagen: '+N);
     end;
     Found := True;
@@ -7577,6 +7629,7 @@ function ExtractZipPreviewFile(const P, Root: string): string;
 var
   A, E, N: string;
   Z: TZipFile;
+  R: TFreePDFReadArchive;
   Names: TArray<string>;
   I, EntryIndex: Integer;
 begin
@@ -7584,6 +7637,23 @@ begin
     raise Exception.Create('ZIP-Eintrag kann nicht eindeutig aufgelöst werden: ' + P);
   if not SafeZipName(E) then
     raise Exception.Create('Unsicherer ZIP-Pfad: ' + E);
+  if IsReadOnlyArchive(A) then
+  begin
+    R := TFreePDFReadArchive.Create(A);
+    try
+      EntryIndex := -1;
+      for I := 0 to R.Count-1 do
+        if SameText(StringReplace(R[I].Name, '/', '\', [rfReplaceAll]), E) then
+        begin
+          if EntryIndex >= 0 then raise Exception.Create('Mehrdeutiger Archiveintrag: ' + E);
+          EntryIndex := I;
+        end;
+      if EntryIndex < 0 then raise Exception.Create('Datei im Archiv nicht gefunden: ' + E);
+      Result := TPath.Combine(Root, ExtractFileName(E));
+      R.Extract(EntryIndex, Result);
+    finally R.Free; end;
+    Exit;
+  end;
   Z := TZipFile.Create;
   try
     Z.Open(A, zmRead);
@@ -7695,7 +7765,8 @@ begin
   Root := ''; Keep := False;
   try
   try
-    if SplitZipPath(Source, Archive, Entry) then ArchiveDigest := ZipFileDigest(Archive);
+    if SplitZipPath(Source, Archive, Entry) and not IsReadOnlyArchive(Archive) then
+      ArchiveDigest := ZipFileDigest(Archive);
     FileName := ZipPreviewPath(Source, Root);
     Args := '"' + FileName + '"';
     if Root = '' then
@@ -7715,6 +7786,12 @@ begin
       'Abbrechen behält die Arbeitskopie: ' + FileName, mtInformation, [mbOK, mbCancel], 0) <> mrOK then Exit;
     if ZipFileDigest(FileName) <> Before then
     begin
+      if IsReadOnlyArchive(Archive) then
+      begin
+        MessageDlg('Das Archiv bleibt unverändert. Die bearbeitete Arbeitskopie bleibt erhalten:' + sLineBreak +
+          FileName, mtInformation, [mbOK], 0);
+        Exit;
+      end;
       Answer := MessageDlg('Änderungen in das ZIP-Archiv übernehmen?' + sLineBreak +
         'Nein verwirft die Änderungen; Abbrechen behält die Arbeitskopie.', mtConfirmation, [mbYes, mbNo, mbCancel], 0);
       if Answer = mrCancel then Exit;
@@ -7815,6 +7892,7 @@ begin
       if not SameText(A, Archive) then raise Exception.Create('Mehrere Archive nicht unterstuetzt.');
       Targets.Add(E);
     end;
+    if IsReadOnlyArchive(Archive) then raise Exception.Create('Dieses Archiv ist schreibgeschützt.');
     Age := TFile.GetLastWriteTimeUtc(Archive); Size := ArchiveSize;
     Root := ZipTempRoot;
     CreateGUID(G); Tmp := Archive + '.' + GUIDToString(G) + '.tmp';
@@ -8415,8 +8493,8 @@ begin
      MatchText(ExtractFileExt(Source), ['.pdf', '.bmp', '.jpg', '.jpeg',
        '.png', '.tif', '.tiff']) then Exit;
   // ZIP-Archive sind Binärdateien und keine Memo-Textvorschau.
-  if SameText(ExtractFileExt(Source), '.zip') then
-    raise Exception.Create('ZIP-Archive können nicht als Text angezeigt werden.');
+  if IsSupportedArchive(Source) then
+    raise Exception.Create('Archive können nicht als Text angezeigt werden.');
   Root := '';
   try
     LocalName := ZipPreviewPath(Source, Root);
@@ -8465,9 +8543,9 @@ begin
     for P in Paths do
     try
       if EditMode then OpenSearchEditor(P)
-      else if SameText(ExtractFileExt(P), '.zip') then
+      else if IsSupportedArchive(P) then
       begin
-        MessageDlgCenter('ZIP-Archive können nicht als Text angezeigt werden.',
+        MessageDlgCenter('Archive können nicht als Text angezeigt werden.',
           mtInformation, [mbOK]);
         Break;
       end
@@ -8560,9 +8638,9 @@ begin
     Auswahl := Paths[0];
 
     // ZIP-Dateien niemals als Text laden (auch nicht bei großen Archiven).
-    if SameText(ExtractFileExt(Auswahl), '.zip') then
+    if IsSupportedArchive(Auswahl) then
     begin
-      MessageDlgCenter('ZIP-Archive mit Enter öffnen.', mtInformation, [mbOK]);
+      MessageDlgCenter('Archive mit Enter öffnen.', mtInformation, [mbOK]);
       Exit;
     end;
 
@@ -10852,7 +10930,7 @@ begin
   if SameText(FZipMetaPath[Side], A) then Exit;
   FZipMetaPath[Side] := A;
   FreeAndNil(FZipMeta[Side]);
-  if A = '' then Exit;
+  if (A = '') or IsReadOnlyArchive(A) then Exit;
   FZipMeta[Side] := TDictionary<string, string>.Create;
   Z := TZipFile.Create;
   try
@@ -10900,7 +10978,7 @@ var
   OldColor: COLORREF;
   Brush: HBRUSH;
   State: LRESULT;
-  SampleColor: COLORREF;
+  SampleColor, ListColor, PreviousBrushColor: COLORREF;
   SampleX, SampleY: Integer;
   EdgeY: Integer;
   EdgeColor: COLORREF;
@@ -10951,7 +11029,7 @@ begin
     if not TryStrToInt64(Trim(Item.SubItems[0]), Bytes) then
     begin
       // ZIP-Archive sind Shell-Ordner, auf dem Datentraeger aber Dateien.
-      if not SameText(ExtractFileExt(Item.Caption), '.zip') then Exit;
+      if not IsSupportedArchive(Item.Caption) then Exit;
       if AList = LMDShellList1 then Folder := LMDShellFolder1
       else Folder := LMDShellFolder2;
       if not Assigned(Folder.ActiveFolder) then Exit;
@@ -10974,23 +11052,47 @@ begin
     LPARAM(@R)) = 0 then Exit;
 
   // Die LMDShellList zeichnet Auswahl- und HotTrack-Hintergruende selbst.
-  // Immer die bereits gezeichnete Nachbarzelle abtasten, auch bei Hover
-  // ohne Auswahl. Dadurch wird kein eigener weisser Streifen erzeugt.
+  // Bei Sonderfarben die bereits gezeichnete Nachbarzelle abtasten.
+  // Dadurch wird kein eigener weisser Streifen erzeugt.
   // Keine erneuten Shell-Abfragen und keine Veraenderung der Listeneintraege.
   State := SendMessage(AList.Handle, LVM_GETITEMSTATE,
-    WPARAM(ItemIndex), LPARAM(LVIS_SELECTED));
+    WPARAM(ItemIndex), LPARAM(LVIS_SELECTED or LVIS_FOCUSED or LVIS_DROPHILITED));
   Selected := (State and LVIS_SELECTED) <> 0;
   SampleX := R.Left - 3;
   SampleY := R.Top + (R.Bottom - R.Top) div 2;
   SampleColor := CLR_INVALID;
-  if SampleX >= 0 then
+  ListColor := ColorToRGB(AList.Color);
+  // Bei einer normalen Zeile mit bestaetigter Listen-Hintergrundfarbe
+  // braucht GetPixel die GDI-Zeichenschlange nicht zu synchronisieren.
+  // Auswahl, Fokus, Drag-Ziel und abweichende Farben exakt wie bisher.
+  if (SampleX >= 0) and
+     ((State and (LVIS_SELECTED or LVIS_FOCUSED or LVIS_DROPHILITED)) = 0) and
+     (CD^.clrTextBk = ListColor) and ((CD^.nmcd.uItemState and $0040) = 0) then
+    SampleColor := ListColor
+  else if SampleX >= 0 then
     SampleColor := GetPixel(CD^.nmcd.hdc, SampleX, SampleY);
 
   if SampleColor <> CLR_INVALID then
   begin
-    Brush := CreateSolidBrush(SampleColor);
-    FillRect(CD^.nmcd.hdc, R, Brush);
-    DeleteObject(Brush);
+    // Gleiche Farbe ohne einen neuen GDI-Pinsel pro Groessenzelle.
+    Brush := GetStockObject(DC_BRUSH);
+    PreviousBrushColor := SetDCBrushColor(CD^.nmcd.hdc, SampleColor);
+    if (Brush <> 0) and (PreviousBrushColor <> CLR_INVALID) then
+    begin
+      FillRect(CD^.nmcd.hdc, R, Brush);
+      SetDCBrushColor(CD^.nmcd.hdc, PreviousBrushColor);
+    end
+    else
+    begin
+      if PreviousBrushColor <> CLR_INVALID then
+        SetDCBrushColor(CD^.nmcd.hdc, PreviousBrushColor);
+      Brush := CreateSolidBrush(SampleColor);
+      if Brush <> 0 then
+      begin
+        FillRect(CD^.nmcd.hdc, R, Brush);
+        DeleteObject(Brush);
+      end;
+    end;
     if (GetRValue(SampleColor) * 299 + GetGValue(SampleColor) * 587 +
         GetBValue(SampleColor) * 114) < 128000 then
       OldColor := SetTextColor(CD^.nmcd.hdc, RGB(255, 255, 255))
@@ -11544,7 +11646,7 @@ begin
   else Exit; end;
   if not Assigned(Folder.ActiveFolder) then Exit;
   Archive := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
-  if not SameText(ExtractFileExt(Archive), '.zip') or not FileExists(Archive) then
+  if not IsSupportedArchive(Archive) or not FileExists(Archive) then
   begin ZipClosePane(Side, False); Exit; end;
   if Assigned(FZipViews[Side]) then Exit;
   if FQuickList = L then QuickClose(False);
@@ -11585,7 +11687,7 @@ begin
       on E: Exception do
       begin
         ZipClosePane(Side, False);
-        MessageDlg('ZIP-Anzeige: ' + E.Message, mtError, [mbOK], 0);
+        MessageDlg('Archiv-Anzeige: ' + E.Message, mtError, [mbOK], 0);
       end;
     end;
   finally
@@ -12156,7 +12258,7 @@ var S, Warnings: TStringList; W: TWindowPlacement;
       Result := False;
       if Value = '' then Exit;
       Path := Value;
-      IsZip := SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') and
+      IsZip := IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) and
         FileExists(ExcludeTrailingPathDelimiter(Path));
       if IsZip then
         Path := ExcludeTrailingPathDelimiter(Path)
@@ -14293,7 +14395,7 @@ begin
   else begin L := LMDShellList1; R := LMDShellList2; D := LMDShellFolder2; SourceFolder := LMDShellFolder1; Side := 1; end;
   ApplyMarkedSelection(L, SourceFolder, Side);
   if L.IsEditing or (L.SelCount = 0) or not Assigned(D.ActiveFolder) then Exit;
-  if ZipFolder(L) or ZipFolder(R) then begin MessageDlg('Bitte ZIP-Dateien und ein normales Zielverzeichnis wählen.', mtWarning, [mbOK], 0); Exit; end;
+  if ZipFolder(L) or ZipFolder(R) then begin MessageDlg('Bitte Archive und ein normales Zielverzeichnis wählen.', mtWarning, [mbOK], 0); Exit; end;
   Paths := nil; Entries := nil; Names := nil;
   Z := nil; ProgressHandler := TZipProgressHandler.Create; Root := '';
   try
@@ -14302,8 +14404,8 @@ begin
       if not CollectTransferPathsFast(L, Paths) then
         for I := 0 to L.SelCount - 1 do Paths.Add(L.SelectedItems[I].PathName);
       for P in Paths do
-        if not FileExists(P) or not SameText(ExtractFileExt(P), '.zip') then
-          raise Exception.Create('Bitte ausschließlich ZIP-Dateien markieren.');
+        if not FileExists(P) or not IsSupportedArchive(P) then
+          raise Exception.Create('Bitte ausschließlich unterstützte Archive markieren.');
       if Paths.Count = 0 then Exit;
       Dest := D.ActiveFolder.PathName;
       if not InputQuery('Dateien entpacken', 'Zielverzeichnis:', Dest) then Exit;
@@ -14316,8 +14418,36 @@ begin
         Work := TPath.Combine(Root, IntToStr(J)); ForceDirectories(Work);
         Names.Clear; Entries.Clear;
         RunArchiveProgress(Self, 'Entpacken', procedure
-        var I: Integer; EntryPath: string;
+        var I: Integer; EntryPath: string; RArchive: TFreePDFReadArchive; AEntry: TReadArchiveEntry;
         begin
+          if IsReadOnlyArchive(Paths[J]) then
+          begin
+            RArchive := TFreePDFReadArchive.Create(Paths[J]);
+            try
+              for I := 0 to RArchive.Count-1 do
+              begin
+                AEntry := RArchive[I];
+                ReportArchiveProgress(AEntry.Name, I, RArchive.Count);
+                N := ExcludeTrailingPathDelimiter(StringReplace(AEntry.Name, '/', '\', [rfReplaceAll]));
+                if not SafeZipName(N) then raise Exception.Create('Unsicherer Archivpfad: ' + N);
+                Names.Add(N);
+                OutName := TPath.Combine(Work, N);
+                if AEntry.Folder then ForceDirectories(OutName)
+                else
+                begin
+                  ForceDirectories(ExtractFileDir(OutName));
+                  RArchive.Extract(I, OutName,
+                    procedure(Position, Total: Int64)
+                    begin
+                      ReportArchiveFileProgress(AEntry.Name, Position, Total);
+                    end);
+                end;
+                ReportArchiveProgress(AEntry.Name, I+1, RArchive.Count);
+              end;
+            finally RArchive.Free; end;
+            for EntryPath in TDirectory.GetFileSystemEntries(Work) do Entries.Add(EntryPath);
+            Exit;
+          end;
           Z.OnProgress := ProgressHandler.Progress;
           Z.Open(Paths[J], zmRead);
           for I := 0 to Z.FileCount - 1 do
@@ -14350,7 +14480,7 @@ begin
         end;
       end;
     except on E: EAbort do ;
-      on E: Exception do MessageDlg('ZIP-Entpackfehler: ' + E.Message, mtError, [mbOK], 0); end;
+      on E: Exception do MessageDlg('Archiv-Entpackfehler: ' + E.Message, mtError, [mbOK], 0); end;
   finally
     Z.Free; ProgressHandler.Free; Names.Free; Entries.Free; Paths.Free; DeleteZipRoot(Root);
     RefreshTransferList(R); RefreshTransferList(L);
@@ -14367,6 +14497,7 @@ begin
   V := FZipViews[Side];
   if not Assigned(V) then Exit;
   Archive := V.ArchivePath;
+  if IsReadOnlyArchive(Archive) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
   Paths := TStringList.Create;
   try
     try
@@ -14442,6 +14573,8 @@ begin
   SourceSide := FActiveListSide;
   V := FZipViews[FActiveListSide];
   if not Assigned(V) then Exit;
+  if AMove and IsReadOnlyArchive(V.ArchivePath) then
+  begin ShowMessage('Dieses Archiv ist schreibgeschützt. Bitte F5 zum Kopieren verwenden.'); Exit; end;
   if Assigned(FZipViews[3-FActiveListSide]) then
   begin ZipCopyIn(AMove); Exit; end;
   if FActiveListSide = 1 then begin L := LMDShellList2; D := LMDShellFolder2; end
@@ -14457,7 +14590,7 @@ begin
     V.SelectedTransferPaths(Paths);
     if Paths.Count = 0 then Exit;
     if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
-    if not ConfirmZipTransfer(ActionName + ' aus ZIP', TransferCountSummary(Paths, Totals),
+    if not ConfirmZipTransfer(ActionName + ' aus ' + UpperCase(Copy(ExtractFileExt(V.ArchivePath), 2, MaxInt)), TransferCountSummary(Paths, Totals),
       IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]),
       Dest, False) then Exit;
     if AMove then Digest := ZipFileDigest(V.ArchivePath);
@@ -14553,9 +14686,12 @@ begin
   Side := FActiveListSide;
   V := FZipViews[3-Side];
   if not Assigned(V) then Exit;
+  if IsReadOnlyArchive(V.ArchivePath) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
   if Side = 1 then begin L := LMDShellList1; R := LMDShellList2; Folder := LMDShellFolder1; end
   else begin L := LMDShellList2; R := LMDShellList1; Folder := LMDShellFolder2; end;
   SourceView := FZipViews[Side];
+  if Assigned(SourceView) and IsReadOnlyArchive(SourceView.ArchivePath) then
+  begin ShowMessage('Bitte zuerst in ein normales Verzeichnis kopieren.'); Exit; end;
   Dest := IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]);
   Paths := TStringList.Create;
   Totals := nil;
@@ -14921,6 +15057,9 @@ begin
   Dst := TransferDragSide(Sender);
   Accept := False;
   if TransferUIActive or (Src = 0) or (Dst = 0) then Exit;
+  if Assigned(FZipViews[Dst]) and IsReadOnlyArchive(FZipViews[Dst].ArchivePath) then Exit;
+  if Assigned(FZipViews[Src]) and IsReadOnlyArchive(FZipViews[Src].ArchivePath) and
+     (Assigned(FZipViews[Dst]) or ((GetKeyState(VK_SHIFT) < 0) and (GetKeyState(VK_CONTROL) >= 0))) then Exit;
   if Assigned(FZipViews[Src]) or Assigned(FZipViews[Dst]) then
     Accept := Dst = 3 - Src
   else Accept := TransferDragTarget(Sender, Source, X, Y) <> '';
@@ -16350,7 +16489,7 @@ begin
     if not Assigned(F.ActiveFolder) then Exit;
     Path := F.ActiveFolder.PathName;
   end;
-  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+  if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
     Path := ExcludeTrailingPathDelimiter(Path);
   I := FFolderTabIndex[Side];
   if (I < 0) or (I >= FFolderTabPaths[Side].Count) then Exit;
@@ -16480,14 +16619,14 @@ begin
   else begin F := LMDShellFolder2; L := LMDShellList2; end;
   Path := FFolderTabPaths[Side][Index];
   OldPath := FFolderTabPaths[Side][Old];
-  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+  if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
     Path := ExcludeTrailingPathDelimiter(Path);
-  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(OldPath)), '.zip') then
+  if IsSupportedArchive(ExcludeTrailingPathDelimiter(OldPath)) then
     OldPath := ExcludeTrailingPathDelimiter(OldPath);
   Fallback := False;
   // Nicht erreichbare Ziele nur beim Wechsel pruefen.
   if (Index <> Old) and not DirectoryExists(Path) and
-     not (SameText(ExtractFileExt(Path), '.zip') and FileExists(Path)) then
+     not (IsSupportedArchive(Path) and FileExists(Path)) then
   begin
     // Gesperrte Ziele nicht umschreiben; der bisherige Tab bleibt aktiv.
     if FolderTabLocked(Side, Index) then Exit;
@@ -16515,7 +16654,7 @@ begin
     Path := Candidate;
     Fallback := True;
   end;
-  ZipTarget := SameText(ExtractFileExt(Path), '.zip') and FileExists(Path);
+  ZipTarget := IsSupportedArchive(Path) and FileExists(Path);
   Inc(FNavigationVisualHold);
   try
   // Zwischenzustände beim Wechsel der Shell- und ZIP-Ansicht nicht zeichnen.
@@ -16565,7 +16704,7 @@ begin
           ZipClosePane(Side, False);
           try
             F.ChDir(OldPath);
-            if SameText(ExtractFileExt(OldPath), '.zip') and FileExists(OldPath) then
+            if IsSupportedArchive(OldPath) and FileExists(OldPath) then
             begin
               M := Default(TMessage); M.WParam := Side; WMZipPilot(M);
             end;
@@ -16628,7 +16767,7 @@ begin
 
   // ZIP-Registerkarten zeigen das dem Archiv zugeordnete Shell-Symbol.
   // Normale Registerkarten erhalten das Symbol des Laufwerksstamms.
-  if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') and
+  if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) and
      FileExists(Path) then
   begin
     LookupPath := Path;
@@ -16980,7 +17119,7 @@ begin
   for I := 0 to FFolderTabs[Side].Tabs.Count - 1 do
   begin
     Path := FFolderTabPaths[Side][I];
-    if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+    if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
     begin
       InnerPath := '';
       if (I = FFolderTabIndex[Side]) and Assigned(FZipViews[Side]) then
@@ -17212,9 +17351,9 @@ begin
   case Command of
     1: begin
       Path := FFolderTabPaths[Side][I];
-      if SameText(ExtractFileExt(ExcludeTrailingPathDelimiter(Path)), '.zip') then
+      if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
         Path := ExcludeTrailingPathDelimiter(Path);
-      if not DirectoryExists(Path) and not (SameText(ExtractFileExt(Path), '.zip') and FileExists(Path)) then Exit;
+      if not DirectoryExists(Path) and not (IsSupportedArchive(Path) and FileExists(Path)) then Exit;
       Name := FolderTabDefaultCaption(Path);
       if Name = '' then Name := Path;
       CaptureFolderTabState(Side, I);
@@ -19283,7 +19422,8 @@ begin
   if LMDShellList1.SelCount = 0 then
     Exit;
 
-  if ZipFolder(LMDShellList1) then
+  if ZipFolder(LMDShellList1) or
+     (Assigned(LMDShellList1.SelectedItem) and IsSupportedArchive(LMDShellList1.SelectedItem.PathName)) then
   begin
     LMDShellList1.SuppressDefaultAction := False;
     Exit;
@@ -22538,6 +22678,8 @@ begin
   // Nur normale Pfade auf lokalen, festen Laufwerken beschleunigen.
   // Keine Verzeichnis- oder Datei-Abfrage; nur den Laufwerkstyp pruefen.
   if LocalNavigationPath(Path) and (Pos('.zip', LowerCase(Path)) = 0) and
+     (Pos('.tgz', LowerCase(Path)) = 0) and (Pos('.tar', LowerCase(Path)) = 0) and
+     (Pos('.gz', LowerCase(Path)) = 0) and
      not InOneDriveRoot(Path, FOneDriveRoots) and
      (GetDriveType(PChar(Copy(Path, 1, 3))) = DRIVE_FIXED) then Result := 30;
 end;

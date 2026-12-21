@@ -298,7 +298,7 @@ begin
   FChapters.Add('Dateioperationen');
   FContent.Add('@Dateien öffnen und umbenennen' + #10 +
     'F2|Umbenennen.' + #10 +
-    'F3|PS/PDF/Bilder sowie Textdateien anzeigen. ZIP-Archive mit Enter öffnen.' + #10 +
+    'F3|PS/PDF/Bilder sowie Textdateien anzeigen. Archive (ZIP, GZ, TGZ, TAR, TAR.GZ) mit Enter öffnen.' + #10 +
     'F4|Im Editor öffnen.' + #10 +
     '@Dateien und Ordner verwalten' + #10 +
     'F5|Kopieren.' + #10 +
@@ -309,17 +309,18 @@ begin
     '@Weitere Befehle' + #10 +
     'Alt+Eingabetaste|Windows-Eigenschaften der Datei oder des Ordners anzeigen (nicht im ZIP-Archiv).' + #10 +
     'F9|Datei- oder Ordnerinformationen.');
-  FChapters.Add('ZIP-Archive');
-  FContent.Add('Alt+F5|Packen.' + #10 +
+  FChapters.Add('Archive (ZIP, GZ, TGZ, TAR)');
+  FContent.Add('Alt+F5|Packen (nur ZIP).' + #10 +
     'Alt+F9|Entpacken.' + #10 +
-    'Enter|ZIP-Eintrag öffnen.' + #10 +
-    'F3 / F4|Vorschau bzw. Editor. ZIP-Dateien selbst werden nicht als Text angezeigt.' + #10 +
-    'F5 / F6|Dateien aus dem Archiv kopieren bzw. übertragen.' + #10 +
+    'Enter|Archive und Archiveinträge öffnen.' + #10 +
+    'F3 / F4|Vorschau bzw. Editor. Archive selbst werden nicht als Text angezeigt.' + #10 +
+    'F5 / F6|Dateien aus dem Archiv kopieren; Bewegen nur bei ZIP.' + #10 +
     'Strg+A|Archiveinträge markieren.' + #10 +
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
-    'F7|Neuen Ordner im Archiv erstellen.' + #10 +
-    'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen.' + #10 +
-    'Rücktaste|Eine Ebene nach oben wechseln.');
+    'F7|Neuen Ordner erstellen (nur ZIP).' + #10 +
+    'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
+    'Rücktaste|Eine Ebene nach oben wechseln.' + #10 +
+    'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.');
   FChapters.Add('Suche');
   FContent.Add('@Funktionsübersicht' + #10 +
     'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 +

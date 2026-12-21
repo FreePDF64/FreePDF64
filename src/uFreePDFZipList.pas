@@ -1,9 +1,31 @@
 ﻿unit uFreePDFZipList;
 interface
 uses System.SysUtils, System.Classes, System.Zip, System.Generics.Collections,
-  System.Generics.Defaults, System.Math, Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.ComCtrls,
+  System.Generics.Defaults, System.Math, System.ZLib, System.IOUtils, System.DateUtils, Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.ComCtrls,
   Vcl.Dialogs, Vcl.ExtCtrls, Vcl.ImgList, Winapi.Windows, Winapi.Shlwapi, Winapi.ShellAPI, Winapi.CommCtrl, Winapi.Messages;
 type
+  TReadArchiveEntry = record
+    Name: string;
+    Folder: Boolean;
+    Size, Offset: Int64;
+    Modified: TDateTime;
+  end;
+  TFreePDFReadArchive = class
+  private
+    FData: TStream;
+    FTempHandle: THandle;
+    FEntries: TList<TReadArchiveEntry>;
+    procedure ReadTar;
+    function GetCount: Integer;
+    function GetEntry(Index: Integer): TReadArchiveEntry;
+  public
+    constructor Create(const AFileName: string);
+    destructor Destroy; override;
+    procedure Extract(Index: Integer; const OutputName: string;
+      const Progress: TProc<Int64, Int64> = nil);
+    property Count: Integer read GetCount;
+    property Items[Index: Integer]: TReadArchiveEntry read GetEntry; default;
+  end;
   TShiftArrowMarkMode = (samIdle, samMark, samUnmark);
 
   TZipSelectionList = class(TListView)
@@ -19,6 +41,11 @@ type
     Folder, IsParent: Boolean;
     Size: UInt64;
     Modified: TDateTime;
+  end;
+  TZipDisplayRow = record
+    Valid: Boolean;
+    ItemIndex, IconIndex: Integer;
+    SizeText, DateText: string;
   end;
   TFreePDFZipList = class(TPanel)
   private
@@ -39,6 +66,11 @@ type
     FShiftArrowMode: TShiftArrowMarkMode;
     FLastBuiltPath: string;
     FMarkStatusTimer: TTimer;
+    FDisplayRows: TArray<TZipDisplayRow>;
+    FDisplayGeneration: UInt64;
+    FStatusFileCount, FStatusFolderCount: Integer;
+    FStatusBytes: UInt64;
+    procedure ClearDisplayRows;
     function MarkedKey(AIndex: Integer): string;
     function NativeSelectedIndex: Integer;
     function IsTransferSelected(AIndex, ANativeIndex: Integer): Boolean;
@@ -94,7 +126,296 @@ procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boole
 procedure InvalidateSortHeader(AList: TWinControl);
 function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
   var AMode: TShiftArrowMarkMode): Boolean;
+function IsReadOnlyArchive(const AFileName: string): Boolean;
+function IsSupportedArchive(const AFileName: string): Boolean;
 implementation
+
+function IsReadOnlyArchive(const AFileName: string): Boolean;
+var E: string;
+begin
+  E := ExtractFileExt(AFileName);
+  Result := SameText(E, '.gz') or SameText(E, '.tgz') or SameText(E, '.tar');
+end;
+
+function IsSupportedArchive(const AFileName: string): Boolean;
+begin
+  Result := SameText(ExtractFileExt(AFileName), '.zip') or IsReadOnlyArchive(AFileName);
+end;
+
+function ArchiveSafeName(const N: string): Boolean;
+var P, B: string; C: Char;
+begin
+  Result := False;
+  if N = '' then Exit;
+  for C in N do
+    if (Ord(C) < 32) or CharInSet(C, [':','<','>','"','|','*','?','\']) then Exit;
+  for P in N.Split(['/']) do
+  begin
+    if (P = '') or (P = '.') or (P = '..') then Exit;
+    if CharInSet(P[Length(P)], ['.', ' ']) then Exit;
+    B := UpperCase(P);
+    if Pos('.', B) > 0 then B := Copy(B, 1, Pos('.', B)-1);
+    B := TrimRight(B);
+    if (B = 'CON') or (B = 'PRN') or (B = 'AUX') or (B = 'NUL') or
+       (B = 'CONIN$') or (B = 'CONOUT$') then Exit;
+    if (Length(B) = 4) and ((Copy(B, 1, 3) = 'COM') or (Copy(B, 1, 3) = 'LPT')) then
+      if CharInSet(B[4], ['0'..'9', #$00B9, #$00B2, #$00B3]) then Exit;
+  end;
+  Result := True;
+end;
+
+constructor TFreePDFReadArchive.Create(const AFileName: string);
+var Input: TFileStream; Z: TZDecompressionStream; Buf: TBytes;
+    Count: Integer; E: TReadArchiveEntry; N: string; RawGzip: Boolean;
+    TrailerSize: Cardinal; G: TGUID; TempName: string;
+begin
+  inherited Create;
+  FTempHandle := INVALID_HANDLE_VALUE;
+  FEntries := TList<TReadArchiveEntry>.Create;
+  RawGzip := SameText(ExtractFileExt(AFileName), '.gz') and
+    not SameText(ExtractFileExt(ChangeFileExt(AFileName, '')), '.tar');
+  if SameText(ExtractFileExt(AFileName), '.tar') then
+    FData := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite)
+  else
+  begin
+    // GZIP nur in eine private Arbeitsdatei expandieren, niemals in das
+    // Quellverzeichnis. TAR-Dateinamen werden erst danach ausgewertet.
+    Input := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
+    try
+      if Input.Size < 18 then raise Exception.Create('Ungültige GZIP-Datei.');
+      Input.Position := Input.Size-4;
+      Input.ReadBuffer(TrailerSize, SizeOf(TrailerSize));
+      Input.Position := 0;
+      // Exclusiver, nicht vererbbarer Handle; Windows entfernt die Datei
+      // beim Schliessen des letzten Handles, auch bei Prozessabbruch.
+      if CreateGUID(G) <> 0 then
+        raise Exception.Create('Temporärer Dateiname konnte nicht erstellt werden.');
+      TempName := TPath.Combine(TPath.GetTempPath,
+        'FreePDF64-Archive-' + GUIDToString(G) + '.tmp');
+      FTempHandle := Winapi.Windows.CreateFile(PChar(TempName),
+        GENERIC_READ or GENERIC_WRITE, 0, nil, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
+      if FTempHandle = INVALID_HANDLE_VALUE then RaiseLastOSError;
+      // THandleStream besitzt den Windows-Handle nicht; Destroy schliesst ihn.
+      FData := THandleStream.Create(FTempHandle);
+      Z := TZDecompressionStream.Create(Input, 15+16);
+      try
+        SetLength(Buf, 256*1024);
+        repeat
+          Count := Z.Read(Buf[0], Length(Buf));
+          if Count > 0 then FData.WriteBuffer(Buf[0], Count);
+        until Count = 0;
+      finally Z.Free; end;
+      if Cardinal(UInt64(FData.Size) and $FFFFFFFF) <> TrailerSize then
+        raise Exception.Create('GZIP-Größe stimmt nicht; mehrteilige oder beschädigte Datei.');
+    finally Input.Free; end;
+    FData.Position := 0;
+  end;
+  if RawGzip then
+  begin
+    N := ChangeFileExt(ExtractFileName(AFileName), '');
+    if not ArchiveSafeName(N) then raise Exception.Create('Ungültiger GZIP-Dateiname.');
+    E := Default(TReadArchiveEntry);
+    E.Name := N; E.Size := FData.Size; E.Modified := 0;
+    FEntries.Add(E);
+  end
+  else ReadTar;
+end;
+
+destructor TFreePDFReadArchive.Destroy;
+begin
+  try
+    FData.Free;
+  finally
+    if (FTempHandle <> 0) and (FTempHandle <> INVALID_HANDLE_VALUE) then
+      CloseHandle(FTempHandle);
+    FTempHandle := INVALID_HANDLE_VALUE;
+    FEntries.Free;
+  end;
+  inherited;
+end;
+
+function TarText(const B: TBytes; Start, Count: Integer): string;
+var I: Integer;
+begin
+  I := 0;
+  while (I < Count) and (B[Start+I] <> 0) do Inc(I);
+  Result := TEncoding.UTF8.GetString(B, Start, I);
+end;
+
+function TarNumber(const B: TBytes; Start, Count: Integer): Int64;
+var I, D: Integer; Base: Int64; C: Byte;
+begin
+  Result := 0;
+  if (B[Start] and $80) <> 0 then
+  begin
+    if (B[Start] and $40) <> 0 then raise Exception.Create('Negativer TAR-Wert.');
+    Base := 256;
+    Result := B[Start] and $3F;
+    Inc(Start); Dec(Count);
+    for I := Start to Start+Count-1 do
+    begin
+      if Result > (High(Int64)-B[I]) div Base then raise Exception.Create('TAR-Wert zu groß.');
+      Result := Result * Base + B[I];
+    end;
+    Exit;
+  end;
+  for I := Start to Start+Count-1 do
+  begin
+    C := B[I];
+    if (C = 0) or (C = 32) then Continue;
+    D := Integer(C)-Ord('0');
+    if (D < 0) or (D > 7) or (Result > (High(Int64)-D) div 8) then
+      raise Exception.Create('Ungültige TAR-Zahl.');
+    Result := Result*8 + D;
+  end;
+end;
+
+procedure TFreePDFReadArchive.ReadTar;
+var B, Meta: TBytes; Names: TDictionary<string, Byte>; E: TReadArchiveEntry;
+    Offset, Size, Next, Sum, Stamp, PaxSize, V: Int64;
+    I, J, K, L, Eq, RecordLen: Integer; Flag: Byte;
+    N, Prefix, LongName, PaxName, Key, Value: string; AllZero, Sparse: Boolean;
+begin
+  Names := TDictionary<string, Byte>.Create;
+  try
+    SetLength(B, 512);
+    LongName := ''; PaxName := ''; PaxSize := -1; Sparse := False;
+    while FData.Position < FData.Size do
+    begin
+      if FData.Size-FData.Position < 512 then raise Exception.Create('Unvollständiger TAR-Header.');
+      FData.ReadBuffer(B[0], 512);
+      AllZero := True; Sum := 0;
+      for I := 0 to 511 do
+      begin
+        if B[I] <> 0 then AllZero := False;
+        if (I >= 148) and (I <= 155) then Inc(Sum, 32) else Inc(Sum, B[I]);
+      end;
+      if AllZero then Exit;
+      if Sum <> TarNumber(B, 148, 8) then raise Exception.Create('Ungültige TAR-Prüfsumme.');
+      Size := TarNumber(B, 124, 12);
+      Flag := B[156];
+      Offset := FData.Position;
+      if not (Flag in [Ord('x'), Ord('g'), Ord('L'), Ord('K')]) and (PaxSize >= 0) then
+        Size := PaxSize;
+      if (Size < 0) or (Size > FData.Size-Offset) then raise Exception.Create('Ungültige TAR-Dateigröße.');
+      Next := Offset + Size;
+      if Next mod 512 <> 0 then
+      begin
+        if FData.Size-Next < 512-Next mod 512 then raise Exception.Create('Unvollständiger TAR-Eintrag.');
+        Inc(Next, 512-Next mod 512);
+      end;
+      if Flag in [Ord('x'), Ord('g'), Ord('L'), Ord('K')] then
+      begin
+        if Size > 4*1024*1024 then raise Exception.Create('TAR-Metadaten zu groß.');
+        SetLength(Meta, Integer(Size));
+        if Size > 0 then FData.ReadBuffer(Meta[0], Integer(Size));
+        if Flag = Ord('L') then LongName := TarText(Meta, 0, Length(Meta))
+        else if Flag in [Ord('x'), Ord('g')] then
+        begin
+          J := 0;
+          while J < Length(Meta) do
+          begin
+            K := J;
+            while (K < Length(Meta)) and (Meta[K] in [Ord('0')..Ord('9')]) do Inc(K);
+            if (K = J) or (K >= Length(Meta)) or (Meta[K] <> 32) or
+               not TryStrToInt(TEncoding.ASCII.GetString(Meta, J, K-J), RecordLen) then
+              raise Exception.Create('Ungültige PAX-Metadaten.');
+            if (RecordLen <= K-J+2) or (RecordLen > Length(Meta)-J) then
+              raise Exception.Create('Ungültige PAX-Länge.');
+            L := J+RecordLen-1;
+            if Meta[L] <> 10 then raise Exception.Create('Ungültiger PAX-Datensatz.');
+            Eq := K+1;
+            while (Eq < L) and (Meta[Eq] <> Ord('=')) do Inc(Eq);
+            if Eq >= L then raise Exception.Create('Ungültiger PAX-Schlüssel.');
+            Key := TEncoding.UTF8.GetString(Meta, K+1, Eq-K-1);
+            Value := TEncoding.UTF8.GetString(Meta, Eq+1, L-Eq-1);
+            if (Flag = Ord('g')) and ((Key = 'path') or (Key = 'size') or
+               (Pos('GNU.sparse', Key) = 1)) then
+              raise Exception.Create('Nicht unterstützte globale PAX-Metadaten.');
+            if Key = 'path' then PaxName := Value
+            else if Key = 'size' then
+            begin
+              if not TryStrToInt64(Value, V) or (V < 0) then raise Exception.Create('Ungültige PAX-Größe.');
+              PaxSize := V;
+            end
+            else if Pos('GNU.sparse', Key) = 1 then Sparse := True;
+            Inc(J, RecordLen);
+          end;
+        end;
+        FData.Position := Next;
+        Continue;
+      end;
+      if (Flag in [0, Ord('0'), Ord('5')]) and not Sparse then
+      begin
+        N := TarText(B, 0, 100);
+        if TarText(B, 257, 6) = 'ustar' then
+        begin
+          Prefix := TarText(B, 345, 155);
+          if Prefix <> '' then N := Prefix + '/' + N;
+        end;
+        if LongName <> '' then N := LongName;
+        if PaxName <> '' then N := PaxName;
+        while Copy(N, 1, 2) = './' do Delete(N, 1, 2);
+        while (N <> '') and (N[Length(N)] = '/') do Delete(N, Length(N), 1);
+        // Verknüpfungen, Geräte und nicht Windows-kompatible Pfade nie extrahieren.
+        if ArchiveSafeName(N) then
+        begin
+          E := Default(TReadArchiveEntry);
+          E.Name := N; E.Folder := Flag = Ord('5');
+          E.Offset := Offset; E.Size := Size;
+          if E.Folder then begin E.Name := E.Name + '/'; E.Size := 0; end;
+          try
+            Stamp := TarNumber(B, 136, 12);
+            E.Modified := UnixToDateTime(Stamp, False);
+          except E.Modified := 0; end;
+          if Names.ContainsKey(LowerCase(N)) then
+            raise Exception.Create('Mehrdeutiger TAR-Eintrag: ' + N);
+          Names.Add(LowerCase(N), 0);
+          FEntries.Add(E);
+        end;
+      end;
+      LongName := ''; PaxName := ''; PaxSize := -1; Sparse := False;
+      FData.Position := Next;
+    end;
+    raise Exception.Create('TAR-Endemarkierung fehlt.');
+  finally Names.Free; end;
+end;
+
+function TFreePDFReadArchive.GetCount: Integer;
+begin
+  Result := FEntries.Count;
+end;
+
+function TFreePDFReadArchive.GetEntry(Index: Integer): TReadArchiveEntry;
+begin
+  Result := FEntries[Index];
+end;
+
+procedure TFreePDFReadArchive.Extract(Index: Integer; const OutputName: string;
+  const Progress: TProc<Int64, Int64>);
+var E: TReadArchiveEntry; O: TFileStream; B: TBytes; Remaining, Done: Int64; N: Integer;
+begin
+  E := FEntries[Index];
+  if E.Folder then raise Exception.Create('Bitte eine Datei auswählen.');
+  if FileExists(OutputName) or DirectoryExists(OutputName) then
+    raise Exception.Create('Mehrdeutiger Archiveintrag: ' + OutputName);
+  FData.Position := E.Offset;
+  O := TFileStream.Create(OutputName, fmCreate);
+  try
+    SetLength(B, 256*1024); Remaining := E.Size; Done := 0;
+    while Remaining > 0 do
+    begin
+      N := Length(B);
+      if Remaining < N then N := Integer(Remaining);
+      FData.ReadBuffer(B[0], N);
+      O.WriteBuffer(B[0], N);
+      Dec(Remaining, N); Inc(Done, N);
+      if Assigned(Progress) then Progress(Done, E.Size);
+    end;
+  finally O.Free; end;
+end;
+
 
 function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
   var AMode: TShiftArrowMarkMode): Boolean;
@@ -189,9 +510,19 @@ end;
 procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
 var H: HWND; Data, OldData: NativeUInt;
 begin
-  if not AList.HandleAllocated then Exit;
   if (Msg.Msg <> WM_PAINT) and (Msg.Msg <> WM_NOTIFY) and
      (Msg.Msg <> CN_NOTIFY) then Exit;
+  if not AList.HandleAllocated then Exit;
+  // Listeneigene Daten-/Zeichennachrichten aendern weder Header noch
+  // Sortierrichtung. Den Header nicht pro sichtbarer Zelle abfragen.
+  // Auswahl- und sonstige Benachrichtigungen bleiben unveraendert.
+  if Msg.Msg <> WM_PAINT then
+    if Msg.LParam <> 0 then
+      if PNMHdr(Msg.LParam)^.hwndFrom = AList.Handle then
+        if (PNMHdr(Msg.LParam)^.code = NM_CUSTOMDRAW) or
+           (PNMHdr(Msg.LParam)^.code = LVN_GETDISPINFOA) or
+           (PNMHdr(Msg.LParam)^.code = LVN_GETDISPINFOW) or
+           (PNMHdr(Msg.LParam)^.code = LVN_ODCACHEHINT) then Exit;
   H := ListView_GetHeader(AList.Handle);
   if H = 0 then Exit;
   if (AColumn < 0) or (AColumn > 254) then Exit;
@@ -298,7 +629,28 @@ end;
 procedure TFreePDFZipList.ReadArchiveEntries(const AFileName: string);
 var Z: TZipFile; I: Integer; N: string; E: TEntry;
   H: TZipHeader; Temp: TList<TEntry>; Names: TArray<string>;
+  R: TFreePDFReadArchive; A: TReadArchiveEntry;
 begin
+  if IsReadOnlyArchive(AFileName) then
+  begin
+    R := TFreePDFReadArchive.Create(AFileName);
+    try
+      Temp := TList<TEntry>.Create;
+      try
+        Temp.Capacity := R.Count;
+        for I := 0 to R.Count-1 do
+        begin
+          A := R[I]; E := Default(TEntry);
+          E.Name := A.Name; E.Folder := A.Folder; E.Size := A.Size;
+          E.Modified := A.Modified; E.Kind := ExtractFileExt(A.Name);
+          if E.Kind = '' then E.Kind := 'Datei';
+          Temp.Add(E);
+        end;
+        ArchiveEntries.Clear; ArchiveEntries.AddRange(Temp);
+      finally Temp.Free; end;
+    finally R.Free; end;
+    Exit;
+  end;
   Z := TZipFile.Create;
   try
     Temp := TList<TEntry>.Create;
@@ -484,14 +836,49 @@ begin
   if (AIndex >= 0) and (AIndex < Entries.Count) then
     Result := Entries[AIndex].IsParent;
 end;
-procedure TFreePDFZipList.SupplyData(Sender: TObject; Item: TListItem);
-var E: TEntry;
+procedure TFreePDFZipList.ClearDisplayRows;
 begin
-  if (Item.Index < 0) or (Item.Index >= Entries.Count) then Exit;
-  E := Entries[Item.Index]; Item.Caption := E.Name; Item.ImageIndex := IconFor(E); Item.SubItems.Clear;
-  if E.Folder then Item.SubItems.Add('') else Item.SubItems.Add(ZipSizeText(E.Size));
+  Inc(FDisplayGeneration);
+  FDisplayRows := nil;
+end;
+
+procedure TFreePDFZipList.SupplyData(Sender: TObject; Item: TListItem);
+const CacheRows = 512;
+var
+  E: TEntry;
+  D: TZipDisplayRow;
+  I, Slot: Integer;
+  Generation: UInt64;
+begin
+  I := Item.Index;
+  if (I < 0) or (I >= Entries.Count) then Exit;
+  E := Entries[I];
+  // Begrenzter Anzeige-Cache: OnData wird mehrfach pro sichtbarer Zeile
+  // aufgerufen. Formatieren und Symbolsuche nur beim ersten Zugriff.
+  if Length(FDisplayRows) = 0 then SetLength(FDisplayRows, CacheRows);
+  Slot := I mod CacheRows;
+  D := FDisplayRows[Slot];
+  if not D.Valid or (D.ItemIndex <> I) then
+  begin
+    Generation := FDisplayGeneration;
+    D := Default(TZipDisplayRow);
+    D.ItemIndex := I;
+    if not E.Folder then D.SizeText := ZipSizeText(E.Size);
+    if E.Modified <> 0 then D.DateText := FormatDateTime('dd.mm.yyyy hh:nn:ss', E.Modified);
+    D.IconIndex := IconFor(E);
+    D.Valid := True;
+    // Bei einem waehrend der Abfrage neu aufgebauten Verzeichnis keinen
+    // alten Eintrag in dessen Cache oder in dessen ListView uebernehmen.
+    if Generation <> FDisplayGeneration then Exit;
+    FDisplayRows[Slot] := D;
+  end;
+  // OnData muss weiterhin alle Felder des virtuellen Items ausfuellen.
+  Item.Caption := E.Name;
+  Item.ImageIndex := D.IconIndex;
+  Item.SubItems.Clear;
+  Item.SubItems.Add(D.SizeText);
   Item.SubItems.Add(E.Kind);
-  if E.Modified = 0 then Item.SubItems.Add('') else Item.SubItems.Add(FormatDateTime('dd.mm.yyyy hh:nn:ss', E.Modified));
+  Item.SubItems.Add(D.DateText);
 end;
 procedure TFreePDFZipList.ColumnClick(Sender: TObject; Column: TListColumn);
 var FocusName, SelectedName, K: string; I, FocusIndex, SelectedIndex: Integer;
@@ -543,7 +930,10 @@ begin
   Folders := TDictionary<string,Boolean>.Create;
   List.Items.BeginUpdate;
   try
-    List.Items.Count := 0; Entries.Clear;
+    List.Items.Count := 0; ClearDisplayRows; Entries.Clear;
+    FStatusFileCount := 0;
+    FStatusFolderCount := 0;
+    FStatusBytes := 0;
     E := Default(TEntry);
     E.Name := '..'; E.Folder := True; E.IsParent := True;
     E.Kind := 'Ordner'; Entries.Add(E);
@@ -562,6 +952,12 @@ begin
       end else E.Name := N;
       if (E.Name = '.') or (E.Name = '..') then Continue;
       Entries.Add(E);
+      if E.Folder then Inc(FStatusFolderCount)
+      else
+      begin
+        Inc(FStatusFileCount);
+        Inc(FStatusBytes, E.Size);
+      end;
     end;
     // Beim Neuladen eines veraenderten Archivs nur existierende rote
     // Eintraege behalten, sonst koennte ein geloeschter Eintrag F5 blockieren.
@@ -794,10 +1190,12 @@ procedure TFreePDFZipList.ListCustomDrawItem(Sender: TCustomListView;
   Item: TListItem; State: TCustomDrawState; var DefaultDraw: Boolean);
 var K: string;
 begin
+  DefaultDraw := True;
+  // Ohne rote Markierungen keine Pfade aufbauen oder kleinschreiben.
+  if FMarkedEntries.Count = 0 then Exit;
   K := MarkedKey(Item.Index);
   if (K <> '') and FMarkedEntries.ContainsKey(K) then
     Sender.Canvas.Font.Color := clRed;
-  DefaultDraw := True;
 end;
 
 procedure TFreePDFZipList.ListCustomDrawSubItem(Sender: TCustomListView;
@@ -835,20 +1233,30 @@ begin
       StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
 end;
 function TFreePDFZipList.StatusText: string;
-var I, F, D, SF, SD, NativeIndex: Integer; B, SB: UInt64; E: TEntry;
+var I, SF, SD, NativeIndex: Integer; SB: UInt64; E: TEntry;
 begin
-  F := 0; D := 0; SF := 0; SD := 0; B := 0; SB := 0;
-  NativeIndex := -1;
-  if FMarkedEntries.Count = 0 then NativeIndex := NativeSelectedIndex;
-  for I := 0 to Entries.Count - 1 do
+  SF := 0; SD := 0; SB := 0;
+  // Die Verzeichnissumme stammt aus Rebuild. Bei Einzelauswahl nur
+  // den aktuellen Eintrag abfragen statt die ganze Liste zu durchlaufen.
+  if FMarkedEntries.Count = 0 then
   begin
-    E := Entries[I];
-    if E.IsParent then Continue;
-    if E.Folder then Inc(D) else begin Inc(F); Inc(B, E.Size); end;
-    if IsTransferSelected(I, NativeIndex) then
-      if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
-  end;
-  Result := Format('Datei(en)/Verzeichnis(se): %d/%d - %d Datei(en) in %s', [F,D,F,ZipSizeText(B)]);
+    NativeIndex := NativeSelectedIndex;
+    if (NativeIndex >= 0) and (NativeIndex < Entries.Count) then
+    begin
+      E := Entries[NativeIndex];
+      if not E.IsParent then
+        if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
+    end;
+  end
+  else
+    for I := 0 to Entries.Count - 1 do
+    begin
+      E := Entries[I];
+      if not E.IsParent and IsTransferSelected(I, -1) then
+        if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
+    end;
+  Result := Format('Datei(en)/Verzeichnis(se): %d/%d - %d Datei(en) in %s',
+    [FStatusFileCount, FStatusFolderCount, FStatusFileCount, ZipSizeText(FStatusBytes)]);
   if SF + SD > 0 then Result := Result + Format(' | Markiert: %d/%d - %s', [SF,SD,ZipSizeText(SB)]);
 end;
 
@@ -1017,6 +1425,9 @@ begin
 end;
 procedure TFreePDFZipList.SortEntries;
 begin
+  // Die Anzeigen sind nach sichtbarem Index adressiert; bei jeder
+  // Umsortierung verwerfen, bevor OnData neue Indizes erhalten kann.
+  ClearDisplayRows;
   Entries.Sort(TComparer<TEntry>.Construct(
     function(const A,B: TEntry): Integer
     begin
