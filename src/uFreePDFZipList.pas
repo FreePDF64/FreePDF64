@@ -702,7 +702,7 @@ begin
 end;
 
 procedure TFreePDFZipList.LoadTabState(S: TStrings);
-var I, J, TopIndex, FocusIndex: Integer; E: TEntry; P, K: string;
+var I, TopIndex, FocusIndex: Integer; E: TEntry; P: string;
     Found: Boolean; R: TRect;
 begin
   if not Assigned(S) or (S.Count < 5) then Exit;
@@ -718,17 +718,20 @@ begin
   CurrentPath := P;
   SortIndex := EnsureRange(StrToIntDef(S[1], 0), 0, 3);
   Ascending := S[2] = '1';
-  Rebuild('');
+  // Rebuild filtert ungueltige Markierungen per Dictionary. Keine
+  // quadratische Suche (Dateien x Markierungen) beim Fenstertausch.
   FMarkedEntries.Clear;
+  // Der Pfadwechsel ist hier beabsichtigt; die folgenden Marks gehoeren
+  // bereits zum neuen Pfad und werden von Rebuild auf Existenz geprueft.
+  FLastBuiltPath := CurrentPath;
+  for I := 5 to S.Count - 1 do FMarkedEntries.AddOrSetValue(S[I], 0);
+  ResetShiftArrowMode;
+  Rebuild('');
   FocusIndex := -1; TopIndex := -1;
   for I := 0 to Entries.Count - 1 do
   begin
     if Entries[I].Name = S[3] then FocusIndex := I;
     if Entries[I].Name = S[4] then TopIndex := I;
-    K := MarkedKey(I);
-    if K <> '' then
-      for J := 5 to S.Count - 1 do
-        if K = S[J] then begin FMarkedEntries.AddOrSetValue(K, 0); Break; end;
   end;
   if FocusIndex >= 0 then
   begin

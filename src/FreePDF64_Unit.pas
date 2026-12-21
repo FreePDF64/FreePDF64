@@ -925,6 +925,7 @@ type
       procedure SaveZipColumnWidths(ASide: Integer);
       procedure LoadZipColumnWidths(ASide: Integer);
       procedure ZipTestGuard;
+      procedure ChangeArchivePaneLocations(Exchange: Boolean);
       procedure ZipPreviewCommand(EditMode: Boolean);
       function TransferDragSide(AControl: TObject): Integer;
       function TransferDragTarget(Sender, Source: TObject; X, Y: Integer): string;
@@ -2331,9 +2332,9 @@ begin
   // Was war die letzte aktive Komponente?
   if Assigned(wcPrevious) then
   begin
-    if wcPrevious = LMDShellList1 then
+    if (wcPrevious = LMDShellList1) and LMDShellList1.CanFocus then
       LMDShellList1.SetFocus
-    else if wcPrevious = LMDShellList2 then
+    else if (wcPrevious = LMDShellList2) and LMDShellList2.CanFocus then
       LMDShellList2.SetFocus;
   end;
 
@@ -4163,8 +4164,10 @@ end;
 
 procedure TFreePDF64_Form.BackBtnClick(Sender: TObject);
 begin
+  if not FormLoaded or TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
+  if Assigned(FZipViews[FActiveListSide]) then Exit;
   FavClose;
-  if LMDShellList1.Focused then
+  if FActiveListSide = 1 then
     LMDShellFolder1.GoBack(-1)
   else
     LMDShellFolder2.GoBack(-1);
@@ -4172,8 +4175,10 @@ end;
 
 procedure TFreePDF64_Form.FwdBtnClick(Sender: TObject);
 begin
+  if not FormLoaded or TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
+  if Assigned(FZipViews[FActiveListSide]) then Exit;
   FavClose;
-  if LMDShellList1.Focused then
+  if FActiveListSide = 1 then
     LMDShellFolder1.GoForward(-1)
   else
     LMDShellFolder2.GoForward(-1);
@@ -4602,10 +4607,25 @@ end;
 
 // Windows-Eigenschaften (Toolbar, Menü, Alt+Eingabetaste).
 procedure TFreePDF64_Form.PropertiesBtnClick(Sender: TObject);
-var L: TLMDShellList;
+var L: TLMDShellList; Info: TShellExecuteInfo; Archive: string;
 begin
   if not FormLoaded or TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
-  if Assigned(FZipViews[FActiveListSide]) then Exit;
+  if Assigned(FZipViews[FActiveListSide]) then
+  begin
+    FavClose;
+    Archive := FZipViews[FActiveListSide].ArchivePath;
+    ZeroMemory(@Info, SizeOf(Info));
+    Info.cbSize := SizeOf(Info);
+    Info.Wnd := Handle;
+    Info.fMask := SEE_MASK_INVOKEIDLIST or SEE_MASK_FLAG_NO_UI;
+    Info.lpVerb := 'properties';
+    Info.lpFile := PChar(Archive);
+    Info.nShow := SW_SHOWNORMAL;
+    if not ShellExecuteEx(@Info) then
+      MessageDlgCenter('Archiveigenschaften konnten nicht geöffnet werden: ' +
+        SysErrorMessage(GetLastError), mtWarning, [mbOK]);
+    Exit;
+  end;
   if FActiveListSide = 1 then L := LMDShellList1 else L := LMDShellList2;
   if L.IsEditing or not Assigned(L.Selected) or
      (L.Selected.Caption = '..') or not Assigned(L.SelectedItem) then Exit;
@@ -5218,12 +5238,29 @@ begin
 end;
 
 procedure TFreePDF64_Form.RefreshBtClick(Sender: TObject);
+  procedure RefreshPane(Side: Integer; L: TLMDShellList);
+  begin
+    if Assigned(FZipViews[Side]) then
+    begin
+      if Sender <> RefreshBt then Exit;
+      try
+        FZipViews[Side].ReloadAfterTransfer;
+      except
+        on E: Exception do
+          MessageDlgCenter('Archiv konnte nicht aktualisiert werden: ' + E.Message,
+            mtWarning, [mbOK]);
+      end;
+    end
+    else L.RefreshData;
+  end;
 begin
+  if not FormLoaded or TransferUIActive or FFolderTabBusy or FZipPilotActive then Exit;
   FavClose;
+  if Sender = RefreshBt then QuickClose(False);
   Inc(FRefreshDepth);
   try
-    LMDShellList1.RefreshData;
-    LMDShellList2.RefreshData;
+    RefreshPane(1, LMDShellList1);
+    RefreshPane(2, LMDShellList2);
   finally
     Dec(FRefreshDepth);
   end;
@@ -5250,9 +5287,187 @@ begin
   ShellExecute(Handle, 'open', 'taskmgr.exe', nil, nil, SW_SHOWNORMAL);
 end;
 
+// Nur fuer Fensteraktionen mit mindestens einer Archivansicht.
+// Beide Pfade vor der ersten Navigation sichern, damit ein Tausch auch
+// mit zwei Archiven/Unterordnern funktioniert.
+procedure TFreePDF64_Form.ChangeArchivePaneLocations(Exchange: Boolean);
+var
+  Paths: array[1..2] of string;
+  States: array[1..2] of TStringList;
+  WasZip, Attempted: array[1..2] of Boolean;
+  Side, ActiveSide, Target: Integer;
+  PaintLocked: Boolean;
+  ErrorText: string;
+  F: TLMDShellFolder;
+  L: TLMDShellList;
+  function FolderFor(A: Integer): TLMDShellFolder;
+  begin
+    if A = 1 then Result := LMDShellFolder1 else Result := LMDShellFolder2;
+  end;
+  function ListFor(A: Integer): TLMDShellList;
+  begin
+    if A = 1 then Result := LMDShellList1 else Result := LMDShellList2;
+  end;
+  procedure ApplyLocation(Dest, Source: Integer; CopyMarks: Boolean);
+  var F: TLMDShellFolder; M: TMessage; State: TStringList; SameArchive: Boolean; I: Integer;
+  begin
+    F := FolderFor(Dest);
+    SameArchive := False;
+    if WasZip[Source] and Assigned(FZipViews[Dest]) then
+      SameArchive := SameText(FZipViews[Dest].ArchivePath, Paths[Source]);
+    if not SameArchive then
+    begin
+      ZipClosePane(Dest, False);
+      if not Assigned(F.ActiveFolder) or not SameText(
+        ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
+        ExcludeTrailingPathDelimiter(Paths[Source])) then
+        F.ChDir(Paths[Source]);
+      if not Assigned(F.ActiveFolder) or not SameText(
+        ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
+        ExcludeTrailingPathDelimiter(Paths[Source])) then
+        raise Exception.Create('Verzeichnis nicht erreichbar: ' + Paths[Source]);
+      if WasZip[Source] then
+      begin
+        M := Default(TMessage);
+        M.WParam := Dest;
+        WMZipPilot(M);
+      end;
+    end;
+    if WasZip[Source] then
+    begin
+      if not Assigned(FZipViews[Dest]) then
+        raise Exception.Create('Archiv nicht verfügbar: ' + Paths[Source]);
+      State := TStringList.Create;
+      try
+        // Beim Angleichen keine roten Markierungen duplizieren.
+        if CopyMarks then State.Assign(States[Source])
+        else
+          for I := 0 to Min(4, States[Source].Count - 1) do
+            State.Add(States[Source][I]);
+        FZipViews[Dest].LoadTabState(State);
+        ZipPathChanged(FZipViews[Dest]);
+      finally
+        State.Free;
+      end;
+    end;
+  end;
+begin
+  if not FormLoaded or TransferUIActive or FFolderTabBusy or FZipPilotActive or
+     not (FActiveListSide in [1,2]) then Exit;
+  ActiveSide := FActiveListSide;
+  Target := 3 - ActiveSide;
+  States[1] := nil; States[2] := nil;
+  Attempted[1] := False; Attempted[2] := False;
+  ErrorText := '';
+  try
+    for Side := 1 to 2 do
+    begin
+      States[Side] := TStringList.Create;
+      WasZip[Side] := Assigned(FZipViews[Side]);
+      if WasZip[Side] then
+      begin
+        Paths[Side] := FZipViews[Side].ArchivePath;
+        FZipViews[Side].SaveTabState(States[Side]);
+      end
+      else
+      begin
+        F := FolderFor(Side);
+        if not Assigned(F.ActiveFolder) then Exit;
+        Paths[Side] := F.ActiveFolder.PathName;
+      end;
+      if Paths[Side] = '' then Exit;
+    end;
+    for Side := 1 to 2 do
+      if WasZip[Side] and (Exchange or (Side = ActiveSide)) and
+         not FileExists(Paths[Side]) then
+      begin
+        MessageDlgCenter('Archiv nicht verfügbar: ' + Paths[Side], mtWarning, [mbOK]);
+        Exit;
+      end;
+    FavClose;
+    QuickClose(False);
+    // Vor einer Navigation den bisherigen Zustand gesperrter Tabs erhalten.
+    for Side := 1 to 2 do
+      if (Exchange or (Side = Target)) and Assigned(FFolderTabPaths[Side]) and
+         FolderTabLocked(Side, FFolderTabIndex[Side]) then
+        CaptureFolderTabState(Side, FFolderTabIndex[Side]);
+    Inc(FNavigationVisualHold);
+    PaintLocked := HandleAllocated and LockWindowUpdate(Handle);
+    FFolderTabBusy := True;
+    try
+      try
+        if Exchange then
+        begin
+          Attempted[1] := True;
+          ApplyLocation(1, 2, True);
+          Attempted[2] := True;
+          ApplyLocation(2, 1, True);
+        end
+        else
+        begin
+          Attempted[Target] := True;
+          ApplyLocation(Target, ActiveSide, False);
+        end;
+      except
+        on E: Exception do
+        begin
+          ErrorText := E.Message;
+          // Nach einem Fehlschlag die bereits geänderten Seiten zurücksetzen.
+          for Side := 1 to 2 do
+            if Attempted[Side] then
+              try
+                ApplyLocation(Side, Side, True);
+              except
+                on R: Exception do ErrorText := ErrorText + sLineBreak +
+                  'Rückkehr zur vorherigen Ansicht: ' + R.Message;
+              end;
+        end;
+      end;
+    finally
+      FFolderTabBusy := False;
+      try
+        for Side := 1 to 2 do
+          if Attempted[Side] then SyncFolderTab(Side);
+        FActiveListSide := ActiveSide;
+        if Assigned(FZipViews[ActiveSide]) then
+        begin
+          if FZipViews[ActiveSide].ListView.CanFocus then
+            FZipViews[ActiveSide].ListView.SetFocus;
+        end
+        else
+        begin
+          L := ListFor(ActiveSide);
+          if L.CanFocus then L.SetFocus;
+        end;
+        UpdateZipNormalCommands;
+        SB_Left;
+        SB_Right;
+      finally
+        if PaintLocked then
+        begin
+          LockWindowUpdate(0);
+          RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME or RDW_ALLCHILDREN);
+        end;
+        Dec(FNavigationVisualHold);
+        PostNavigationVisuals;
+      end;
+    end;
+    if ErrorText <> '' then MessageDlgCenter(ErrorText, mtWarning, [mbOK]);
+  finally
+    States[2].Free;
+    States[1].Free;
+  end;
+end;
+
 // Fenster angleichen
 procedure TFreePDF64_Form.AngleichenTBClick(Sender: TObject);
 begin
+  if not FormLoaded or TransferUIActive then Exit;
+  if Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then
+  begin
+    ChangeArchivePaneLocations(False);
+    Exit;
+  end;
   FavClose;
   if  Quelllabel.Color <> clBtnFace then
   begin
@@ -5285,6 +5500,12 @@ procedure TFreePDF64_Form.TauschenTBClick(Sender: TObject);
 var
   L, R: String;
 begin
+  if not FormLoaded or TransferUIActive then Exit;
+  if Assigned(FZipViews[1]) or Assigned(FZipViews[2]) then
+  begin
+    ChangeArchivePaneLocations(True);
+    Exit;
+  end;
   FavClose;
   L := LMDShellFolder1.ActiveFolder.PathName;
   R := LMDShellFolder2.ActiveFolder.PathName;
@@ -9217,9 +9438,9 @@ begin
   // Was war die letzte aktive Komponente?
   if Assigned(wcPrevious) then
   begin
-    if wcPrevious = LMDShellList1 then
+    if (wcPrevious = LMDShellList1) and LMDShellList1.CanFocus then
       LMDShellList1.SetFocus
-    else if wcPrevious = LMDShellList2 then
+    else if (wcPrevious = LMDShellList2) and LMDShellList2.CanFocus then
       LMDShellList2.SetFocus;
   end;
 
@@ -11790,6 +12011,7 @@ begin
        FZipViews[FActiveListSide].ListView.Focused then
     begin
       Handled := True;
+      if (NativeUInt(Msg.lParam) and $40000000) = 0 then PropertiesBtnClick(Self);
       Exit;
     end;
   end;
@@ -12038,6 +12260,12 @@ procedure TFreePDF64_Form.ZipTestGuard;
       // Registerkarten auch bei aktiver ZIP-Ansicht bedienbar lassen.
       if (C = FFolderTabPanel[1]) or (C = FFolderTabPanel[2]) then Continue;
       if (C = StartBoxBtn) or IsStartBoxControl(C) then Continue;
+      // Dateimanager- und programmweite Funktionen arbeiten auch mit Archiven.
+      if (C = AngleichenTB) or (C = TauschenTB) or (C = RefreshBt) or
+         (C = FolderBtn) or (C = PropertiesBtn) or (C = SearchBtn) or
+         (C = ToolButtonPDFViewer) or (C = LogBt) or (C = ConfigBtn) or
+         (C = MonitorBtn) or (C = StatusBitBtn) then Continue;
+      // Back/Fwd haben nur eine LMD-Historie, keine Archiv-Unterordnerhistorie.
       // Favoriten und die direkten Spruenge sind reine Navigation.
       if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
@@ -12061,11 +12289,15 @@ procedure TFreePDF64_Form.ZipTestGuard;
     end;
   begin
     // Schnellsuche und Dateien > Beenden bleiben immer erreichbar.
-    if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) then Exit;
+    if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) or
+       (M = Eigenschaften1) or (M = Suche2) or (M = ShowFolders1) or
+       (M = Einstellungen1) or (M = Aktualisieren1) then Exit;
     // Hilfe einschliesslich aller Untermenues auch im ZIP-Fenster freigeben.
     if M = Hilfe1 then Exit;
     if IsAncestorOf(Schnellsuche1) or IsAncestorOf(Exit1) or
-       IsAncestorOf(StartBoxMenu) then
+       IsAncestorOf(StartBoxMenu) or IsAncestorOf(Eigenschaften1) or
+       IsAncestorOf(Suche2) or IsAncestorOf(ShowFolders1) or
+       IsAncestorOf(Einstellungen1) or IsAncestorOf(Aktualisieren1) then
     begin
       for J := 0 to M.Count - 1 do GuardMenu(M.Items[J]);
     end
@@ -12084,6 +12316,7 @@ begin
       FZipDisabledControls := TList<TControl>.Create;
       FZipDisabledMenus := TList<TMenuItem>.Create;
       Walk(Self);
+      PropertiesBtn.Hint := 'Eigenschaften des Archivs anzeigen [Alt+Eingabetaste]';
       if Assigned(Menu) then
         for I := 0 to Menu.Items.Count - 1 do
           GuardMenu(Menu.Items[I]);
@@ -12097,6 +12330,7 @@ begin
         for M in FZipDisabledMenus do M.Enabled := True;
       FreeAndNil(FZipDisabledControls);
       FreeAndNil(FZipDisabledMenus);
+      PropertiesBtn.Hint := 'Eigenschaften anzeigen [Alt+Eingabetaste]';
     end;
     MenuItemRightJustify(Hilfe1);
   finally
@@ -21244,9 +21478,14 @@ var
   LogFile: String;
 begin
   FavClose;
-  Memo1.Clear;
 
   LogFile := ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt';
+  if not FileExists(LogFile) then
+  begin
+    MessageDlgCenter('Es ist noch keine Logdatei vorhanden.', mtInformation, [mbOK]);
+    Exit;
+  end;
+  Memo1.Clear;
 
   // Linke Maustaste ? Log anzeigen
   if Button = mbLeft then
@@ -22819,9 +23058,9 @@ begin
 
   if Assigned(wcPrevious) then
   begin
-    if wcPrevious = LMDShellList1 then
+    if (wcPrevious = LMDShellList1) and LMDShellList1.CanFocus then
       LMDShellList1.SetFocus
-    else if wcPrevious = LMDShellList2 then
+    else if (wcPrevious = LMDShellList2) and LMDShellList2.CanFocus then
       LMDShellList2.SetFocus;
   end;
 
