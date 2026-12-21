@@ -18231,14 +18231,58 @@ end;
 
 procedure TFreePDF64_Form.FormShow(Sender: TObject);
 var
-  c, I, ie1, VS_Left, VS_Right: Integer;
+  I, ie1: Integer;
   IniDat: TIniFile;
-  IniFile, ies, s, s1, s2, z1, BasePath, ListFontName: string;
+  IniFile, ies, s, s1, s2, z1, BasePath, ListFontName, DefaultSource, DefaultTarget, DefaultStartDir: string;
   tmpt: TLMDShellListOptions;
   tmpt2: TLMDShellTreeOptions;
   iec: Array [0 .. 255] of String;
   regKey: TRegistry;
-  Notify_Active: Boolean;
+  Notify_Active, FirstStart, RepairInitialLayout: Boolean;
+
+  procedure LoadStartColumns(AList: TLMDShellList; const Prefix: string);
+  const
+    // Logische Breiten bei 96 DPI, nur als Vorgabe bei fehlenden Werten.
+    DefaultWidths: array[1..4] of Integer = (82, 96, 120, 40);
+  var
+    Col, W, DefaultW: Integer;
+  begin
+    AList.Column[0].AutoSize := False;
+    for Col := 1 to 4 do
+    begin
+      AList.Column[Col].AutoSize := False;
+      DefaultW := MulDiv(DefaultWidths[Col], AList.CurrentPPI, 96);
+      if Col = 4 then
+      begin
+        // Attributspalte ist bereits in 96-DPI-Einheiten gespeichert.
+        W := IniDat.ReadInteger('Start', Prefix + IntToStr(Col), DefaultWidths[Col]);
+        if (W <= 0) or (RepairInitialLayout and (W < DefaultWidths[Col])) then
+          W := DefaultWidths[Col];
+        W := MulDiv(Max(24, W), AList.CurrentPPI, 96);
+      end
+      else
+      begin
+        // Vorhandene Breiten werden wie bisher in Pixeln gespeichert.
+        W := IniDat.ReadInteger('Start', Prefix + IntToStr(Col), DefaultW);
+        if (W <= 0) or (RepairInitialLayout and (W < DefaultW)) then
+          W := DefaultW;
+      end;
+      AList.Column[Col].Width := W;
+    end;
+  end;
+
+  function EnsureDefaultFolder(const APath: string): string;
+  begin
+    Result := IncludeTrailingBackslash(APath);
+    try
+      if not DirectoryExists(Result) then ForceDirectories(Result);
+    except
+      // Bei einem nicht beschreibbaren Installationsort kann immer noch
+      // das Programmverzeichnis angezeigt werden.
+    end;
+    if not DirectoryExists(Result) then Result := IncludeTrailingBackslash(BasePath);
+  end;
+
 begin
   if ShowVomTray then
   begin
@@ -18319,69 +18363,24 @@ begin
 
   Autostart.Checked := False;
 
-  // ============================================================================
-  // Wenn die FreePDF64-Ini-Datei nicht vorgefunden wird...
-  // ============================================================================
-  if not FileExists(IniFile) then
-  begin
-    // Ghostscript
-    Einstellungen_Form.Edit1.Text := BasePath + 'gs\bin\gswin64c.exe';
-    // QPDF
-    Einstellungen_Form.Edit4.Text := BasePath + 'qpdf\bin\qpdf.exe';
-    // ExifTool
-    Einstellungen_Form.Edit8.Text := BasePath + 'ExifTool\';
-    ExifTool := IncludeTrailingBackslash(Einstellungen_Form.Edit8.Text) + 'exiftool.exe';
+  // Erststart und Folgestart nutzen denselben vollständigen Aufbau.
+  // Eine INI kann bereits einzelne Einstellungen von anderen Formularen enthalten.
+  FirstStart := False;
+  RepairInitialLayout := False;
+  Notify_Active := False;
+  DefaultSource := IncludeTrailingBackslash(BasePath + 'Quellverzeichnis');
+  DefaultTarget := IncludeTrailingBackslash(BasePath + 'Zielverzeichnis');
+  // Beide Dateifenster starten auf dem lokalen Windows-Systemlaufwerk.
+  // Das Überwachungsverzeichnis bleibt der separate Quellordner.
+  DefaultStartDir := IncludeTrailingBackslash(GetEnvironmentVariable('SystemDrive'));
+  if (Length(DefaultStartDir) <> 3) or
+     (GetDriveType(PChar(DefaultStartDir)) <> DRIVE_FIXED) then
+    DefaultStartDir := IncludeTrailingBackslash(ExtractFileDrive(BasePath));
+  if (Length(DefaultStartDir) <> 3) or
+     (GetDriveType(PChar(DefaultStartDir)) <> DRIVE_FIXED) then
+    DefaultStartDir := IncludeTrailingBackslash(BasePath);
 
-    LMDShellFolder1.RootFolder := BasePath + 'Quellverzeichnis';
-    LMDShellFolder2.RootFolder := BasePath + 'Zielverzeichnis';
-
-    FreePDF64_Notify.MonitoringFolder.Text := 'C:\FreePDF64\Quellverzeichnis\';
-    FreePDF64_Notify.btnStart.Click;
-
-    LMDShellList1.GridLines := True;
-    LMDShellList2.GridLines := True;
-
-    // Splitter mittig
-    PanelR.Width := (PanelL.Width + Panel_Right.Width + PanelR.Width) div 2;
-
-    MonitorBtn.ImageIndex := 54;
-    MonitorBtn.Caption := '  AN';
-
-    try
-      IniDat := TIniFile.Create(IniFile);
-      with IniDat do
-      begin
-        WriteInteger('Start', 'ColumnsL Width1', 100);
-        WriteInteger('Start', 'ColumnsL Width2', 70);
-        WriteInteger('Start', 'ColumnsL Width3', 100);
-        WriteInteger('Start', 'ColumnsL Width4', 60);
-        WriteInteger('Start', 'ColumnsR Width1', 100);
-        WriteInteger('Start', 'ColumnsR Width2', 70);
-        WriteInteger('Start', 'ColumnsR Width3', 100);
-        WriteInteger('Start', 'ColumnsR Width4', 60);
-        WriteInteger('Start', 'ShowFolders', Baum);
-        WriteBool('Start', 'Autostart', Autostart.Checked);
-        WriteBool('Folder', 'Gridlines', LMDShellList1.GridLines);
-        WriteBool('Folder', 'Gridlines', LMDShellList2.GridLines);
-        WriteBool('Folder', 'ResizeEqual', ResizeEqual.Checked);
-      end;
-      IniDat.Free;
-    except
-      begin
-        if Einstellungen_Form.SystemklangCB.Checked then
-          PlaySoundFile(BasePath + 'sounds\alert.wav');
-        ShowMessage('Error');
-      end;
-    end;
-
-    AllesSpeichern;
-
-    Exit;
-  end;
-  // Ende von -> Wenn die FreePDF64-Ini-Datei nicht vorgefunden wird...
-  // ============================================================================
-
-  // Standardpfade sicherstellen (wenn INI existiert)
+  // Standardpfade sicherstellen
   if Einstellungen_Form.Edit1.Text = '' then
     Einstellungen_Form.Edit1.Text := BasePath + 'gs\bin\gswin64c.exe';
   if Einstellungen_Form.Edit4.Text = '' then
@@ -18393,32 +18392,33 @@ begin
   Memo1.Height := 64;
 
   // ============================================================================
-  // Wenn die FreePDF64-Ini-Datei vorgefunden wird...
+  // Gespeicherte Werte oder DPI-gerechte Vorgaben laden.
   // ============================================================================
   try
     IniDat := TIniFile.Create(IniFile);
     with IniDat do
     begin
-      // Spaltenbreiten
-      LMDShellList1.Column[1].Width := ReadInteger('Start', 'ColumnsL Width1', c);
-      LMDShellList1.Column[2].Width := ReadInteger('Start', 'ColumnsL Width2', c);
-      LMDShellList1.Column[3].Width := ReadInteger('Start', 'ColumnsL Width3', c);
-      LMDShellList1.Column[4].Width := MulDiv(Max(24, ReadInteger('Start', 'ColumnsL Width4', 60)), LMDShellList1.CurrentPPI, 96);
-      LMDShellList2.Column[1].Width := ReadInteger('Start', 'ColumnsR Width1', c);
-      LMDShellList2.Column[2].Width := ReadInteger('Start', 'ColumnsR Width2', c);
-      LMDShellList2.Column[3].Width := ReadInteger('Start', 'ColumnsR Width3', c);
-      LMDShellList2.Column[4].Width := MulDiv(Max(24, ReadInteger('Start', 'ColumnsR Width4', 60)), LMDShellList2.CurrentPPI, 96);
-       LMDShellList1.Column[0].AutoSize := False;
-       LMDShellList2.Column[0].AutoSize := False;
-       // Keine LMD-AutoSize-Aenderungen der Informationsspalten.
-       // Nur die Namensspalte wird von FitShellListColumns berechnet.
-       for I := 1 to 4 do
-       begin
-         LMDShellList1.Column[I].AutoSize := False;
-         LMDShellList2.Column[I].AutoSize := False;
-       end;
-       // Die Startverzeichnisse werden erst weiter unten geladen.
-       // Daher hier noch keine Spaltenberechnung ausfuehren.
+      FirstStart := not FormLoaded and
+        not ValueExists('Position', 'Width') and
+        not ValueExists('Folder', 'Left') and
+        not ValueExists('Folder', 'Target');
+      // Der alte vorzeitige Erststart speicherte Baum=0, kleine Breiten
+      // und keine Tabs. Nur diesen unvollständigen Zustand reparieren.
+      // Regulär gespeicherte Layouts (Baum=1..3) bleiben unberührt.
+      RepairInitialLayout := not FormLoaded and
+        (ReadInteger('Start', 'ShowFolders', 3) = 0) and
+        (ReadInteger('FolderTabs1', 'Count', 0) = 0) and
+        (ReadInteger('FolderTabs2', 'Count', 0) = 0);
+      if FirstStart then
+      begin
+        LMDShellList1.GridLines := True;
+        LMDShellList2.GridLines := True;
+        ResizeEqual.Checked := True;
+      end;
+
+      // DPI-gerechte Vorgaben auch bei einer unvollständigen INI.
+      LoadStartColumns(LMDShellList1, 'ColumnsL Width');
+      LoadStartColumns(LMDShellList2, 'ColumnsR Width');
 
       FSortAscending  := True;
       FSortAscending2 := True;
@@ -18430,20 +18430,27 @@ begin
       FSortAscending2 := ReadBool('Start', 'SortDir ColumnR', FSortAscending2);
 
       if FreePDF64_Notify.MonitoringFolder.Text = '' then
-        FreePDF64_Notify.MonitoringFolder.Text := 'C:\FreePDF64\Quellverzeichnis\';
+        FreePDF64_Notify.MonitoringFolder.Text := DefaultSource;
 
-      if not ValueExists('Folder', 'Left') then
+      A_S := ReadString('Folder', 'Left', DefaultStartDir);
+      B_Z := ReadString('Folder', 'Target', DefaultStartDir);
+      if A_S = '' then A_S := DefaultStartDir;
+      if B_Z = '' then B_Z := DefaultStartDir;
+      // Reparatur des unvollständigen alten Erststarts. Nur die alten
+      // Standardordner ersetzen, persönliche Startpfade beibehalten.
+      if SameText(ExcludeTrailingBackslash(A_S),
+        ExcludeTrailingBackslash(DefaultSource)) then
       begin
-        Ziel := BasePath + 'Zielverzeichnis';
-        A_S  := BasePath + 'Quellverzeichnis';
-        B_Z  := Ziel;
-      end
-      else
-      begin
-        A_S  := ReadString('Folder', 'Left', A_S);
-        B_Z  := ReadString('Folder', 'Target', B_Z);
-        Ziel := B_Z;
+        if RepairInitialLayout then A_S := DefaultStartDir
+        else A_S := EnsureDefaultFolder(DefaultSource);
       end;
+      if SameText(ExcludeTrailingBackslash(B_Z),
+        ExcludeTrailingBackslash(DefaultTarget)) then
+      begin
+        if RepairInitialLayout then B_Z := DefaultStartDir
+        else B_Z := EnsureDefaultFolder(DefaultTarget);
+      end;
+      Ziel := B_Z;
 
       FreePDF64_Notify.MonitoringFolder.Text := ReadString('Monitoring', 'Folder', FreePDF64_Notify.MonitoringFolder.Text);
       try
@@ -18452,7 +18459,14 @@ begin
         // Fehler ignorieren
       end;
 
-      Notify_Active := ReadBool('Monitoring', 'Start', FreePDF64_Notify.LMDShellNotify.Active);
+      // Bei einem neuen Profil keine automatische PDF-Erstellung direkt
+      // in der Laufwerkswurzel starten. Eine gespeicherte Freigabe bleibt
+      // unverändert; der Benutzer kann die Überwachung bewusst aktivieren.
+      Notify_Active := ReadBool('Monitoring', 'Start',
+        FreePDF64_Notify.LMDShellNotify.Active);
+      if FirstStart and
+         not DirectoryExists(FreePDF64_Notify.MonitoringFolder.Text) then
+        Notify_Active := False;
       FreePDF64_Notify.SpinEditSec.Value :=
         ReadInteger('Monitoring', 'Time', FreePDF64_Notify.SpinEditSec.Value);
       FreePDF64_Notify.Ziel_FestCB.Checked :=
@@ -18474,7 +18488,10 @@ begin
 
       FFolderTabsMultiLine := ReadBool('Folder', 'MultiLineTabs', False);
       FFolderTabsMultiLineMenu.Checked := FFolderTabsMultiLine;
-      Baum := ReadInteger('Start', 'ShowFolders', Baum);
+      // 3 = beide Baumansichten ausgeblendet: die Dateifenster
+      // erhalten beim ersten Start ihre gesamte Breite.
+      Baum := ReadInteger('Start', 'ShowFolders', 3);
+      if not (Baum in [1..3]) then Baum := 3;
       Wasserzeichen_Form.Edit1.Text :=
         ReadString('Start', 'Watermark/Stamp', Wasserzeichen_Form.Edit1.Text);
       Wasserzeichen_Form.bgWatermark.Checked :=
@@ -18532,7 +18549,7 @@ begin
       end;
 
       if not FreePDF64_Notify.Ziel_FestCB.Checked then
-        FreePDF64_Notify.ZielEdit.Text := IncludeTrailingBackslash(LMDShellFolder2.RootFolder);
+        FreePDF64_Notify.ZielEdit.Text := IncludeTrailingBackslash(B_Z);
 
       // Suche-SearchField lesen
       for I := 0 to 254 do
@@ -18584,7 +18601,7 @@ begin
       ShowMessage('Error');
     end;
   end;
-  // Ende von -> Wenn die FreePDF64-Ini-Datei vorgefunden wird...
+  // Einstellungen geladen.
   // ============================================================================
 
   // Vorgabewert beim Start des Programms
@@ -18665,8 +18682,6 @@ begin
       LMDShellFolder2.RootFolder := Ziel;
     end;
 
-    FreePDF64_Notify.LMDShellNotify.Active := Notify_Active;
-
     DokuInfo_Form.Clear.Click;
     DokuInfo_Form.MetadatenCB.Checked := False;
 
@@ -18703,15 +18718,19 @@ begin
       if s[I] = '\' then
         s[I] := '/';
     s1 := s;
-    with TStringList.Create do
-      try
-        LoadFromFile(BasePath + 'Definition_files\PDFA.ps');
-        Delete(6);
-        Insert(6, '/ICCProfile (' + s1 + 'Definition_files/default_rgb.icc)');
-        SaveToFile(BasePath + 'Definition_files\PDFA.ps');
-      finally
-        Free;
-      end;
+    if FileExists(BasePath + 'Definition_files\PDFA.ps') then
+      with TStringList.Create do
+        try
+          LoadFromFile(BasePath + 'Definition_files\PDFA.ps');
+          if Count > 6 then
+          begin
+            Delete(6);
+            Insert(6, '/ICCProfile (' + s1 + 'Definition_files/default_rgb.icc)');
+            SaveToFile(BasePath + 'Definition_files\PDFA.ps');
+          end;
+        finally
+          Free;
+        end;
 
     LogBt.Hint :=
       'LMB: Ansehen im unteren Anzeigefenster' + #13 +
@@ -18721,6 +18740,13 @@ begin
       'RMB: PDF-Dateien mit dem FreePDF64-Viewer verknüpfen...';
 
     FreePDF64_Notify.LMDShellNotify.WatchFolder := Trim(IncludeTrailingBackslash(FreePDF64_Notify.MonitoringFolder.Text));
+    if FirstStart then
+    begin
+      if Notify_Active then FreePDF64_Notify.btnStart.Click
+      else FreePDF64_Notify.btnStop.Click;
+    end
+    else
+      FreePDF64_Notify.LMDShellNotify.Active := Notify_Active;
     if FreePDF64_Notify.LMDShellNotify.Active then
     begin
       MonitorBtn.ImageIndex := 54;
@@ -18815,6 +18841,11 @@ begin
       end
     else
       LoadFolderTabs;
+    if FirstStart or RepairInitialLayout then
+    begin
+      ApplyFolderTabVisual(1, FFolderTabIndex[1]);
+      ApplyFolderTabVisual(2, FFolderTabIndex[2]);
+    end;
     if FFolderTabsMultiLine then
     begin
       FFolderTabLayoutTimer.Enabled := False;
@@ -18847,6 +18878,22 @@ begin
     UpdateZipNormalCommands;
     if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
       DriveBarTick(nil);
+
+    // Nur einen echten Erststart als Ausgangszustand speichern, nachdem
+    // die Laufwerksleisten, Tabs und Spalten tatsächlich aufgebaut sind.
+    if FirstStart then
+    begin
+      AllesSpeichern;
+      IniDat := TIniFile.Create(IniFile);
+      try
+        IniDat.WriteString('Monitoring', 'Folder',
+          FreePDF64_Notify.MonitoringFolder.Text);
+        IniDat.WriteBool('Monitoring', 'Start',
+          FreePDF64_Notify.LMDShellNotify.Active);
+      finally
+        IniDat.Free;
+      end;
+    end;
 
     // Beim Start in den SysTray verschwinden?
     if InDenTray.Checked and not ((ParamCount = 4) and
