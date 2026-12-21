@@ -33,7 +33,8 @@ const
   SB_ENTRY_HEIGHT = 28;  // 96-DPI-Basismasse
   SB_ENTRY_GAP = 3;
   SB_ICON_SIZE = 18;
-  SB_BAR_HEIGHT = 34;
+  SB_ADD_HEIGHT = 22;
+  SB_BAR_HEIGHT = 28;
 
 type
   // Echte VCL-Schaltflaeche (TBitBtn) mit Systemfarben statt Theme-Fuellung.
@@ -69,6 +70,7 @@ type
     procedure SaveEntries;
     procedure ApplyMenuFont;
     function EntryHeight: Integer;
+    function AddButtonHeight: Integer;
     function BarHeight: Integer;
     function PreferredContentWidth: Integer;
     procedure PositionDropDown;
@@ -364,7 +366,7 @@ begin
   FBar.Height := BarHeight;
   FAdd := TStartBoxFaceButton.Create(Self);
   FAdd.Parent := FBar;
-  FAdd.SetBounds(Px(SB_ENTRY_GAP), Px(SB_ENTRY_GAP), Px(110), Px(SB_ENTRY_HEIGHT));
+  FAdd.SetBounds(Px(SB_ENTRY_GAP), Px(SB_ENTRY_GAP), Px(92), AddButtonHeight);
   FAdd.Caption := 'Hinzufügen...';
   FAdd.OnClick := AddClick;
 
@@ -525,9 +527,16 @@ begin
     Max(FImages.Height + Px(8), Canvas.TextHeight('Hg') + Px(8)));
 end;
 
+function TStartBoxPanel.AddButtonHeight: Integer;
+begin
+  // Der Hinzufuegen-Button ist unabhaengig von Symbolen und Listenzeilen.
+  Canvas.Font.Assign(Font);
+  Result := Max(Px(SB_ADD_HEIGHT), Canvas.TextHeight('Hg') + Px(6));
+end;
+
 function TStartBoxPanel.BarHeight: Integer;
 begin
-  Result := Max(Px(SB_BAR_HEIGHT), EntryHeight + 2 * Px(SB_ENTRY_GAP));
+  Result := Max(Px(SB_BAR_HEIGHT), AddButtonHeight + 2 * Px(SB_ENTRY_GAP));
 end;
 
 function TStartBoxPanel.PreferredContentWidth: Integer;
@@ -642,7 +651,7 @@ begin
     FBar.Height := BarHeight;
     Canvas.Font.Assign(FAdd.Font);
     FAdd.SetBounds(Gap, Gap, Max(1, Min(FBar.ClientWidth - 2 * Gap,
-      Canvas.TextWidth(FAdd.Caption) + Px(18))), H);
+      Canvas.TextWidth(FAdd.Caption) + Px(14))), AddButtonHeight);
     ContentH := Gap + FButtons.Count * (H + Gap);
     ScrollReserve := 0;
     if ContentH > FScroll.Height then ScrollReserve := Px(20);
