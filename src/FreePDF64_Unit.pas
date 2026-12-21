@@ -771,6 +771,12 @@ type
       FFolderRedrawLocked: array[1..2] of Boolean;
       FColumnQuietUntil: array[1..2] of UInt64;
       FFastNavigationPaint: array[1..2] of Boolean;
+      // Kurzlebige, nicht besitzende Momentaufnahme nach der Namensgruppierung.
+      FVerifiedNavOrder: array[1..2] of TArray<Pointer>;
+      FVerifiedNavNames: array[1..2] of TArray<string>;
+      FVerifiedNavCache: array[1..2] of Pointer;
+      FVerifiedNavPath: array[1..2] of string;
+      FVerifiedNavDescending: array[1..2] of Boolean;
       FColumnQuietTimer: TTimer;
       FColumnLayoutPendingSides: Integer;
       FListInputUntil: array[1..2] of UInt64;
@@ -1031,10 +1037,14 @@ type
       procedure FinishDeleteSelection(AList: TLMDShellList);
       procedure EnsureDeleteCursor;
       procedure DeleteSelectionTimerTick(Sender: TObject);
-      procedure RegroupNormalAfterNavigation(AList: TLMDShellList; AFolder: TLMDShellFolder);
+      procedure RegroupNormalAfterNavigation(AList: TLMDShellList; AFolder: TLMDShellFolder;
+        AAllowVerifiedSkip: Boolean = False);
+      procedure ClearVerifiedNavOrder(Side: Integer);
       procedure QueueNormalParentOrder(ASide: Integer);
       procedure CheckNormalParentOrder(ASide: Integer);
-      procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage; ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil);
+      procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage;
+        ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil;
+        AAllowVerifiedSkip: Boolean = False);
       function ParentInput(AList: TLMDShellList; var Msg: TMessage): Boolean;
       procedure ParentNavigate(AList: TLMDShellList);
       procedure HandleListMouseDown(AList: TLMDShellList; ASide: Integer; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -1527,6 +1537,7 @@ begin
   begin
     Form.FColumnQuietUntil[Side] := 0;
     Form.FFastNavigationPaint[Side] := False;
+    Form.ClearVerifiedNavOrder(Side);
     Form.FFolderRedrawLocked[Side] := False;
     Form.ClearOneDriveRows(Side);
   end;
@@ -12740,8 +12751,17 @@ end;
 
 function FreePDFLogicalCompare(S1, S2: PWideChar): Integer; stdcall; external 'shlwapi.dll' name 'StrCmpLogicalW';
 
+procedure TFreePDF64_Form.ClearVerifiedNavOrder(Side: Integer);
+begin
+  FVerifiedNavOrder[Side] := nil;
+  FVerifiedNavNames[Side] := nil;
+  FVerifiedNavCache[Side] := nil;
+  FVerifiedNavPath[Side] := '';
+end;
+
 procedure TFreePDF64_Form.ParentBeforeCount(AList: TLMDShellList;
-  AFolder: TLMDShellFolder; var Msg: TMessage; ARegroupOnly: Boolean; AOrderChanged: PBoolean);
+  AFolder: TLMDShellFolder; var Msg: TMessage; ARegroupOnly: Boolean;
+  AOrderChanged: PBoolean; AAllowVerifiedSkip: Boolean);
 var
   Ctx: TRttiContext;
   F, NameField, ExtField, ListField: TRttiField;
@@ -12775,6 +12795,68 @@ var
   Info: TSHFileInfo;
   KeyPath, Ext, TypeText: string;
   KeyValue, VA, VB: Int64;
+  function Matches(const Caption: string; ShellItem: TLMDCustomShellItem): Boolean;
+  begin
+    Result := Assigned(ShellItem) and
+      (SameText(Caption, ShellItem.DisplayName) or SameText(Caption, ShellItem.ExtDisplayName));
+  end;
+  procedure RememberGroupedOrder;
+  var N, Idx: Integer;
+  begin
+    // Nur für die unmittelbar folgende lokale Navigationsfreigabe.
+    // Andere Sortierungen, ZIP, OneDrive und Shell-Sonderordner nutzen
+    // weiterhin die vollständige Abschlussprüfung.
+    if ARegroupOnly or not FormLoaded or (ActiveSortColumn <> 0) or
+       (FolderColumnQuietDelay(Side) <> 30) or OneDriveColumnTransition(Side) or
+       (SameText(Path, FSelectionFolder[Side]) and
+        not FFolderRedrawLocked[Side] and (FParentNavigationList <> AList)) then Exit;
+    N := RawList.Count;
+    if (N = 0) or (N > 50000) then Exit;
+    SetLength(FVerifiedNavOrder[Side], N);
+    SetLength(FVerifiedNavNames[Side], N);
+    for Idx := 0 to N - 1 do
+    begin
+      if not (TObject(RawList[Idx]) is TLMDCustomShellItem) then
+      begin
+        ClearVerifiedNavOrder(Side);
+        Exit;
+      end;
+      FVerifiedNavOrder[Side][Idx] := RawList[Idx];
+      FVerifiedNavNames[Side][Idx] :=
+        TLMDCustomShellItem(RawList[Idx]).DisplayName;
+    end;
+    FVerifiedNavPath[Side] := Path;
+    FVerifiedNavCache[Side] := Pointer(Cache);
+    FVerifiedNavDescending[Side] := AList.SortDirection = sdDescending;
+  end;
+
+  function VerifiedOrderUnchanged: Boolean;
+  var Idx: Integer;
+  begin
+    Result := False;
+    if not ARegroupOnly or not AAllowVerifiedSkip or ReverseView or
+       (ActiveSortColumn <> 0) or (Count = 0) or
+       (FVerifiedNavCache[Side] <> Pointer(Cache)) or
+       not SameText(FVerifiedNavPath[Side], Path) or
+       (FVerifiedNavDescending[Side] <> (AList.SortDirection = sdDescending)) or
+       (Length(FVerifiedNavOrder[Side]) <> Count) or
+       (Length(FVerifiedNavNames[Side]) <> Count) or
+       ((Length(SavedOrder) > 0) and SameText(Path, SavedPath)) then Exit;
+    if AList.Items.Count <> Count then Exit;
+    // Erst die Identität prüfen, danach die aktuellen Namen und die
+    // sichtbare Indexrichtung. Keine alten Shell-Objekte dereferenzieren.
+    for Idx := 0 to Count - 1 do
+    begin
+      if RawList[Idx] <> FVerifiedNavOrder[Side][Idx] then Exit;
+      if not (TObject(RawList[Idx]) is TLMDCustomShellItem) then Exit;
+      if TLMDCustomShellItem(RawList[Idx]).DisplayName <>
+         FVerifiedNavNames[Side][Idx] then Exit;
+    end;
+    Result := Matches(AList.Items[0].Caption, TLMDCustomShellItem(RawList[0])) and
+      Matches(AList.Items[Count - 1].Caption,
+        TLMDCustomShellItem(RawList[Count - 1]));
+  end;
+
   function CompareItems(A, B: Pointer): Integer;
   begin
     Result := 0;
@@ -12807,13 +12889,10 @@ var
     if L < Y then SortFileBlock(L, Y);
     if X < R then SortFileBlock(X, R);
   end;
-  function Matches(const Caption: string; ShellItem: TLMDCustomShellItem): Boolean;
-  begin
-    Result := Assigned(ShellItem) and
-      (SameText(Caption, ShellItem.DisplayName) or SameText(Caption, ShellItem.ExtDisplayName));
-  end;
 begin
   if AOrderChanged <> nil then AOrderChanged^ := False;
+  if AList = LMDShellList1 then Side := 1 else Side := 2;
+  if not ARegroupOnly then ClearVerifiedNavOrder(Side);
   // The count notification also occurs during parent navigation and startup.
   // No delayed insertion after the native list has already been painted.
   if FParentBusy or FParentFailed or (FParentDummy = '') or
@@ -12829,7 +12908,6 @@ begin
   if ZipFolder(AList) then Exit;
   Count := Integer(Msg.WParam);
   if Count < 0 then Exit;
-  if AList = LMDShellList1 then Side := 1 else Side := 2;
   FParentBusy := True;
   Ctx := TRttiContext.Create;
   try
@@ -12880,6 +12958,21 @@ begin
         if RawList[0] <> Pointer(GetMethod.Invoke(Cache, [TValue.From<Integer>(0)]).AsObject) then Exit;
         if RawList[Count - 1] <> Pointer(GetMethod.Invoke(Cache, [TValue.From<Integer>(Count - 1)]).AsObject) then Exit;
       end;
+      if Side = 1 then
+      begin
+        ActiveSortColumn := FSortColumn;
+        SavedOrder := FFolderOrder1;
+        SavedPath := FFolderOrderPath1;
+      end
+      else
+      begin
+        ActiveSortColumn := FSortColumn2;
+        SavedOrder := FFolderOrder2;
+        SavedPath := FFolderOrderPath2;
+      end;
+      // Exakt unveränderter Cache: die teuren Pfad-/Attributabfragen
+      // sowie die zweite Sortierung sind nicht erforderlich.
+      if VerifiedOrderUnchanged then Exit;
       SetLength(Ordered, Count);
       SetLength(Groups, Count);
       for I := 0 to Count - 1 do
@@ -12921,16 +13014,6 @@ begin
           end;
       // Preserve the folder sequence captured before the column click.
       // Work in visible order, then translate back to LMD's cache order.
-      if AList = LMDShellList1 then
-      begin
-        SavedOrder := FFolderOrder1;
-        SavedPath := FFolderOrderPath1;
-      end
-      else
-      begin
-        SavedOrder := FFolderOrder2;
-        SavedPath := FFolderOrderPath2;
-      end;
       if ARegroupOnly and (Length(SavedOrder) > 0) and SameText(Path, SavedPath) then
       begin
         Ranks := TDictionary<string, Integer>.Create;
@@ -12996,8 +13079,6 @@ begin
       end;
       // ZIP-Dateien werden von der Shell als Ordner einsortiert. Nach
       // der Gruppierung den Dateiblock bei aktiver Namenssortierung ordnen.
-      if AList = LMDShellList1 then ActiveSortColumn := FSortColumn
-      else ActiveSortColumn := FSortColumn2;
       if ((ActiveSortColumn = 0) or (HasShellFile and (ActiveSortColumn in [1..3]))) and (Count > 1) then
       begin
           NameDescending := AList.SortDirection = sdDescending;
@@ -13104,7 +13185,11 @@ begin
           if RawList[I] <> Ordered[I] then RawList[I] := Ordered[I];
         if AOrderChanged <> nil then AOrderChanged^ := True;
       end;
-      if ARegroupOnly or HasParent or not CanAddParent then Exit;
+      if ARegroupOnly or HasParent or not CanAddParent then
+      begin
+        RememberGroupedOrder;
+        Exit;
+      end;
       ParentItem := nil;
       if ZipFolder(AList) then
       begin
@@ -13133,6 +13218,7 @@ begin
       finally
         if not Inserted then ParentItem.Free;
       end;
+      if Inserted then RememberGroupedOrder;
     except
       on E: Exception do OutputDebugString(PChar('FreePDF64 parent count: ' + E.Message));
     end;
@@ -13144,7 +13230,7 @@ end;
 
 // Nach dem nativen Verzeichnisaufbau die sichtbare Gruppierung korrigieren.
 procedure TFreePDF64_Form.RegroupNormalAfterNavigation(AList: TLMDShellList;
-  AFolder: TLMDShellFolder);
+  AFolder: TLMDShellFolder; AAllowVerifiedSkip: Boolean);
 var
 
   Names: TDictionary<string, Byte>;
@@ -13177,7 +13263,7 @@ begin
       HadFocus := True;
     end;
     CountMsg := Default(TMessage);
-    ParentBeforeCount(AList, AFolder, CountMsg, True, @OrderChanged);
+    ParentBeforeCount(AList, AFolder, CountMsg, True, @OrderChanged, AAllowVerifiedSkip);
     if not OrderChanged then Exit;
     if AList = LMDShellList1 then ClearOneDriveRows(1) else ClearOneDriveRows(2);
     // Zustandsbits ohne Abruf aller virtuellen ListItems entfernen.
@@ -19015,10 +19101,22 @@ begin
               if I >= 0 then j := I;
             end;
           end;
-        LMDShellList1.ItemIndex := j;
-        LMDShellList1.Items[j].Selected := True;
-        LMDShellList1.Items[j].Focused := True;
-        LMDShellList1.Items[j].MakeVisible(False);
+        // Für normale lokale Verzeichnisse Auswahl und Cursor in einer
+        // nativen Zustandsänderung setzen, statt LMD-ListItems mehrfach zu laden.
+        if FormLoaded and PathChanged and UseCache and
+           (FolderColumnQuietDelay(1) = 30) and not OneDriveColumnTransition(1) then
+        begin
+          ListView_SetItemState(LMDShellList1.Handle, j,
+            LVIS_SELECTED or LVIS_FOCUSED, LVIS_SELECTED or LVIS_FOCUSED);
+          SendMessage(LMDShellList1.Handle, LVM_ENSUREVISIBLE, WPARAM(j), 0);
+        end
+        else
+        begin
+          LMDShellList1.ItemIndex := j;
+          LMDShellList1.Items[j].Selected := True;
+          LMDShellList1.Items[j].Focused := True;
+          LMDShellList1.Items[j].MakeVisible(False);
+        end;
       end;
     end;
 
@@ -19117,6 +19215,7 @@ begin
         if FFolderRedrawLocked[1] then
         begin
           FFastNavigationPaint[1] := False;
+          ClearVerifiedNavOrder(1);
           FFolderRedrawLocked[1] := False;
           HeaderHandle := SendMessage(LMDShellList1.Handle, LVM_GETHEADER, 0, 0);
           if HeaderHandle <> 0 then
@@ -19234,10 +19333,22 @@ begin
               if I >= 0 then j := I;
             end;
           end;
-        LMDShellList2.ItemIndex := j;
-        LMDShellList2.Items[j].Selected := True;
-        LMDShellList2.Items[j].Focused := True;
-        LMDShellList2.Items[j].MakeVisible(False);
+        // Für normale lokale Verzeichnisse Auswahl und Cursor in einer
+        // nativen Zustandsänderung setzen, statt LMD-ListItems mehrfach zu laden.
+        if FormLoaded and PathChanged and UseCache and
+           (FolderColumnQuietDelay(2) = 30) and not OneDriveColumnTransition(2) then
+        begin
+          ListView_SetItemState(LMDShellList2.Handle, j,
+            LVIS_SELECTED or LVIS_FOCUSED, LVIS_SELECTED or LVIS_FOCUSED);
+          SendMessage(LMDShellList2.Handle, LVM_ENSUREVISIBLE, WPARAM(j), 0);
+        end
+        else
+        begin
+          LMDShellList2.ItemIndex := j;
+          LMDShellList2.Items[j].Selected := True;
+          LMDShellList2.Items[j].Focused := True;
+          LMDShellList2.Items[j].MakeVisible(False);
+        end;
       end;
     end;
 
@@ -19338,6 +19449,7 @@ begin
         if FFolderRedrawLocked[2] then
         begin
           FFastNavigationPaint[2] := False;
+          ClearVerifiedNavOrder(2);
           FFolderRedrawLocked[2] := False;
           HeaderHandle := SendMessage(LMDShellList2.Handle, LVM_GETHEADER, 0, 0);
           if HeaderHandle <> 0 then
@@ -22680,7 +22792,8 @@ begin
     if FFolderRedrawLocked[1] or (FParentNavigationList = LMDShellList1) then
     begin
       FParentOrderPending[1] := False;
-      RegroupNormalAfterNavigation(LMDShellList1, LMDShellFolder1);
+      RegroupNormalAfterNavigation(LMDShellList1, LMDShellFolder1,
+        (FastPaintSides and 1) <> 0);
     end
     else if FParentOrderPending[1] then
       CheckNormalParentOrder(1);
@@ -22695,7 +22808,8 @@ begin
     if FFolderRedrawLocked[2] or (FParentNavigationList = LMDShellList2) then
     begin
       FParentOrderPending[2] := False;
-      RegroupNormalAfterNavigation(LMDShellList2, LMDShellFolder2);
+      RegroupNormalAfterNavigation(LMDShellList2, LMDShellFolder2,
+        (FastPaintSides and 2) <> 0);
     end
     else if FParentOrderPending[2] then
       CheckNormalParentOrder(2);
@@ -22706,6 +22820,12 @@ begin
       if ((Sides and I) <> 0) and FFolderRedrawLocked[I] and (FColumnQuietUntil[I] = 0) then
       begin
         FFolderRedrawLocked[I] := False;
+        // Auch wenn LMD den letzten Aufbau ohne schnellen Pfadwechsel
+        // abgeschlossen hat, die lokale fertige Liste nicht auf WM_PAINT
+        // hinter weiteren geposteten Nachrichten warten lassen.
+        if (FolderColumnQuietDelay(I) = 30) and not OneDriveColumnTransition(I) then
+          FastPaintSides := FastPaintSides or I;
+        ClearVerifiedNavOrder(I);
         ClearNavigationAttributes(I);
         if I = 1 then AList := LMDShellList1 else AList := LMDShellList2;
         if AList.HandleAllocated then
@@ -22750,6 +22870,11 @@ begin
         if AList.HandleAllocated and AList.Visible and AList.Focused then
           UpdateWindow(AList.Handle);
       end;
+    // Ein Cache-Schnappschuss ist ausschließlich für diesen Abschluss
+    // bestimmt, nicht für spätere Aktualisierungen desselben Ordners.
+    for I := 1 to 2 do
+      if ((Sides and I) <> 0) and not FFolderRedrawLocked[I] and
+         (FColumnQuietUntil[I] = 0) then ClearVerifiedNavOrder(I);
     if not FStatusUpdatePending and
        ((((FStatusUpdateSides and 1) <> 0) and not FFolderRedrawLocked[1]) or
         (((FStatusUpdateSides and 2) <> 0) and not FFolderRedrawLocked[2])) then
