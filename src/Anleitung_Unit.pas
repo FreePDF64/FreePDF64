@@ -258,7 +258,10 @@ begin
     'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
     '@Favoriten' + #10 +
     'Lesezeichen-Symbol|Favoritenliste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
-    'Klick|Zum ausgewählten Favoritenverzeichnis wechseln.' + #10 +
+    'Strg+D|Favoritenliste des aktiven Dateifensters öffnen (wenn das Lesezeichen-Symbol verfügbar ist).' + #10 +
+    'Esc|Geöffnete Favoritenliste schließen und zum Dateifenster zurückkehren.' + #10 +
+    'Pfeil hoch/runter, Pos1, Ende|In der geöffneten Favoritenliste blättern und den Eintrag auswählen.' + #10 +
+    'Eingabetaste oder Klick|Zum ausgewählten Favoritenverzeichnis wechseln.' + #10 +
     'Hinzufügen zu Favoriten|Das aktuelle Verzeichnis über den Eintrag am unteren Listenende speichern, auch bei leerer Liste.' + #10 +
     'Rechtsklick|Markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
     'Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
@@ -369,7 +372,6 @@ begin
     'Strg+P|PortMonitor.log ansehen.' + #10 +
     'Strg+R|Letzten PDF-Prüfbericht anzeigen.' + #10 +
     'Strg+I|FreePDF64.ini bearbeiten.' + #10 +
-    'Strg+Z|Zielverzeichnis im Explorer öffnen.' + #10 +
     'Strg+Alt+F|FreePDF64 global aus dem Infobereich oder der Taskleiste wiederherstellen und in den Vordergrund holen. Unter Optionen > Windows-Integration ein- oder ausschalten. Die Einstellung wird sofort gespeichert.' + #10 +
     'Alle Einstellungen speichern: Startverzeichnisse, Registerkarten und Zustand des unteren Ausgabebereichs sichern.' + #10 +
     'Die Pfeilschaltfläche klappt den Ausgabebereich ein oder aus. Bei ausgeklapptem Ausgabebereich ist die Memo-Suchleiste immer sichtbar. Die automatische Überwachung kann eingehende Dateien verarbeiten.' + #10 +

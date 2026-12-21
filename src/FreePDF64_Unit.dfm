@@ -1334,7 +1334,7 @@
           Top = 1
           Width = 55
           Height = 43
-          Hint = 'Favoriten'
+          Hint = 'Favoriten (Strg+D)'
           Margins.Left = 8
           Margins.Top = 8
           Margins.Right = 8
@@ -1750,7 +1750,7 @@
         Top = 1
         Width = 55
         Height = 43
-        Hint = 'Favoriten'
+        Hint = 'Favoriten (Strg+D)'
         Margins.Left = 8
         Margins.Top = 8
         Margins.Right = 8
@@ -2319,11 +2319,6 @@
       object PfadimExplorerffnen1: TMenuItem
         Caption = 'Programmpfad im Explorer '#246'ffnen...'
         OnClick = PfadimExplorerffnen1Click
-      end
-      object ZielverzeichnisimExplorerffnen1: TMenuItem
-        Caption = 'Zielverzeichnis im Explorer '#246'ffnen...'
-        ShortCut = 16474
-        OnClick = ZielverzeichnisimExplorerffnen1Click
       end
       object N9: TMenuItem
         Caption = '-'

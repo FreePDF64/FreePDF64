@@ -330,7 +330,6 @@ type
     ImageCollection1: TImageCollection;
     VirtualImageList1: TVirtualImageList;
     ToolbarImageList: TVirtualImageList;
-    ZielverzeichnisimExplorerffnen1: TMenuItem;
     N15: TMenuItem;
     Formatverz_Date: TMenuItem;
     InsUnterverzeichnisbeimErstellen1: TMenuItem;
@@ -544,7 +543,6 @@ type
     procedure ZielBtnClick(Sender: TObject);
     procedure QuellBtnMouseEnter(Sender: TObject);
     procedure ZielBtnMouseEnter(Sender: TObject);
-    procedure ZielverzeichnisimExplorerffnen1Click(Sender: TObject);
     procedure PDF_ErstellungMouseLeave(Sender: TObject);
     procedure FeedbackClick(Sender: TObject);
     procedure Formatverz_DateClick(Sender: TObject);
@@ -689,6 +687,7 @@ type
       FQuickClosing: Boolean;
       FFavoritePopup, FFavoriteFooter, FFavoriteSeparator: array[1..2] of TPanel;
       FFavoriteAdd: array[1..2] of TSpeedButton;
+      FFavoriteAcceptedEnter: Boolean;
       FDriveBars: array[1..2] of TScrollBox;
       FFolderTabPanel: array[1..2] of TPanel;
       FFolderTabsMultiLine: Boolean;
@@ -1103,6 +1102,7 @@ type
       procedure HideFavoritePopup(Side: Integer);
       procedure LayoutFavorites(Side: Integer);
       procedure ToggleFavoritePopup(Side: Integer);
+      function FavoriteNavigateKey(Key: Word): Boolean;
       procedure ShowBottomPreview;
       procedure LayoutMemoButton;
       procedure SetMemoButtonVisible(AVisible: Boolean);
@@ -4394,14 +4394,6 @@ begin
         Baum := 3;
       end;
   UpdateTreeFolderLinks;
-end;
-
-procedure TFreePDF64_Form.ZielverzeichnisimExplorerffnen1Click(Sender: TObject);
-var
-  APath: String;
-begin
-  APath := Ziel;
-  ShellExecute(Handle, NIL, PChar('explorer'), PChar(APath), NIL, SW_Show);
 end;
 
 // Favoritenliste schließen!
@@ -10519,6 +10511,8 @@ begin
 end;
 
 procedure TFreePDF64_Form.ToggleFavoritePopup(Side: Integer);
+var
+  Box: TListBox;
 begin
   if FavoritePopupVisible(Side) then
   begin
@@ -10529,6 +10523,51 @@ begin
   LayoutFavorites(Side);
   FFavoritePopup[Side].BringToFront;
   FFavoritePopup[Side].Visible := True;
+  if Side = 1 then Box := FavLbL else Box := FavLbR;
+  if (Box.Items.Count > 0) and (Box.ItemIndex < 0) then
+    Box.Perform(LB_SETCURSEL, WPARAM(Box.TopIndex), 0);
+end;
+
+// Nur die Auswahl der nativen Listbox bewegen, ohne OnClick auszulösen.
+function TFreePDF64_Form.FavoriteNavigateKey(Key: Word): Boolean;
+var
+  Side, Index, Last: Integer;
+  Box: TListBox;
+begin
+  Result := True;
+  if FavoritePopupVisible(1) then Side := 1
+  else if FavoritePopupVisible(2) then Side := 2
+  else Exit(False);
+
+  if Side = 1 then Box := FavLbL else Box := FavLbR;
+  Last := Box.Items.Count - 1;
+  if Last < 0 then Exit;
+  Index := Box.ItemIndex;
+  case Key of
+    VK_UP:
+      if Index < 0 then Index := Box.TopIndex
+      else Index := Max(0, Index - 1);
+    VK_DOWN:
+      if Index < 0 then Index := Box.TopIndex
+      else Index := Min(Last, Index + 1);
+    VK_HOME: Index := 0;
+    VK_END: Index := Last;
+    VK_RETURN:
+      begin
+        if Index >= 0 then
+        begin
+          FFavoriteAcceptedEnter := True;
+          if Side = 1 then FavLbLClick(Box)
+          else FavLbRClick(Box);
+        end;
+        Exit;
+      end;
+  else
+    Exit(False);
+  end;
+  // LB_SETCURSEL scrollt den Eintrag bei Bedarf ins sichtbare Fenster,
+  // sendet aber keine LBN_SELCHANGE-Nachricht.
+  Box.Perform(LB_SETCURSEL, WPARAM(Index), 0);
 end;
 
 procedure TFreePDF64_Form.FavLinksClick(Sender: TObject);
@@ -11171,6 +11210,79 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Nach der Bestätigung darf gehaltenes Enter nicht die Dateiliste öffnen.
+  if Msg.wParam = VK_RETURN then
+  begin
+    if Msg.message = WM_KEYUP then FFavoriteAcceptedEnter := False
+    else if Msg.message = WM_KEYDOWN then
+    begin
+      if (NativeUInt(Msg.lParam) and $40000000) = 0 then
+        FFavoriteAcceptedEnter := False
+      else if FFavoriteAcceptedEnter and (Screen.ActiveForm = Self) then
+      begin
+        Handled := True;
+        Exit;
+      end;
+    end;
+  end;
+  // Favoriten vor der Dateilisten- und Dialogtastenverarbeitung behandeln.
+  if (Msg.message = WM_KEYDOWN) and
+     ((Msg.wParam = VK_ESCAPE) or (Msg.wParam = Ord('D')) or
+      (Msg.wParam = VK_UP) or (Msg.wParam = VK_DOWN) or
+      (Msg.wParam = VK_HOME) or (Msg.wParam = VK_END) or
+      (Msg.wParam = VK_RETURN)) and FormLoaded and
+     ((Msg.wParam = Ord('D')) or FavoritePopupVisible(1) or
+      FavoritePopupVisible(2)) and
+     (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
+     not LMDShellList1.IsEditing and not LMDShellList2.IsEditing then
+  begin
+    if (Msg.wParam = VK_ESCAPE) and
+       (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) and
+       (GetKeyState(VK_SHIFT) >= 0) then
+    begin
+      Side := 0;
+      if FavoritePopupVisible(1) then Side := 1
+      else if FavoritePopupVisible(2) then Side := 2;
+      if Side <> 0 then
+      begin
+        Handled := True;
+        FavClose;
+        if Assigned(FZipViews[Side]) then TargetList := FZipViews[Side].ListView
+        else if Side = 1 then TargetList := LMDShellList1
+        else TargetList := LMDShellList2;
+        if TargetList.CanFocus and not TargetList.Focused then
+          TargetList.SetFocus;
+        Exit;
+      end;
+    end;
+    if (Msg.wParam in [VK_UP, VK_DOWN, VK_HOME, VK_END, VK_RETURN]) and
+       (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) and
+       (GetKeyState(VK_SHIFT) >= 0) and
+       FavoriteNavigateKey(Word(Msg.wParam)) then
+    begin
+      Handled := True;
+      Exit;
+    end;
+    if (Msg.wParam = Ord('D')) and
+       (GetKeyState(VK_CONTROL) < 0) and (GetKeyState(VK_MENU) >= 0) and
+       (GetKeyState(VK_SHIFT) >= 0) and not StartBoxHasFocus and
+       not Memo1.Focused and not MemoSearchOwnsFocus and
+       (not Assigned(FQuickList) or (ActiveControl <> FQuickEdit)) then
+    begin
+      Side := FActiveListSide;
+      if LMDShellList1.Focused then Side := 1
+      else if LMDShellList2.Focused then Side := 2;
+      // Dieselbe Freigabe wie beim Favoriten-Button (auch im ZIP-Modus).
+      if ((Side = 1) and FavLinks.Enabled and FavLinks.Visible) or
+         ((Side = 2) and FavRechts.Enabled and FavRechts.Visible) then
+      begin
+        Handled := True;
+        if not FavoritePopupVisible(Side) then
+          ToggleFavoritePopup(Side);
+        Exit;
+      end;
+    end;
+  end;
   // Alt+Enter vor LMD und der VCL-Menüverarbeitung abfangen.
   if (Msg.message = WM_SYSKEYDOWN) and (Msg.wParam = VK_RETURN) and
      FormLoaded and (Screen.ActiveForm = Self) and
