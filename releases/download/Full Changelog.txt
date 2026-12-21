@@ -1,4 +1,4 @@
-20.12.2026 V9.1.0
+21.12.2026 V9.1.0
 Neu -> Startbox integriert: Programme, Dateien, Ordner und Webseiten direkt aus FreePDF64 aufrufen und verwalten.
 Neu -> Globaler Hotkey (Strg+Alt+F) zum Wiederherstellen aus dem Infobereich.
 Fix -> Diverse Verbesserungen der Benutzeroberfläche und Bedienung.
