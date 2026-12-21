@@ -1157,6 +1157,7 @@ function SearchZipPreview(const Source: string; out Root: string): string;
 procedure SearchZipImage(const Source: string);
 procedure OpenSearchEditor(const Source: string);
 procedure SearchZipCleanup(const Root: string);
+function SearchZipTempRoot: string;
 procedure SearchZipPDF(const Source: string);
 procedure SearchZipRemove(Paths: TStrings);
 function SearchZipExtract(const Source, Root: string): string;
@@ -1179,6 +1180,11 @@ var
   GDriveProbeState: array[0..25] of Integer;
   GExplorerSystemFilesKnown: Boolean = False;
   GExplorerSystemFilesValue: Boolean = False;
+
+function IsZipTempPath(const Path: string): Boolean; forward;
+function StableStartupFolder: string; forward;
+function SafeSavedFolder(Ini: TIniFile; Side: Integer; const Path,
+  Fallback: string): string; forward;
 
 
 // Schneller, vergleichbarer Snapshot der obersten Verzeichnisebene bzw. des
@@ -4439,6 +4445,20 @@ var
   I: Integer;
   IniDat: TIniFile;
   IniFile: String;
+
+  function PersistentPath(Side: Integer; const Current, Previous: string): string;
+  var J: Integer; Candidate: string;
+  begin
+    if not IsZipTempPath(Current) then Exit(Current);
+    if Assigned(FFolderTabPaths[Side]) then
+      for J := 0 to FFolderTabPaths[Side].Count-1 do
+      begin
+        Candidate := FFolderTabPaths[Side][J];
+        if (Candidate <> '') and not IsZipTempPath(Candidate) and
+           DirectoryExists(Candidate) then Exit(Candidate);
+      end;
+    Result := SafeSavedFolder(IniDat, Side, Previous, StableStartupFolder);
+  end;
 begin
   // Eigenstaendige Viewer duerfen die Hauptprogramm-Einstellungen nicht
   // mit veralteten Werten ueberschreiben (insbesondere [Start] Counter).
@@ -4464,14 +4484,14 @@ begin
     else
       WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
     WriteBool('Position', 'Bottom Collapsed', FBottomCollapsed);
+    A_S := IncludeTrailingBackslash(PersistentPath(1,
+      LMDShellFolder1.ActiveFolder.PathName, ReadString('Folder', 'Left', A_S)));
+    B_Z := IncludeTrailingBackslash(PersistentPath(2,
+      LMDShellFolder2.ActiveFolder.PathName, ReadString('Folder', 'Target', B_Z)));
     SaveFolderTabs(IniDat);
     WriteBool('Folder', 'MultiLineTabs', FFolderTabsMultiLine);
-    WriteString('Folder', 'Left',
-      IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName));
-    A_S := IncludeTrailingBackslash(LMDShellFolder1.ActiveFolder.PathName);
-    WriteString('Folder', 'Target',
-      IncludeTrailingBackslash(LMDShellFolder2.ActiveFolder.PathName));
-    B_Z := IncludeTrailingBackslash(LMDShellFolder2.ActiveFolder.PathName);
+    WriteString('Folder', 'Left', A_S);
+    WriteString('Folder', 'Target', B_Z);
     WriteBool('Folder', 'Gridlines', LMDShellList1.GridLines);
     WriteBool('Folder', 'Gridlines', LMDShellList2.GridLines);
     WriteBool('Folder', 'ResizeEqual', ResizeEqual.Checked);
@@ -7235,16 +7255,140 @@ begin
   Result := (IsSupportedArchive(P) and FileExists(P)) or SplitZipPath(P,A,E);
 end;
 
-procedure DeleteZipRoot(const Root: string);
+const
+  ZipCleanupSuffix = '.FreePDF64-cleanup';
+  ZipCleanupHeader = 'FreePDF64 ZIP cleanup v2:';
+
+{ Nur echte, von FreePDF64 erzeugte GUID-Verzeichnisse direkt unter TEMP.
+  Unterverzeichnisse werden fuer die Registerkarten ebenfalls erkannt. }
+function ZipTempRootOfPath(const Path: string): string;
+var Base, P, N, Prefix, Id: string; I: Integer; G: TGUID;
+begin
+  Result := '';
+  if (Path = '') or StartsText('::', Path) then Exit;
+  try
+    Base := IncludeTrailingPathDelimiter(ExpandFileName(TPath.GetTempPath));
+    P := ExcludeTrailingPathDelimiter(ExpandFileName(Path));
+    if not StartsText(Base, P) then Exit;
+    N := Copy(P, Length(Base)+1, MaxInt);
+    I := Pos('\', N);
+    if I > 0 then N := Copy(N, 1, I-1);
+    Prefix := 'FreePDF64-ZIP-';
+    if not StartsText(Prefix, N) then Prefix := 'FreePDF64-Search-';
+    if not StartsText(Prefix, N) then Exit;
+    Id := Copy(N, Length(Prefix)+1, MaxInt);
+    if Length(Id) <> 38 then Exit;
+    G := StringToGUID(Id);
+    if not SameText(GUIDToString(G), Id) then Exit;
+    Result := Base + N;
+  except
+    // Kein gueltiger, verwalteter Temp-Pfad.
+  end;
+end;
+
+function IsZipTempPath(const Path: string): Boolean;
+begin
+  Result := ZipTempRootOfPath(Path) <> '';
+end;
+
+function StableStartupFolder: string;
+begin
+  Result := IncludeTrailingBackslash(GetEnvironmentVariable('SystemDrive'));
+  if (Length(Result) <> 3) or
+     (GetDriveType(PChar(Result)) <> DRIVE_FIXED) then
+    Result := IncludeTrailingBackslash(ExtractFileDrive(ParamStr(0)));
+  if (Length(Result) <> 3) or
+     (GetDriveType(PChar(Result)) <> DRIVE_FIXED) then
+    Result := ExtractFilePath(ParamStr(0));
+end;
+
+function SafeSavedFolder(Ini: TIniFile; Side: Integer; const Path,
+  Fallback: string): string;
+var I, N: Integer; Section, Candidate: string;
+begin
+  if (Path <> '') and not IsZipTempPath(Path) then Exit(Path);
+  // Bei einem alten Temp-Startpfad einen erreichbaren anderen Tab bevorzugen.
+  Section := 'FolderTabs' + IntToStr(Side);
+  N := EnsureRange(Ini.ReadInteger(Section, 'Count', 0), 0, 1000);
+  for I := 0 to N-1 do
+  begin
+    Candidate := Ini.ReadString(Section, 'Path' + IntToStr(I), '');
+    if (Candidate <> '') and not IsZipTempPath(Candidate) and
+       DirectoryExists(Candidate) then Exit(Candidate);
+  end;
+  if (Fallback <> '') and not IsZipTempPath(Fallback) then Exit(Fallback);
+  Result := StableStartupFolder;
+end;
+
+// Eine separate Markierung kollidiert weder mit Archivdateinamen noch
+// mit der Uebergabe an den portablen Viewer.
+procedure MarkZipRoot(const Root: string; Owner: DWORD);
+begin
+  TFile.WriteAllText(Root + ZipCleanupSuffix,
+    ZipCleanupHeader + IntToStr(Int64(Owner)), TEncoding.ASCII);
+end;
+
+procedure ReleaseZipRootForExternalUse(const Root: string);
+var Marker: string; Attr, ErrorCode: DWORD;
 begin
   if Root = '' then Exit;
+  Marker := Root + ZipCleanupSuffix;
+  Attr := GetFileAttributes(PChar(Marker));
+  if Attr = INVALID_FILE_ATTRIBUTES then
+  begin
+    ErrorCode := GetLastError;
+    if (ErrorCode = ERROR_FILE_NOT_FOUND) or (ErrorCode = ERROR_PATH_NOT_FOUND) then Exit;
+    RaiseLastOSError(ErrorCode);
+  end;
+  if not System.SysUtils.DeleteFile(Marker) then RaiseLastOSError;
+end;
+
+// Keine Junctions/Symlinks bei einer nachtraeglichen rekursiven Loeschung
+// verfolgen. Der normale Transfer bleibt von der Zusatzpruefung unberuehrt.
+function ZipTreeSafeForCleanup(const Path: string): Boolean;
+var Attr: DWORD; SR: TSearchRec; Code: Integer; Child: string;
+begin
+  Result := False;
+  Attr := GetFileAttributes(PChar(Path));
+  if (Attr = INVALID_FILE_ATTRIBUTES) or
+     ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then Exit(True);
+  Code := System.SysUtils.FindFirst(IncludeTrailingPathDelimiter(Path) + '*', faAnyFile, SR);
+  if Code <> 0 then Exit(Code = ERROR_FILE_NOT_FOUND);
   try
-    if TDirectory.Exists(Root) then TDirectory.Delete(Root, True);
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+      begin
+        Child := IncludeTrailingPathDelimiter(Path) + SR.Name;
+        if not ZipTreeSafeForCleanup(Child) then Exit;
+      end;
+      Code := System.SysUtils.FindNext(SR);
+    until Code <> 0;
+    Result := Code = ERROR_NO_MORE_FILES;
+  finally System.SysUtils.FindClose(SR); end;
+end;
+
+procedure DeleteZipRoot(const Root: string);
+var Attr: DWORD;
+begin
+  if (Root = '') or not SameText(ZipTempRootOfPath(Root),
+    ExcludeTrailingPathDelimiter(Root)) then Exit;
+  try
+    Attr := GetFileAttributes(PChar(Root));
+    if (Attr <> INVALID_FILE_ATTRIBUTES) and
+       ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
+    if TDirectory.Exists(Root) then
+    begin
+      if not FileExists(Root + ZipCleanupSuffix) and
+         not ZipTreeSafeForCleanup(Root) then Exit;
+      TDirectory.Delete(Root, True);
+    end;
+    ReleaseZipRootForExternalUse(Root);
   except
     on E: Exception do
       try
-        if DirectoryExists(Root) then
-          TFile.WriteAllText(TPath.Combine(Root, '.FreePDF64-delete-pending'), 'FreePDF64 ZIP cleanup v1', TEncoding.ASCII);
+        // Nur ausdruecklich zur Loeschung freigegebene Ordner vormerken.
+        if DirectoryExists(Root) then MarkZipRoot(Root, 0);
         TFile.AppendAllText(TPath.Combine(ExtractFilePath(ParamStr(0)),
           'FreePDF_Error.log'), DateTimeToStr(Now) + ' ZIP: ' + Root +
           ' - ' + E.Message + sLineBreak, TEncoding.UTF8);
@@ -7254,21 +7398,77 @@ begin
   end;
 end;
 
+function ZipCleanupOwnerGone(Owner: Integer): Boolean;
+var H: THandle;
+begin
+  if Owner = 0 then Exit(True); // explizite Loeschfreigabe
+  if Owner < 0 then Exit(False);
+  H := OpenProcess(SYNCHRONIZE, False, DWORD(Owner));
+  if H = 0 then Exit(GetLastError = ERROR_INVALID_PARAMETER);
+  try
+    Result := WaitForSingleObject(H, 0) = WAIT_OBJECT_0;
+  finally CloseHandle(H); end;
+end;
+
+function ReadZipCleanupMarker(const Name: string; out Value: string): Boolean;
+var Attr: DWORD; Stream: TFileStream; Bytes: TBytes;
+begin
+  Result := False;
+  Value := '';
+  Attr := GetFileAttributes(PChar(Name));
+  if (Attr = INVALID_FILE_ATTRIBUTES) or
+     ((Attr and (FILE_ATTRIBUTE_DIRECTORY or FILE_ATTRIBUTE_REPARSE_POINT)) <> 0) then Exit;
+  Stream := TFileStream.Create(Name, fmOpenRead or fmShareDenyWrite);
+  try
+    if (Stream.Size <= 0) or (Stream.Size > 128) then Exit;
+    SetLength(Bytes, Integer(Stream.Size));
+    Stream.ReadBuffer(Bytes[0], Length(Bytes));
+    Value := TEncoding.ASCII.GetString(Bytes);
+    Result := True;
+  finally Stream.Free; end;
+end;
+
 procedure RetryPendingZipCleanup;
 begin
   TThread.CreateAnonymousThread(
     procedure
-    var R, Marker: string; Attr: DWORD;
+    var R, Marker, Value: string; Owner: Integer; Pending: Boolean; Attr: DWORD;
     begin
       try
-        for R in TDirectory.GetDirectories(TPath.GetTempPath, 'FreePDF64-ZIP-*') do
-        begin
-          Attr := GetFileAttributes(PChar(R));
-          if (Attr = INVALID_FILE_ATTRIBUTES) or ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Continue;
-          Marker := TPath.Combine(R, '.FreePDF64-delete-pending');
-          if FileExists(Marker) then
-            if TFile.ReadAllText(Marker, TEncoding.ASCII) = 'FreePDF64 ZIP cleanup v1' then
-              DeleteZipRoot(R);
+        for R in TDirectory.GetDirectories(TPath.GetTempPath, 'FreePDF64-*') do
+          try
+            if not SameText(ZipTempRootOfPath(R), R) then Continue;
+            Attr := GetFileAttributes(PChar(R));
+            if (Attr = INVALID_FILE_ATTRIBUTES) or
+               ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Continue;
+            Pending := False;
+            Marker := R + ZipCleanupSuffix;
+            if ReadZipCleanupMarker(Marker, Value) then
+            begin
+              if StartsText(ZipCleanupHeader, Value) and
+                 TryStrToInt(Copy(Value, Length(ZipCleanupHeader)+1, MaxInt), Owner) then
+                Pending := ZipCleanupOwnerGone(Owner);
+            end
+            else if not FileExists(Marker) then
+              if ReadZipCleanupMarker(TPath.Combine(R, '.FreePDF64-delete-pending'), Value) then
+                Pending := Value = 'FreePDF64 ZIP cleanup v1';
+            // Unmarkierte alte Ordner und bewusst behaltene Editor-/Viewer-
+            // Dateien niemals allein anhand des Namens automatisch entfernen.
+            if Pending and ZipTreeSafeForCleanup(R) then DeleteZipRoot(R);
+          except
+            on E: Exception do OutputDebugString(PChar(E.Message));
+          end;
+        // Nach einem Absturz zwischen Ordner- und Markerloeschung kann nur
+        // noch die kleine Markierungsdatei existieren.
+        for Marker in TDirectory.GetFiles(TPath.GetTempPath, 'FreePDF64-*' + ZipCleanupSuffix) do
+        try
+          R := Copy(Marker, 1, Length(Marker)-Length(ZipCleanupSuffix));
+          if SameText(ZipTempRootOfPath(R), R) and not DirectoryExists(R) and
+             ReadZipCleanupMarker(Marker, Value) and StartsText(ZipCleanupHeader, Value) and
+             TryStrToInt(Copy(Value, Length(ZipCleanupHeader)+1, MaxInt), Owner) then
+            if ZipCleanupOwnerGone(Owner) then System.SysUtils.DeleteFile(Marker);
+        except
+          on E: Exception do OutputDebugString(PChar(E.Message));
         end;
       except
         on E: Exception do OutputDebugString(PChar(E.Message));
@@ -7279,9 +7479,21 @@ end;
 function ZipTempRoot: string;
 var G: TGUID;
 begin
-  CreateGUID(G);
+  if CreateGUID(G) <> 0 then
+    raise Exception.Create('Temporärer ZIP-Name konnte nicht erstellt werden.');
   Result := TPath.Combine(TPath.GetTempPath, 'FreePDF64-ZIP-' + GUIDToString(G));
-  ForceDirectories(Result);
+  if not ForceDirectories(Result) then RaiseLastOSError;
+  try
+    MarkZipRoot(Result, GetCurrentProcessId);
+  except
+    DeleteZipRoot(Result);
+    raise;
+  end;
+end;
+
+function SearchZipTempRoot: string;
+begin
+  Result := ZipTempRoot;
 end;
 
 function SafeZipName(const N: string): Boolean;
@@ -7760,7 +7972,7 @@ begin
 end;
 
 procedure OpenSearchEditor(const Source: string);
-var Root, FileName, Args, Editor, Archive, Entry, Before, ArchiveDigest: string;
+var Root, FileName, Args, Editor, Archive, Entry, Before, ArchiveDigest, WorkDir: string;
   Info: TShellExecuteInfo; Answer: Integer; Keep: Boolean;
 begin
   Editor := Einstellungen_Form.Edit2.Text;
@@ -7782,11 +7994,24 @@ begin
     Info.fMask := SEE_MASK_NOCLOSEPROCESS or SEE_MASK_FLAG_NO_UI;
     Info.Wnd := Application.Handle; Info.lpVerb := 'open';
     Info.lpFile := PChar(Editor); Info.lpParameters := PChar(Args); Info.nShow := SW_SHOWNORMAL;
+    WorkDir := ExtractFileDir(Archive);
+    Info.lpDirectory := PChar(WorkDir);
+    // Ab jetzt hat der externe Editor die Datei; auch ein Absturz darf
+    // diese Arbeitskopie nicht automatisch zur Loeschung freigeben.
+    ReleaseZipRootForExternalUse(Root);
     if not ShellExecuteEx(@Info) then RaiseLastOSError;
     if Info.hProcess <> 0 then CloseHandle(Info.hProcess);
     Keep := True;
     if MessageDlg('Bitte speichern und schließen Sie die Datei im Editor. Erst danach mit OK bestätigen.' + sLineBreak +
-      'Abbrechen behält die Arbeitskopie: ' + FileName, mtInformation, [mbOK, mbCancel], 0) <> mrOK then Exit;
+      'Arbeitskopie: ' + FileName, mtInformation, [mbOK, mbCancel], 0) <> mrOK then
+    begin
+      // X oder Abbrechen bedeutet nicht automatisch, dass der Editor fertig
+      // ist. Erst eine ausdrueckliche Freigabe erlaubt die normale Kontrolle.
+      if MessageDlg('Arbeitskopie behalten?' + sLineBreak +
+        'Ja oder Abbrechen: Die Arbeitskopie bleibt erhalten.' + sLineBreak +
+        'Nein: Nur wählen, wenn die Datei im Editor bereits geschlossen wurde.' + sLineBreak +
+        FileName, mtConfirmation, [mbYes, mbNo, mbCancel], 0) <> mrNo then Exit;
+    end;
     if ZipFileDigest(FileName) <> Before then
     begin
       if IsReadOnlyArchive(Archive) then
@@ -7835,6 +8060,7 @@ begin
     finally
       Stream.Free;
     end;
+    ReleaseZipRootForExternalUse(Root);
     if OpenTemporaryPDFPortable(PDF) then Root := '';
   finally
     DeleteZipRoot(Root);
@@ -7953,7 +8179,7 @@ begin
 end;
 
 procedure TFreePDF64_Form.ZipOpenFile(Sender: TObject);
-var P, Root, LocalName: string; Info: TShellExecuteInfo;
+var P, Root, LocalName, A, E, WorkDir: string; Info: TShellExecuteInfo;
   procedure WatchProcess(H: THandle; const Dir: string);
   begin
     TThread.CreateAnonymousThread(
@@ -7979,7 +8205,10 @@ begin
     ZeroMemory(@Info, SizeOf(Info)); Info.cbSize := SizeOf(Info);
     Info.fMask := SEE_MASK_NOCLOSEPROCESS or SEE_MASK_FLAG_NO_UI;
     Info.Wnd := Handle; Info.lpVerb := 'open'; Info.lpFile := PChar(LocalName);
-    Info.lpDirectory := PChar(ExtractFileDir(LocalName)); Info.nShow := SW_SHOWNORMAL;
+    WorkDir := ExtractFilePath(ParamStr(0));
+    if SplitZipPath(P, A, E) then WorkDir := ExtractFileDir(A);
+    Info.lpDirectory := PChar(WorkDir); Info.nShow := SW_SHOWNORMAL;
+    ReleaseZipRootForExternalUse(Root);
     if not ShellExecuteEx(@Info) then RaiseLastOSError;
     if Info.hProcess <> 0 then WatchProcess(Info.hProcess, Root);
     // Ohne Prozesshandle keine sichere automatische Loeschung.
@@ -8899,7 +9128,7 @@ begin
   else
     s := LMDShellFolder1.ActiveFolder.PathName;
   // Keine doppelten Einträge zulassen...
-  if ComboBoxL.Items.IndexOf(s) = -1 then
+  if not IsZipTempPath(s) and (ComboBoxL.Items.IndexOf(s) = -1) then
     ComboBoxL.Items.Insert(0, s);
 end;
 
@@ -8914,7 +9143,7 @@ begin
   else
     s := LMDShellFolder2.ActiveFolder.PathName;
   // Keine doppelten Einträge zulassen...
-  if ComboBoxR.Items.IndexOf(s) = -1 then
+  if not IsZipTempPath(s) and (ComboBoxR.Items.IndexOf(s) = -1) then
     ComboBoxR.Items.Insert(0, s);
 end;
 
@@ -10204,6 +10433,7 @@ begin
           end
           else
           begin
+            ZipClosePane(1, False);
             LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
             try
               LMDShellFolder1.ChDir(s);
@@ -10280,6 +10510,7 @@ begin
           end
           else
           begin
+            ZipClosePane(2, False);
             LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
             try
               LMDShellFolder2.ChDir(s);
@@ -10625,18 +10856,28 @@ end;
 procedure TFreePDF64_Form.AddFavoriteLClick(Sender: TObject);
 begin
   FavClose;
+  if Assigned(FZipViews[1]) then
+  begin
+    MessageDlgCenter('Bitte zuerst ein normales Verzeichnis öffnen.', mtInformation, [mbOK]);
+    Exit;
+  end;
   PositionFavoriteDialog(Favoriten_Form, FavLinks);
   Favoriten_Form.ShowModal;
-  Favoritenspeichern1.Click;
+  Favoritenspeichern1Click(Self);
 end;
 
 // Favoriten hinzufügen rechts
 procedure TFreePDF64_Form.AddFavoriteRClick(Sender: TObject);
 begin
   FavClose;
+  if Assigned(FZipViews[2]) then
+  begin
+    MessageDlgCenter('Bitte zuerst ein normales Verzeichnis öffnen.', mtInformation, [mbOK]);
+    Exit;
+  end;
   PositionFavoriteDialog(Favoriten2_Form, FavRechts);
   Favoriten2_Form.ShowModal;
-  Favoritenspeichern1.Click;
+  Favoritenspeichern1Click(Self);
 end;
 
 procedure TFreePDF64_Form.FeedbackClick(Sender: TObject);
@@ -11561,6 +11802,10 @@ procedure TFreePDF64_Form.ZipTestGuard;
       // Registerkarten auch bei aktiver ZIP-Ansicht bedienbar lassen.
       if (C = FFolderTabPanel[1]) or (C = FFolderTabPanel[2]) then Continue;
       if (C = StartBoxBtn) or IsStartBoxControl(C) then Continue;
+      // Favoriten und die direkten Spruenge sind reine Navigation.
+      if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
+         (C = ZielBtn) or (C = FFavoritePopup[1]) or
+         (C = FFavoritePopup[2]) then Continue;
       if (C = Btn_Copy) or (C = Btn_Move) or (C = Btn_View) or (C = BtnEditor) or (C = MemoBtnSlot) or (C = MemoBtnHost) or (C = MemoBtn) or
          (C = Memo1) or (C = Btn_NewFolder) or (C = Btn_Delete) then Continue;
       if (C is TWinControl) and (TWinControl(C).ControlCount > 0) then
@@ -12370,7 +12615,7 @@ var S, Warnings: TStringList; W: TWindowPlacement;
   procedure RestorePane(A: Integer);
   var Folder: TLMDShellFolder; Tabs: TTabControl;
       Paths, Names, State: TStringList;
-      B, Active, Index: Integer;
+      B, Active, Index, OriginalActive, RestoredActive: Integer;
       SavedPath, StartPath, CurrentPath, Candidate, ParentPath: string;
       TargetOpened, SavedOpened: Boolean;
       M: TMessage;
@@ -12379,7 +12624,7 @@ var S, Warnings: TStringList; W: TWindowPlacement;
     var Path: string; H: THandle; IsZip: Boolean;
     begin
       Result := False;
-      if Value = '' then Exit;
+      if (Value = '') or IsZipTempPath(Value) then Exit;
       Path := Value;
       IsZip := IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) and
         FileExists(ExcludeTrailingPathDelimiter(Path));
@@ -12444,8 +12689,21 @@ var S, Warnings: TStringList; W: TWindowPlacement;
     Names := F.FFolderTabNames[A];
     Tabs := F.FFolderTabs[A];
     StartPath := Paths[0];
-    Active := Panes[A].Active;
+    OriginalActive := Panes[A].Active;
+    Active := OriginalActive;
     SavedPath := Panes[A].Tabs[Active].Path;
+    if IsZipTempPath(SavedPath) then
+    begin
+      SavedPath := StartPath;
+      for B := 0 to High(Panes[A].Tabs) do
+        if not IsZipTempPath(Panes[A].Tabs[B].Path) and
+           DirectoryExists(Panes[A].Tabs[B].Path) then
+        begin
+          SavedPath := Panes[A].Tabs[B].Path;
+          Active := B;
+          Break;
+        end;
+    end;
 
     TargetOpened := False;
     SavedOpened := False;
@@ -12476,26 +12734,33 @@ var S, Warnings: TStringList; W: TWindowPlacement;
       end;
     end;
 
+    if TargetOpened then Active := OriginalActive;
     Paths.Clear;
     Names.Clear;
     Tabs.Tabs.Clear;
+    RestoredActive := -1;
     for B := 0 to High(Panes[A].Tabs) do
+    begin
+      if IsZipTempPath(Panes[A].Tabs[B].Path) then Continue;
       if TargetOpened and (B = Active) and not Panes[A].Tabs[B].Locked then
         AddTab(Target, Panes[A].Tabs[B].Name, False, nil)
       else
         AddTab(Panes[A].Tabs[B].Path, Panes[A].Tabs[B].Name,
           Panes[A].Tabs[B].Locked, Panes[A].Tabs[B].State);
+      if B = Active then RestoredActive := Index;
+    end;
 
     if TargetOpened then
     begin
       // Eine gesperrte Registerkarte darf ihr Verzeichnis nicht verlieren.
-      if Panes[A].Tabs[Active].Locked then
+      if (RestoredActive < 0) or Panes[A].Tabs[Active].Locked then
       begin
         AddTab(Target, '', False, nil);
-        Active := Index;
+        RestoredActive := Index;
       end;
-    end
-    else if not SavedOpened then
+    end;
+    Active := RestoredActive;
+    if not TargetOpened and ((not SavedOpened) or (Active < 0)) then
     begin
       CurrentPath := StartPath;
       if Assigned(Folder.ActiveFolder) then CurrentPath := Folder.ActiveFolder.PathName;
@@ -14096,7 +14361,7 @@ begin
       begin
         Entry := Ini.ReadString('History', 'History Left' + IntToStr(I), '');
         if Entry = '' then Break;
-        ComboBoxL.Items.Add(Entry);
+        if not IsZipTempPath(Entry) then ComboBoxL.Items.Add(Entry);
       end;
 
       // History Rechts
@@ -14104,7 +14369,7 @@ begin
       begin
         Entry := Ini.ReadString('History', 'History Right' + IntToStr(I), '');
         if Entry = '' then Break;
-        ComboBoxR.Items.Add(Entry);
+        if not IsZipTempPath(Entry) then ComboBoxR.Items.Add(Entry);
       end;
 
       // Favoriten Links
@@ -14222,20 +14487,36 @@ begin
     // Aufruf der Initialisierungsdatei 'FreePDF64.ini'
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.ini';
     IniDat := TIniFile.Create(IniFile);
-    with IniDat do
-      s := ReadString('Folder', 'Left', A_S);
-    IniDat.Free;
+    try
+      s := SafeSavedFolder(IniDat, 1, IniDat.ReadString('Folder', 'Left', A_S),
+        StableStartupFolder);
+    finally IniDat.Free; end;
   except
     begin
       if Einstellungen_Form.SystemklangCB.Checked then
         PlaySoundFile(ExtractFilePath(Application.ExeName) +
           'sounds\alert.wav');
       ShowMessage('Error');
+      Exit;
     end;
   end;
 
   if FreePDF64_Form.Visible then
   begin
+    // Erst bei gueltigem Ziel die Archivansicht dieser Seite verlassen.
+    if Assigned(FZipViews[1]) then
+    begin
+      if SameText(ExcludeTrailingPathDelimiter(s), FZipViews[1].ArchivePath) then
+      begin
+        FZipViews[1].NavigateRoot;
+        if FZipViews[1].ListView.CanFocus then FZipViews[1].ListView.SetFocus;
+        Exit;
+      end;
+      if not (DirectoryExists(s) or
+        (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+         FileExists(ExcludeTrailingPathDelimiter(s)))) then Exit;
+      ZipClosePane(1, False);
+    end;
     LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
     try
       LMDShellFolder1.ChDir(s);
@@ -14247,7 +14528,7 @@ begin
 
     if LMDShellList1.Selected = NIL then
       LMDShellList1.ItemIndex := 0;
-    LMDShellList1.SetFocus;
+    if LMDShellList1.CanFocus then LMDShellList1.SetFocus;
   end;
 end;
 
@@ -14261,20 +14542,36 @@ begin
     // Aufruf der Initialisierungsdatei 'FreePDF64.ini'
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.ini';
     IniDat := TIniFile.Create(IniFile);
-    with IniDat do
-      s := ReadString('Folder', 'Target', B_Z);
-    IniDat.Free;
+    try
+      s := SafeSavedFolder(IniDat, 2, IniDat.ReadString('Folder', 'Target', B_Z),
+        StableStartupFolder);
+    finally IniDat.Free; end;
   except
     begin
       if Einstellungen_Form.SystemklangCB.Checked then
         PlaySoundFile(ExtractFilePath(Application.ExeName) +
           'sounds\alert.wav');
       ShowMessage('Error');
+      Exit;
     end;
   end;
 
   if FreePDF64_Form.Visible then
   begin
+    // Erst bei gueltigem Ziel die Archivansicht dieser Seite verlassen.
+    if Assigned(FZipViews[2]) then
+    begin
+      if SameText(ExcludeTrailingPathDelimiter(s), FZipViews[2].ArchivePath) then
+      begin
+        FZipViews[2].NavigateRoot;
+        if FZipViews[2].ListView.CanFocus then FZipViews[2].ListView.SetFocus;
+        Exit;
+      end;
+      if not (DirectoryExists(s) or
+        (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+         FileExists(ExcludeTrailingPathDelimiter(s)))) then Exit;
+      ZipClosePane(2, False);
+    end;
     LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
     try
       LMDShellFolder2.ChDir(s);
@@ -14285,7 +14582,7 @@ begin
     end;
     if LMDShellList2.Selected = NIL then
       LMDShellList2.ItemIndex := 0;
-      LMDShellList2.SetFocus;
+      if LMDShellList2.CanFocus then LMDShellList2.SetFocus;
     end;
 end;
 
@@ -15819,22 +16116,42 @@ end;
 // Laufwerksleisten: vorhandene LMD-Ordnernavigation verwenden.
 // Verzeichnisregisterkarten: eine Shell-Liste je Seite bleibt erhalten.
 procedure TFreePDF64_Form.SaveFolderTabs(Ini: TIniFile);
-var Side, I: Integer; Section: string;
+var Side, I, N, Active, Fallback: Integer; Section, Path, StartPath: string;
 begin
   for Side := 1 to 2 do
   begin
     if not Assigned(FFolderTabPaths[Side]) then Continue;
     SyncFolderTab(Side);
     Section := 'FolderTabs' + IntToStr(Side);
+    if Side = 1 then StartPath := A_S else StartPath := B_Z;
     Ini.EraseSection(Section);
-    Ini.WriteInteger(Section, 'Count', FFolderTabPaths[Side].Count);
-    Ini.WriteInteger(Section, 'Active', FFolderTabIndex[Side]);
+    N := 0; Active := -1; Fallback := -1;
     for I := 0 to FFolderTabPaths[Side].Count - 1 do
     begin
-      Ini.WriteString(Section, 'Path' + IntToStr(I), FFolderTabPaths[Side][I]);
-      Ini.WriteString(Section, 'Name' + IntToStr(I), FFolderTabNames[Side][I]);
-      Ini.WriteBool(Section, 'Locked' + IntToStr(I), FolderTabLocked(Side, I));
+      Path := FFolderTabPaths[Side][I];
+      if (Path = '') or IsZipTempPath(Path) then Continue;
+      if I = FFolderTabIndex[Side] then Active := N;
+      if (Fallback < 0) and SameText(ExcludeTrailingPathDelimiter(Path),
+        ExcludeTrailingPathDelimiter(StartPath)) then Fallback := N;
+      Ini.WriteString(Section, 'Path' + IntToStr(N), Path);
+      Ini.WriteString(Section, 'Name' + IntToStr(N), FFolderTabNames[Side][I]);
+      Ini.WriteBool(Section, 'Locked' + IntToStr(N), FolderTabLocked(Side, I));
+      Inc(N);
     end;
+    if Active < 0 then
+    begin
+      if Fallback < 0 then
+      begin
+        Fallback := N;
+        Ini.WriteString(Section, 'Path' + IntToStr(N), StartPath);
+        Ini.WriteString(Section, 'Name' + IntToStr(N), '');
+        Ini.WriteBool(Section, 'Locked' + IntToStr(N), False);
+        Inc(N);
+      end;
+      Active := Fallback;
+    end;
+    Ini.WriteInteger(Section, 'Count', N);
+    Ini.WriteInteger(Section, 'Active', Active);
   end;
 end;
 
@@ -15860,7 +16177,7 @@ begin
         for I := 0 to N - 1 do
         begin
           Path := Ini.ReadString(Section, 'Path' + IntToStr(I), '');
-          if Path = '' then Continue;
+          if (Path = '') or IsZipTempPath(Path) then Continue;
           if I = Active then Target := FFolderTabPaths[Side].Count;
           FFolderTabPaths[Side].Add(Path);
           Name := Ini.ReadString(Section, 'Name' + IntToStr(I), '');
@@ -15872,7 +16189,14 @@ begin
           if FolderTabLocked(Side, FFolderTabNames[Side].Count - 1) then Name := '* ' + Name;
           FFolderTabs[Side].Tabs.Add(FitFolderTabCaption(Side, Name));
         end;
-        if (Target < 0) or (Target >= FFolderTabPaths[Side].Count) then Target := 0;
+        if (Target < 0) or (Target >= FFolderTabPaths[Side].Count) then
+        begin
+          Target := 0;
+          for I := 0 to FFolderTabPaths[Side].Count-1 do
+            if SameText(ExcludeTrailingPathDelimiter(FFolderTabPaths[Side][I]),
+              ExcludeTrailingPathDelimiter(CurrentPath)) then
+            begin Target := I; Break; end;
+        end;
         if FFolderTabPaths[Side].Count = 0 then
         begin
           FFolderTabPaths[Side].Add(CurrentPath);
@@ -18522,6 +18846,10 @@ begin
       B_Z := ReadString('Folder', 'Target', DefaultStartDir);
       if A_S = '' then A_S := DefaultStartDir;
       if B_Z = '' then B_Z := DefaultStartDir;
+      if IsZipTempPath(A_S) then
+        A_S := SafeSavedFolder(IniDat, 1, A_S, DefaultStartDir);
+      if IsZipTempPath(B_Z) then
+        B_Z := SafeSavedFolder(IniDat, 2, B_Z, DefaultStartDir);
       // Reparatur des unvollständigen alten Erststarts. Nur die alten
       // Standardordner ersetzen, persönliche Startpfade beibehalten.
       if SameText(ExcludeTrailingBackslash(A_S),

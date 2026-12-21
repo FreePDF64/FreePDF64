@@ -2238,7 +2238,6 @@ var
   J, ZipIndex: Integer;
   ZipRoot: string;
   Prepare: TTransferPrepare;
-  G: TGUID;
   SavedTransferClick: TNotifyEvent;
 begin
   if ListBox1.SelCount = 0 then Exit;
@@ -2285,9 +2284,7 @@ begin
     end;
     if FZipResults then
     begin
-      CreateGUID(G);
-      ZipRoot := TPath.Combine(TPath.GetTempPath, 'FreePDF64-ZIP-' + GUIDToString(G));
-      ForceDirectories(ZipRoot);
+      ZipRoot := SearchZipTempRoot;
       ZipIndex := 0;
       Prepare := function(const Source: string): string
         begin
@@ -4498,7 +4495,7 @@ var
   Z: TZipFile; Names: TArray<string>; H: TZipHeader;
   Dirs, SeenFiles: TDictionary<string, Byte>;
   DirResults, FileResults: TStringList;
-  I: Integer; N, D, TempRoot, TempFile: string; G: TGUID;
+  I: Integer; N, D, TempRoot, TempFile: string;
   Stamp: TDateTime; IsDir: Boolean; LastPump: UInt64;
   Patterns: TStringDynArray;
 
@@ -4591,9 +4588,7 @@ begin
     Patterns := SplitString(Mask,'|');
     if Form.TextCB.Text<>'' then
     begin
-      CreateGUID(G);
-      TempRoot := TPath.Combine(TPath.GetTempPath,'FreePDF64-Search-'+GUIDToString(G));
-      if not ForceDirectories(TempRoot) then RaiseLastOSError;
+      TempRoot := SearchZipTempRoot;
     end;
     Z.Open(Archive,zmRead);
     Names := Z.FileNames;
@@ -4646,8 +4641,7 @@ begin
     Zaehler := DirResults.Count;
   finally
     Z.Free; Dirs.Free; SeenFiles.Free; DirResults.Free; FileResults.Free;
-    if TempRoot<>'' then
-      try TDirectory.Delete(TempRoot,True); except end;
+    SearchZipCleanup(TempRoot);
     Form.Timer1.Enabled := True;
   end;
 end;

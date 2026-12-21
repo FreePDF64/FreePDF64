@@ -99,7 +99,7 @@ end;
 // Nur ausdrücklich freigegebene ZIP-Vorschauen direkt an den eigenen Viewer.
 function OpenTemporaryPDFPortable(const AFileName: string): Boolean;
 var
-  Exe, Args: string;
+  Exe, Args, WorkDir: string;
   Info: TShellExecuteInfo;
 begin
   Result := False;
@@ -115,6 +115,8 @@ begin
   Info.lpVerb := 'open';
   Info.lpFile := PChar(Exe);
   Info.lpParameters := PChar(Args);
+  WorkDir := ExtractFilePath(Exe);
+  Info.lpDirectory := PChar(WorkDir);
   Info.nShow := SW_SHOWNORMAL;
   AllowSetForegroundWindow(DWORD(-1));
   Result := ShellExecuteEx(@Info);
