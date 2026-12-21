@@ -2294,6 +2294,8 @@ end;
 procedure TFreePDF64_Form.Status1Click(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
+  if not Assigned(Status_Form) then
+    Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poMainFormCenter;
   Status_Form.ShowModal;
 end;
@@ -2336,6 +2338,8 @@ begin
   end;
 
   // Form soll mittig angezeigt werden.
+  if not Assigned(Status_Form) then
+    Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poMainFormCenter;
   Status_Form.ShowModal;
 end;
@@ -2343,6 +2347,8 @@ end;
 procedure TFreePDF64_Form.Statusinformationen1Click(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
+  if not Assigned(Status_Form) then
+    Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poScreenCenter;
   Status_Form.ShowModal;
 end;
@@ -3082,6 +3088,8 @@ end;
 
 procedure TFreePDF64_Form.Anleitung1Click(Sender: TObject);
 begin
+  if not Assigned(Anleitung_Form) then
+    Application.CreateForm(TAnleitung_Form, Anleitung_Form);
   Anleitung_Form.Position := poMainFormCenter;
   Anleitung_Form.PrepareForShow;
   Anleitung_Form.ShowModal;
@@ -9253,6 +9261,8 @@ end;
 
 procedure TFreePDF64_Form.ber1Click(Sender: TObject);
 begin
+  if not Assigned(Info_Form) then
+    Application.CreateForm(TInfo_Form, Info_Form);
   Info_Form.Position := poScreenCenter;
   Info_Form.ShowModal;
 end;
@@ -10918,6 +10928,8 @@ begin
     MessageDlgCenter('Bitte zuerst ein normales Verzeichnis öffnen.', mtInformation, [mbOK]);
     Exit;
   end;
+  if not Assigned(Favoriten_Form) then
+    Application.CreateForm(TFavoriten_Form, Favoriten_Form);
   PositionFavoriteDialog(Favoriten_Form, FavLinks);
   Favoriten_Form.ShowModal;
   Favoritenspeichern1Click(Self);
@@ -10932,6 +10944,8 @@ begin
     MessageDlgCenter('Bitte zuerst ein normales Verzeichnis öffnen.', mtInformation, [mbOK]);
     Exit;
   end;
+  if not Assigned(Favoriten2_Form) then
+    Application.CreateForm(TFavoriten2_Form, Favoriten2_Form);
   PositionFavoriteDialog(Favoriten2_Form, FavRechts);
   Favoriten2_Form.ShowModal;
   Favoritenspeichern1Click(Self);
@@ -14876,6 +14890,8 @@ end;
 procedure TFreePDF64_Form.HilfezudenEinstellungen1Click(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
+  if not Assigned(Einstellungen_Hilfe_Form) then
+    Application.CreateForm(TEinstellungen_Hilfe_Form, Einstellungen_Hilfe_Form);
   Einstellungen_Hilfe_Form.Position := poScreenCenter;
   Einstellungen_Hilfe_Form.ShowModal;
 end;
@@ -22332,6 +22348,8 @@ begin
   else
     Exit;
 
+  if not Assigned(Auswahl_Form) then
+    Application.CreateForm(TAuswahl_Form, Auswahl_Form);
   if Popup_Aufruf then
     Auswahl_Form.Position := poScreenCenter
   else

@@ -215,7 +215,7 @@ begin
   FChapters := TStringList.Create;
   FContent := TStringList.Create;
   FChapters.Add('Einführung');
-  FContent.Add('FreePDF64 verbindet einen Zwei-Fenster-Dateimanager mit Werkzeugen zur PDF-Erstellung und -Bearbeitung.' + #10 + 'Dateien auswählen und das gewünschte Werkzeug im Menü oder in der Toolbar aufrufen.');
+  FContent.Add('FreePDF64 ist ein Zwei-Fenster-Dateimanager mit integrierten PDF-Werkzeugen zum Erzeugen, Zusammenfügen, Drucken, Entnehmen von Seiten, Extrahieren von Bildern, Verschlüsseln (128-Bit RC4/AES oder 256-Bit AES), Hinzufügen von Wasserzeichen oder Stempeln und vielem mehr.' + #10 + 'Dateien auswählen und das gewünschte Werkzeug im Menü oder in der Toolbar aufrufen.');
   FChapters.Add('Funktionen');
   FContent.Add('PDF-Dateien erzeugen, zusammenfügen, drucken, Seiten entnehmen, Bilder extrahieren, verschlüsseln und mit Wasserzeichen oder Stempeln versehen.' + #10 +
     'Aus Windows-Anwendungen über den FreePDF64-Postscript-Drucker drucken. PDF-Dateien können bei entsprechender Explorer-Zuordnung direkt im Viewer geöffnet werden. Das Installationspaket enthält die benötigten Programme und voreingestellte Pfade.' + #10 +

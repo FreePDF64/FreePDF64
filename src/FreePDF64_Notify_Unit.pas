@@ -26,6 +26,7 @@ type
     CancelBitBtn1: TBitBtn;
     Label2: TLabel;
     ZielEdit: TEdit;
+    ZielBtn: TButton;
     Ziel_FestCB: TCheckBox;
     LMDShellSysBrowseDialog1: TLMDShellSysBrowseDialog;
     LMDShellRestartDialog1: TLMDShellRestartDialog;
@@ -38,6 +39,8 @@ type
     procedure FormShow(Sender: TObject);
     procedure FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MonitoringBtnClick(Sender: TObject);
+    procedure ZielBtnClick(Sender: TObject);
+    procedure FormClose(Sender: TObject; var Action: TCloseAction);
     procedure CancelBitBtn1Click(Sender: TObject);
     procedure OkBitBtnClick(Sender: TObject);
     procedure LMDShellNotifyFileCreate(aSender: TObject; aPIDL: PItemIDList);
@@ -47,6 +50,11 @@ type
     procedure TimerPDFUeberwachungTimer(Sender: TObject);
   private
     { Private declarations }
+    FTargetDialogOpen: Boolean;
+    FTargetSaved: Boolean;
+    FTargetWasFixed: Boolean;
+    FTargetBeforeShow: string;
+    function RightPaneTargetDirectory: string;
     procedure Abfrage(const EventName: string; aPIDL1: PItemIDList = nil;
                                                 aPIDL2: PItemIDList = nil);
     procedure StarteNaechsteDatei;
@@ -296,11 +304,51 @@ begin
   OkBitBtn.SetFocus;
 end;
 
+// Eigenes, festes Zielverzeichnis auswählen, ohne das rechte Dateifenster
+// oder den Überwachungsordner zu wechseln.
+procedure TFreePDF64_Notify.ZielBtnClick(Sender: TObject);
+var
+  s: string;
+begin
+  s := Trim(ZielEdit.Text);
+  LMDShellSysBrowseDialog1.SelectedPath := s;
+  LMDShellSysBrowseDialog1.Caption := 'Zielverzeichnis auswählen';
+  LMDShellSysBrowseDialog1.InstructionText :=
+    'Wählen Sie das feste Zielverzeichnis für die automatische PDF-Erstellung.';
+
+  if not LMDShellSysBrowseDialog1.Execute then
+    Exit;
+
+  s := Trim(LMDShellSysBrowseDialog1.SelectedPath);
+  if (s = '') or not DirectoryExists(s) then
+  begin
+    ShowMessage('Bitte wählen Sie ein vorhandenes Zielverzeichnis.');
+    Exit;
+  end;
+
+  Ziel_FestCB.Checked := True;
+  ZielEdit.Text := IncludeTrailingBackslash(s);
+end;
+
+procedure TFreePDF64_Notify.FormClose(Sender: TObject; var Action: TCloseAction);
+begin
+  // Auch X oder Escape dürfen ein nicht gespeichertes Ziel nicht übernehmen.
+  if FTargetDialogOpen and not FTargetSaved then
+  begin
+    Ziel_FestCB.Checked := FTargetWasFixed;
+    ZielEdit.Text := FTargetBeforeShow;
+  end;
+  FTargetDialogOpen := False;
+end;
+
 procedure TFreePDF64_Notify.OkBitBtnClick(Sender: TObject);
 var
   IniDat: TIniFile;
   IniFile, s1: String;
 begin
+  // Vor dem Speichern im dynamischen Modus den rechten Ordner übernehmen.
+  if not Ziel_FestCB.Checked then
+    ZielEdit.Text := RightPaneTargetDirectory;
   FreePDF64_Form.UpdatePrinterStatus;
   try
     IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.Ini';
@@ -317,6 +365,9 @@ begin
     end;
     // Speicher wird wieder freigeben
     IniDat.Free;
+    FTargetSaved := True;
+    if not Ziel_FestCB.Checked and (ZielEdit.Text <> '') then
+      Ziel := ZielEdit.Text;
   except
     begin
       if Einstellungen_Form.SystemklangCB.Checked then
@@ -353,6 +404,7 @@ var
   t: Integer;
   N: TNotification;
   PDFStartOK: Boolean;
+  TargetPath: string;
 begin
   if PDFImageConversionActive then Exit;
   { --------------------------------------------------------------- }
@@ -460,13 +512,32 @@ begin
   { --------------------------------------------------------------- }
   { Datei ist jetzt stabil                                          }
   { --------------------------------------------------------------- }
-  Überwachung_Erstellung := True;
-
   { --------------------------------------------------------------- }
   { Zielverzeichnis                                                  }
   { --------------------------------------------------------------- }
-  if Ziel_FestCB.Checked then
-    Ziel := IncludeTrailingPathDelimiter(ZielEdit.Text);
+  // Dynamisch stets den rechten Ordner ermitteln, nicht den alten Wert in Ziel.
+  // Während des Dialogs gilt bis zum Speichern der bisherige Fest-Zustand.
+  TargetPath := RightPaneTargetDirectory;
+  if FTargetDialogOpen and not FTargetSaved then
+  begin
+    if FTargetWasFixed then
+      TargetPath := FTargetBeforeShow;
+  end
+  else if Ziel_FestCB.Checked then
+    TargetPath := ZielEdit.Text;
+
+  // Ohne gültiges und vom Überwachungsordner verschiedenes Ziel darf
+  // die Verarbeitung nicht beginnen (Originaldatei bleibt erhalten).
+  TargetPath := Trim(TargetPath);
+  if (TargetPath = '') or not DirectoryExists(TargetPath) or
+     SameText(IncludeTrailingPathDelimiter(TargetPath), MonPath) then
+  begin
+    TimerPDFUeberwachung.Enabled := True;
+    Exit;
+  end;
+
+  Ziel := IncludeTrailingPathDelimiter(TargetPath);
+  Überwachung_Erstellung := True;
 
   { --------------------------------------------------------------- }
   { PDF-Erstellung                                                  }
@@ -610,11 +681,25 @@ begin
   Close;
 end;
 
-// Wenn Checked auf False gestellt wird, soll ZielEdit das aktuelle Zielverzeichnis sofort erhalten
+// Das tatsächlich im rechten Dateifenster geöffnete Verzeichnis verwenden.
+// Die globale Variable Ziel kann noch das vorige feste PDF-Ausgabeziel enthalten.
+function TFreePDF64_Notify.RightPaneTargetDirectory: string;
+begin
+  Result := '';
+  if not Assigned(FreePDF64_Form) then Exit;
+  if not Assigned(FreePDF64_Form.LMDShellFolder2) then Exit;
+  if not Assigned(FreePDF64_Form.LMDShellFolder2.ActiveFolder) then Exit;
+
+  Result := Trim(FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName);
+  if Result <> '' then
+    Result := IncludeTrailingBackslash(Result);
+end;
+
+// Wird Fest deaktiviert, den rechten Ordner sofort im Eingabefeld anzeigen.
 procedure TFreePDF64_Notify.Ziel_FestCBClick(Sender: TObject);
 begin
-  if Ziel_FestCB.Checked = False then
-    ZielEdit.Text := IncludeTrailingBackslash(Ziel);
+  if not Ziel_FestCB.Checked then
+    ZielEdit.Text := RightPaneTargetDirectory;
 end;
 
 procedure TFreePDF64_Notify.FormKeyDown(Sender: TObject; var Key: Word;
@@ -631,15 +716,17 @@ begin
 end;
 
 procedure TFreePDF64_Notify.FormShow(Sender: TObject);
-var
-  Z: String;
 begin
   TimerPDFUeberwachung.Enabled := False;
   TimerPDFUeberwachung.Interval := 500;
 
-  Z := Ziel;
   if not Ziel_FestCB.Checked then
-    ZielEdit.Text := IncludeTrailingBackslash(Z);
+    ZielEdit.Text := RightPaneTargetDirectory;
+
+  FTargetBeforeShow := ZielEdit.Text;
+  FTargetWasFixed := Ziel_FestCB.Checked;
+  FTargetSaved := False;
+  FTargetDialogOpen := True;
 
   FreePDF64_Form.MonitorBtn.Hint := 'Schnelles AN/AUS durch rechte Maustaste';
   if LMDShellNotify.Active then

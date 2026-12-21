@@ -18,6 +18,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
   Font.Style = []
   KeyPreview = True
   Position = poMainFormCenter
+  OnClose = FormClose
   OnKeyDown = FormKeyDown
   OnShow = FormShow
   PixelsPerInch = 240
@@ -98,7 +99,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
   object MonitoringFolder: TEdit
     Left = 40
     Top = 70
-    Width = 702
+    Width = 626
     Height = 49
     Margins.Left = 8
     Margins.Top = 8
@@ -132,7 +133,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
     Font.Style = []
     ImageIndex = 57
     ParentFont = False
-    TabOrder = 5
+    TabOrder = 6
     OnClick = btnStartClick
   end
   object btnStop: TButton
@@ -153,7 +154,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
     Font.Style = []
     ImageIndex = 58
     ParentFont = False
-    TabOrder = 6
+    TabOrder = 7
     OnClick = btnStopClick
   end
   object OkBitBtn: TBitBtn
@@ -273,11 +274,11 @@ object FreePDF64_Notify: TFreePDF64_Notify
       0000000000000000000000000000000000000000000000000000}
     ModalResult = 1
     ParentFont = False
-    TabOrder = 7
+    TabOrder = 8
     OnClick = OkBitBtnClick
   end
   object MonitoringBtn: TButton
-    Left = 756
+    Left = 680
     Top = 64
     Width = 62
     Height = 62
@@ -318,7 +319,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 4
+    TabOrder = 5
     Value = 5
   end
   object CancelBitBtn1: TBitBtn
@@ -438,13 +439,13 @@ object FreePDF64_Notify: TFreePDF64_Notify
       0000000000000000000000000000000000000000000000000000}
     ModalResult = 2
     ParentFont = False
-    TabOrder = 8
+    TabOrder = 9
     OnClick = CancelBitBtn1Click
   end
   object ZielEdit: TEdit
     Left = 40
     Top = 192
-    Width = 702
+    Width = 626
     Height = 49
     Margins.Left = 8
     Margins.Top = 8
@@ -459,6 +460,28 @@ object FreePDF64_Notify: TFreePDF64_Notify
     ParentFont = False
     ReadOnly = True
     TabOrder = 2
+  end
+  object ZielBtn: TButton
+    Left = 680
+    Top = 186
+    Width = 62
+    Height = 62
+    Hint = 'Festes Zielverzeichnis ausw'#228'hlen'
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
+    Caption = '>>'
+    Font.Charset = ANSI_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -28
+    Font.Name = 'Tahoma'
+    Font.Style = []
+    ParentFont = False
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 3
+    OnClick = ZielBtnClick
   end
   object Ziel_FestCB: TCheckBox
     Left = 756
@@ -479,7 +502,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
     ParentFont = False
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 3
+    TabOrder = 4
     OnClick = Ziel_FestCBClick
   end
   object BenachrichtigungCB: TCheckBox
@@ -501,7 +524,7 @@ object FreePDF64_Notify: TFreePDF64_Notify
     ParentShowHint = False
     ShowHint = False
     State = cbChecked
-    TabOrder = 9
+    TabOrder = 10
     OnClick = Ziel_FestCBClick
   end
   object LMDShellNotify: TLMDShellNotify

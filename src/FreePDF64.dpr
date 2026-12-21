@@ -225,21 +225,15 @@ begin
 
   Application.CreateForm(TFreePDF64_Form, FreePDF64_Form);
   SetProp(FreePDF64_Form.Handle, PChar('FreePDF64.MainProgram.Window.v1'), THandle(1));
+  // Reine Dialogformulare werden erst beim ersten Aufruf erzeugt.
   Application.CreateForm(TEinstellungen_Form, Einstellungen_Form);
-  Application.CreateForm(TAuswahl_Form, Auswahl_Form);
   Application.CreateForm(TEncrypt_Form, Encrypt_Form);
   Application.CreateForm(TDokuInfo_Form, DokuInfo_Form);
   Application.CreateForm(TSeiten_Form, Seiten_Form);
-  Application.CreateForm(TFavoriten_Form, Favoriten_Form);
-  Application.CreateForm(TInfo_Form, Info_Form);
   Application.CreateForm(TFreePDF64_Notify, FreePDF64_Notify);
-  Application.CreateForm(TEinstellungen_Hilfe_Form, Einstellungen_Hilfe_Form);
-  Application.CreateForm(TFavoriten2_Form, Favoriten2_Form);
   Application.CreateForm(TWasserzeichen_Form, Wasserzeichen_Form);
   Application.CreateForm(TZusatz_Form, Zusatz_Form);
   Application.CreateForm(TDateianlage_Form, Dateianlage_Form);
-  Application.CreateForm(TStatus_Form, Status_Form);
-  Application.CreateForm(TAnleitung_Form, Anleitung_Form);
 
   try
     // Splashscreen nur bei aktivierter Option einmalig erzeugen und anzeigen.
