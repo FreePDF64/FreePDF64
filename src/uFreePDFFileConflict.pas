@@ -720,10 +720,19 @@ begin
     D.Scaled := True; D.HandleNeeded; PPI := D.CurrentPPI;
     if PPI <= 0 then PPI := 96;
     // Gleiche Schrift wie im Kopieren-/Bewegen-Bestätigungsdialog.
-    D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
-      D.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height,
-        PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+    if Assigned(FreePDF64_Form) then
+    begin
+      D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
+      if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
+        D.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height,
+          PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+    end
+    else if Assigned(AOwner) then
+    begin
+      D.Font.Assign(AOwner.Font);
+      if AOwner.CurrentPPI > 0 then
+        D.Font.Height := MulDiv(AOwner.Font.Height, PPI, AOwner.CurrentPPI);
+    end;
     D.ClientWidth := S(480); D.ClientHeight := S(274);
     AddFile('Quelle', ASource, 10);
     AddFile('Vorhandenes Ziel', APath, 105);
@@ -1034,8 +1043,18 @@ begin
   D.PopupMode := pmExplicit;
   D.PopupParent := AOwner;
   D.HandleNeeded;
-  D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-  D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+  if Assigned(FreePDF64_Form) then
+  begin
+    D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
+    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
+      D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+  end
+  else if Assigned(AOwner) then
+  begin
+    D.Font.Assign(AOwner.Font);
+    if AOwner.CurrentPPI > 0 then
+      D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, AOwner.CurrentPPI);
+  end;
   D.ClientWidth := S(520);
   D.ClientHeight := S(194);
 
@@ -1201,10 +1220,13 @@ begin
       end);
     D.Worker.FreeOnTerminate := False;
     try
-      if FreePDF64_Form.LMDShellList1.HandleAllocated then
-        D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
-      if FreePDF64_Form.LMDShellList2.HandleAllocated then
-        D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+      if Assigned(FreePDF64_Form) then
+      begin
+        if FreePDF64_Form.LMDShellList1.HandleAllocated then
+          D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
+        if FreePDF64_Form.LMDShellList2.HandleAllocated then
+          D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+      end;
       D.PreviousOnMessage := Application.OnMessage;
       Application.OnMessage := D.ObserveMessage;
       try
@@ -1315,8 +1337,11 @@ begin
       end);
     D.Worker.FreeOnTerminate := False;
     try
-      if FreePDF64_Form.LMDShellList1.HandleAllocated then D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
-      if FreePDF64_Form.LMDShellList2.HandleAllocated then D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+      if Assigned(FreePDF64_Form) then
+      begin
+        if FreePDF64_Form.LMDShellList1.HandleAllocated then D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
+        if FreePDF64_Form.LMDShellList2.HandleAllocated then D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+      end;
       D.PreviousOnMessage := Application.OnMessage;
       Application.OnMessage := D.ObserveMessage;
       try

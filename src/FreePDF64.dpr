@@ -3,6 +3,7 @@
 uses
   Winapi.Windows,
   Winapi.Messages,
+  uFreePDFSearchProcess in 'uFreePDFSearchProcess.pas',
   uPortableViewerLauncher in 'uPortableViewerLauncher.pas',
   uFreePDFImagePDF in 'uFreePDFImagePDF.pas',
   uFreePDFFontAnalysis in 'uFreePDFFontAnalysis.pas',
@@ -94,6 +95,26 @@ var
   I: Integer;
   ExceptionHandler: TPDFExceptionHandler;
 begin
+  // Der Suchmodus umgeht Eininstanzprüfung, Hauptformular, Drucker-
+  // Überwachung und Tray-Initialisierung vollständig.
+  if (ParamCount > 0) and SameText(ParamStr(1), '--search') then
+  begin
+    try
+      if ParamCount <> 2 then
+        raise Exception.Create('Ungültige Suchparameter.');
+      ReadSearchContext(ParamStr(2));
+      Application.Initialize;
+      Application.MainFormOnTaskbar := True;
+      Application.Title := 'FreePDF64 - Suche';
+      Application.CreateForm(TSuche_Form, Suche_Form);
+      Application.CreateForm(TSuche_Info, Suche_Info);
+      Application.Run;
+    except
+      on E: Exception do Application.ShowException(E);
+    end;
+  end
+  else
+  begin
   hMutex := 0;
   // Wurde FreePDF64 mit einem PDF-Dateipfad gestartet
   // (z. B. durch Doppelklick im Windows-Explorer)?
@@ -218,9 +239,7 @@ begin
   Application.CreateForm(TZusatz_Form, Zusatz_Form);
   Application.CreateForm(TDateianlage_Form, Dateianlage_Form);
   Application.CreateForm(TStatus_Form, Status_Form);
-  Application.CreateForm(TSuche_Form, Suche_Form);
   Application.CreateForm(TAnleitung_Form, Anleitung_Form);
-  Application.CreateForm(TSuche_Info, Suche_Info);
 
   try
     // Splashscreen nur bei aktivierter Option einmalig erzeugen und anzeigen.
@@ -252,4 +271,5 @@ begin
   finally
     PDFDateien.Free;
   end;
+  end; // normaler Haupt-/Viewer-Start
 end.

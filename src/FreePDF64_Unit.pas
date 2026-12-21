@@ -840,7 +840,9 @@ type
       FMainHotkeyHandle: HWND;
       FMainHotkeyMenu: TMenuItem;
       FMainWasMinimized: Boolean;
-      FSearchTextPreviewActive: Boolean;
+      FSearchPreviewWindow: HWND;
+      FSearchPreviewPID: DWORD;
+      FSearchRequestBusy: Boolean;
       FMemoSearchPanel: TPanel;
       FMemoSearchEdit: TEdit;
       FMemoSearchCount: TLabel;
@@ -1092,6 +1094,10 @@ type
       procedure WMDirectorySizeReady(var Msg: TMessage); message WM_APP + 174;
       procedure WMStartInTray(var Msg: TMessage); message WM_START_IN_TRAY;
       procedure WMActivateFreePDFMain(var Msg: TMessage); message WM_ACTIVATE_FREEPDF_MAIN;
+      procedure WMSearchCopyData(var Msg: TMessage); message WM_COPYDATA;
+      function GoToSearchZipResult(const APath: string; Side: Integer; IsDir: Boolean): Boolean;
+      procedure RestoreSearchPreviewWindow;
+      function SearchPreviewWindowValid: Boolean;
 
       procedure ApplyActualName(ShellItem: TLMDCustomShellItem);
     public
@@ -1099,7 +1105,7 @@ type
       PDF_UeberwachungsDatei: string;
       FormLoaded: Boolean;
       procedure UpdatePrinterStatus(RefreshPrinter: Boolean = False);
-      procedure GoToSearchResult(const APath: string);
+      function GoToSearchResult(const APath: string; ASide: Integer = 0): Boolean;
       procedure RefreshTransferList(AList: TLMDShellList);
       procedure RefreshZipCopyTarget(AList: TLMDShellList; AFolder: TLMDShellFolder;
         const Dest: string; Targets: TStrings);
@@ -1124,6 +1130,7 @@ type
       procedure ActiveControlChanged(Sender: TObject);
       procedure PDFVerknuepfungClick(Sender: TObject);
     protected
+      procedure CreateWnd; override;
     published
       { Doppelclick auf Splitter }
       property OnDblClick;
@@ -1155,12 +1162,15 @@ var
 
 function SearchZipPreview(const Source: string; out Root: string): string;
 procedure SearchZipImage(const Source: string);
-procedure OpenSearchEditor(const Source: string);
+procedure OpenSearchEditor(const Source: string; const AEditor: string = '');
 procedure SearchZipCleanup(const Root: string);
 function SearchZipTempRoot: string;
 procedure SearchZipPDF(const Source: string);
 procedure SearchZipRemove(Paths: TStrings);
 function SearchZipExtract(const Source, Root: string): string;
+function SplitSearchArchivePath(const P: string; out Archive, Entry: string): Boolean;
+function GetSearchFileInfo(const ExePath, Source: string): string;
+procedure NotifyEditedSearchArchive(SenderWnd: HWND; const Source: string);
 
 implementation
 
@@ -1169,7 +1179,7 @@ uses
   Seiten_Unit, Favoriten_Unit, Favoriten2_Unit, Auswahl_Unit,
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
-  Dateianlage_Unit, Status_Unit, Anleitung_Unit, Suchen,
+  Dateianlage_Unit, Status_Unit, Anleitung_Unit, uFreePDFSearchProcess,
   uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher; 
 
 {$R *.DFM}
@@ -3108,6 +3118,8 @@ var
   IniFile: String;
   I: Integer;
 begin
+  FormLoaded := False;
+  if HandleAllocated then RemoveProp(Handle, PChar(SearchMainMarker));
   UnregisterMainHotkey;
   ReleaseStartBox;
   MemoPreviewClear(False);
@@ -4649,7 +4661,7 @@ begin
         (TargetTop - TopIndex) * (R.Bottom - R.Top));
 end;
 
-procedure TFreePDF64_Form.GoToSearchResult(const APath: string);
+function TFreePDF64_Form.GoToSearchResult(const APath: string; ASide: Integer): Boolean;
 var
   Side, I: Integer;
   L: TLMDShellList;
@@ -4664,11 +4676,13 @@ var
         Exit(J);
   end;
 begin
+  Result := False;
   Target := ExcludeTrailingPathDelimiter(APath);
   ParentPath := ExtractFilePath(Target);
   Child := ExtractFileName(Target);
   if (Child = '') or not DirectoryExists(ParentPath) then Exit;
-  Side := FActiveListSide;
+  Side := ASide;
+  if not (Side in [1,2]) then Side := FActiveListSide;
   if Side = 2 then
   begin
     L := LMDShellList2;
@@ -4716,6 +4730,7 @@ begin
     FStatusUpdateSides := FStatusUpdateSides or Side;
     PostMessage(Handle, WM_APP + 173, Side, 0);
     L.Invalidate;
+    Result := True; // Verzeichnis geöffnet; ggf. nachgelagerte Auswahl
   finally
     Suche_ItemAnzeigen := False;
   end;
@@ -5343,21 +5358,32 @@ begin
 end;
 
 procedure TFreePDF64_Form.SearchBtnClick(Sender: TObject);
+var C: TSearchContext; Folder: TLMDShellFolder;
 begin
-  // Suchformular wurde noch nicht erzeugt bzw. nach dem letzten
-  // Schließen mit caFree bereits wieder freigegeben.
-  if not Assigned(Suche_Form) then
-    Suche_Form := TSuche_Form.Create(Application);
-
-  if Suche_Form.PreviewSuspended then
+  if not FormLoaded or TransferUIActive then Exit;
+  if FBottomPreviewActive and SearchPreviewWindowValid then
   begin
-    if FBottomPreviewActive then MemoBtnClick(Self)
-    else Suche_Form.RestoreAfterPreview;
-  end
-  else if IsIconic(Suche_Form.Handle) then
-    Suche_Form.RestoreAfterPreview
-  else
-    Suche_Form.Show;
+    MemoBtnClick(Self);
+    Exit;
+  end;
+  C := Default(TSearchContext);
+  C.Side := FActiveListSide;
+  if C.Side = 2 then Folder := LMDShellFolder2
+  else begin C.Side := 1; Folder := LMDShellFolder1; end;
+  if Assigned(FZipViews[C.Side]) then
+    C.Path := IncludeTrailingBackslash(FZipViews[C.Side].ArchivePath) +
+      StringReplace(FZipViews[C.Side].InnerPath, '/', '\', [rfReplaceAll])
+  else if Assigned(Folder.ActiveFolder) then
+    C.Path := Folder.ActiveFolder.PathName;
+  if C.Path = '' then C.Path := ExtractFilePath(Application.ExeName);
+  C.Editor := Einstellungen_Form.Edit2.Text;
+  C.MonitorPath := FreePDF64_Notify.MonitoringFolder.Text;
+  C.ExifTool := ExifTool;
+  C.FallbackPath := Ziel;
+  C.Sound := Einstellungen_Form.SystemklangCB.Checked;
+  C.Grid := Gitternetzlinien1.Checked;
+  try StartSearchProcess(C);
+  except on E: Exception do MessageDlgCenter('Suchfenster konnte nicht gestartet werden: ' + E.Message, mtError, [mbOK]); end;
 end;
 
 // Ist Verzeichnis leer?
@@ -7926,8 +7952,10 @@ end;
 procedure ReplaceEditedZipEntry(const Archive, Entry, Edited, OriginalDigest: string);
 var Z, OutZip: TZipFile; Empty: TMemoryStream; Names: TStringList;
   Root, Tmp, Raw, N, F: string; I, Found: Integer; G: TGUID;
+  ArchiveLock: THandle;
 begin
   Root := ''; Tmp := ''; Z := nil; OutZip := nil; Empty := nil; Names := nil;
+  ArchiveLock := LockArchiveMutation;
   try
     if ZipFileDigest(Archive) <> OriginalDigest then
       raise Exception.Create('Das ZIP-Archiv wurde zwischenzeitlich geändert.');
@@ -7963,19 +7991,21 @@ begin
       raise Exception.Create('Das ZIP-Archiv wurde zwischenzeitlich geändert.');
     if not Winapi.Windows.MoveFileEx(PChar(Tmp), PChar(Archive), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
     Tmp := '';
-    FreePDF64_Form.FZipMetaPath[1] := ''; FreePDF64_Form.FZipMetaPath[2] := '';
+    if Assigned(FreePDF64_Form) then
+    begin FreePDF64_Form.FZipMetaPath[1] := ''; FreePDF64_Form.FZipMetaPath[2] := ''; end;
   finally
     Names.Free; Empty.Free; OutZip.Free; Z.Free;
     if Tmp <> '' then System.SysUtils.DeleteFile(Tmp);
-    DeleteZipRoot(Root);
+    try DeleteZipRoot(Root); finally UnlockArchiveMutation(ArchiveLock); end;
   end;
 end;
 
-procedure OpenSearchEditor(const Source: string);
+procedure OpenSearchEditor(const Source: string; const AEditor: string);
 var Root, FileName, Args, Editor, Archive, Entry, Before, ArchiveDigest, WorkDir: string;
   Info: TShellExecuteInfo; Answer: Integer; Keep: Boolean;
 begin
-  Editor := Einstellungen_Form.Edit2.Text;
+  Editor := AEditor;
+  if (Editor = '') and Assigned(Einstellungen_Form) then Editor := Einstellungen_Form.Edit2.Text;
   if Editor = '' then Editor := 'notepad.exe';
   Root := ''; Keep := False;
   try
@@ -8098,6 +8128,7 @@ var Archive, A, E, N, Raw, Root, Tmp, F, P: string;
   Z, OutZip: TZipFile; Names, Targets: TStringList;
   I: Integer; G: TGUID; Age: TDateTime; Size: Int64;
   IsDir, Skip: Boolean; Empty: TMemoryStream;
+  ArchiveLock: THandle;
   function ArchiveSize: Int64;
   var S: TFileStream;
   begin
@@ -8108,6 +8139,7 @@ begin
   if (Paths.Count = 0) and (AddEntry = '') then Exit;
   Archive := AddArchive; Root := ''; Tmp := '';
   Z := nil; OutZip := nil; Names := nil; Targets := nil; Empty := nil;
+  ArchiveLock := LockArchiveMutation;
   try
     Targets := TStringList.Create;
     Names := TStringList.Create;
@@ -8165,17 +8197,42 @@ begin
       raise Exception.Create('ZIP-Archiv wurde zwischenzeitlich geaendert.');
     if not Winapi.Windows.MoveFileEx(PChar(Tmp), PChar(Archive), MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
     Tmp := '';
-    FreePDF64_Form.FZipMetaPath[1] := ''; FreePDF64_Form.FZipMetaPath[2] := '';
+    if Assigned(FreePDF64_Form) then
+    begin FreePDF64_Form.FZipMetaPath[1] := ''; FreePDF64_Form.FZipMetaPath[2] := ''; end;
   finally
     OutZip.Free; Z.Free; Names.Free; Targets.Free; Empty.Free;
     if Tmp <> '' then System.SysUtils.DeleteFile(Tmp);
-    DeleteZipRoot(Root);
+    try DeleteZipRoot(Root); finally UnlockArchiveMutation(ArchiveLock); end;
   end;
 end;
 
 procedure SearchZipRemove(Paths: TStrings);
 begin
   RewriteZipEntries(Paths, '', '');
+end;
+
+function SplitSearchArchivePath(const P: string; out Archive, Entry: string): Boolean;
+begin
+  Result := SplitZipPath(P, Archive, Entry);
+end;
+
+function GetSearchFileInfo(const ExePath, Source: string): string;
+var R: TPdfToolResult;
+begin
+  if not RunPdfTool(ExePath, '-L -g1 -charset filename=cp1252 -a -All:All -e ' +
+    PdfQuoteArg(Source), R) then
+    raise Exception.Create(Trim(R.ErrorText + sLineBreak + R.OutputText));
+  Result := R.OutputText;
+end;
+
+procedure NotifyEditedSearchArchive(SenderWnd: HWND; const Source: string);
+var A, E: string;
+begin
+  if SplitZipPath(Source, A, E) then
+  begin
+    SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, PChar(A), nil);
+    SendSearchRequest(SenderWnd, SearchRequestRefresh, 'A' + A, False);
+  end;
 end;
 
 procedure TFreePDF64_Form.ZipOpenFile(Sender: TObject);
@@ -8742,7 +8799,6 @@ begin
       Show;
       BringToFront;
     end;
-    Suche_Form.SuspendForMemoPreview;
     PDFReportActive := False;
     FTextPreviewSource := nil;
     FZipTextPreviewSide := 0;
@@ -8752,7 +8808,6 @@ begin
     PaneloverPrgB.Visible := True;
     PaneloverPrgB.Caption := Source;
     ShowBottomPreview;
-    FSearchTextPreviewActive := True;
     PDF_Erstellung.Visible := False;
     FormatBtn.Visible := False;
     PanelBottom.Visible := False;
@@ -9980,6 +10035,7 @@ var
   SourceArchive, SourceEntry, SourceDigest, Multi: string;
   CanRemove, ArchiveChanged: Boolean;
   Op: TSHFileOpStruct;
+  ArchiveLock: THandle;
   function SameTree(const A, B: string): Boolean;
   var F: string; Attr: DWORD;
   begin
@@ -10036,6 +10092,7 @@ begin
     raise Exception.Create('Unsicherer ZIP-Zielpfad.');
   Root := ''; TempZip := ''; Z := nil; Names := nil;
   Empty := nil; Reader := nil; Prepare := nil; SourceIndex := 0;
+  ArchiveLock := LockArchiveMutation;
   BeginSearchShellGuard;
   try
     try
@@ -10185,7 +10242,7 @@ begin
     Empty.Free;
     Names.Free;
     if TempZip <> '' then System.SysUtils.DeleteFile(TempZip);
-    DeleteZipRoot(Root);
+    try DeleteZipRoot(Root); finally UnlockArchiveMutation(ArchiveLock); end;
     EndSearchShellGuard;
   end;
 end;
@@ -11028,6 +11085,171 @@ begin
   BringToFront;
   SetForegroundWindow(Handle);
   Msg.Result := 1;
+end;
+
+procedure TFreePDF64_Form.CreateWnd;
+begin
+  inherited;
+  SetProp(Handle, PChar(SearchMainMarker), THandle(1));
+end;
+
+function TFreePDF64_Form.SearchPreviewWindowValid: Boolean;
+var PID: DWORD;
+begin
+  PID := 0;
+  Result := IsSearchWindow(FSearchPreviewWindow);
+  if Result then
+  begin
+    GetWindowThreadProcessId(FSearchPreviewWindow, @PID);
+    Result := (PID <> 0) and (PID = FSearchPreviewPID);
+  end;
+end;
+
+procedure TFreePDF64_Form.RestoreSearchPreviewWindow;
+var Wnd: HWND;
+begin
+  if SearchPreviewWindowValid then
+  begin
+    Wnd := FSearchPreviewWindow;
+    AllowSetForegroundWindow(FSearchPreviewPID);
+    PostMessage(Wnd, WM_RESTORE_SEARCH_WINDOW, 0, 0);
+  end;
+  FSearchPreviewWindow := 0;
+  FSearchPreviewPID := 0;
+end;
+
+function TFreePDF64_Form.GoToSearchZipResult(const APath: string; Side: Integer;
+  IsDir: Boolean): Boolean;
+var Archive, Entry: string; Folder: TLMDShellFolder; M: TMessage;
+begin
+  Result := False;
+  if not (Side in [1,2]) or not SplitZipPath(APath, Archive, Entry) then Exit;
+  if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  FavClose;
+  QuickClose(False);
+  if not Assigned(FZipViews[Side]) or not SameText(FZipViews[Side].ArchivePath, Archive) then
+  begin
+    ZipClosePane(Side, False);
+    Folder.ChDir(Archive);
+    M := Default(TMessage);
+    M.WParam := Side;
+    WMZipPilot(M);
+  end;
+  if not Assigned(FZipViews[Side]) or not SameText(FZipViews[Side].ArchivePath, Archive) then Exit;
+  FActiveListSide := Side;
+  Result := FZipViews[Side].GoToSearchEntry(Entry, IsDir);
+  if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
+end;
+
+// Daten aus dem Suchprozess kopieren; niemals fremde Zeiger weiterverwenden.
+// Der Rückgabewert bestätigt nur, dass die gewünschte Aktion angenommen wurde.
+procedure TFreePDF64_Form.WMSearchCopyData(var Msg: TMessage);
+var Command: NativeUInt; Payload, P, Path: string; SenderWnd: HWND;
+  N, Side, J: Integer; Lines: TStringList; A: TMessage;
+begin
+  Msg.Result := 0;
+  if not FormLoaded or FSearchRequestBusy or TransferUIActive or
+     (FRefreshDepth <> 0) or not Enabled or (csDestroying in ComponentState) then Exit;
+  if not ReadSearchRequest(Msg, Command, Payload) then Exit;
+  SenderWnd := HWND(Msg.WParam);
+  FSearchRequestBusy := True;
+  try
+    try
+      case Command of
+        SearchRequestNavigate:
+          begin
+            if (Length(Payload) < 4) or not CharInSet(Payload[1], ['1','2']) or
+               not CharInSet(Payload[2], ['0','1']) or
+               not CharInSet(Payload[3], ['0','1']) then Exit;
+            Side := Ord(Payload[1]) - Ord('0');
+            Path := Copy(Payload, 4, MaxInt);
+            if Pos(#0, Path) > 0 then Exit;
+            if Payload[2] = '0' then
+              if not FileExists(Path) and not DirectoryExists(Path) then Exit;
+            // Die bereits bestehende Vorschau darf keinen alten Suchprozess
+            // in den Vordergrund holen, während ein anderer Treffer geöffnet wird.
+            FSearchPreviewWindow := 0; FSearchPreviewPID := 0;
+            if FBottomPreviewActive then MemoBtnClick(Self);
+            A := Default(TMessage); WMActivateFreePDFMain(A);
+            if Payload[2] = '1' then
+            begin
+              if GoToSearchZipResult(Path, Side, Payload[3] = '1') then Msg.Result := 1;
+            end
+            else if GoToSearchResult(Path, Side) then Msg.Result := 1;
+          end;
+        SearchRequestPreview:
+          begin
+            if Pos(#0, Payload) > 0 then Exit;
+            if PreviewSearchText(Payload) then
+            begin
+              SetForegroundWindow(Handle);
+              FSearchPreviewWindow := SenderWnd;
+              GetWindowThreadProcessId(SenderWnd, @FSearchPreviewPID);
+              Msg.Result := 1;
+            end;
+          end;
+        SearchRequestInfo:
+          begin
+            N := Pos(#10, Payload);
+            if N <= 1 then Exit;
+            Path := Copy(Payload, 1, N-1);
+            if Pos(#0, Path) > 0 then Exit;
+            A := Default(TMessage); WMActivateFreePDFMain(A);
+            FavClose;
+            MemoPreviewClear;
+            MemoSearchClear(False);
+            FTextPreviewSource := nil;
+            FZipTextPreviewSide := 0;
+            FInfoPreviewSource := nil; FInfoPreviewName := '';
+            PDFReportActive := False;
+            Memo1.Text := Copy(Payload, N+1, MaxInt);
+            PaneloverPrgB.Caption := Path;
+            PaneloverPrgB.Visible := True;
+            ShowBottomPreview;
+            PDF_Erstellung.Visible := False; FormatBtn.Visible := False;
+            PanelBottom.Visible := False;
+            SetMemoButtonVisible(True);
+            MemoSelectAndScroll(0, 0);
+            MemoSearchOpen;
+            FSearchPreviewWindow := SenderWnd;
+            GetWindowThreadProcessId(SenderWnd, @FSearchPreviewPID);
+            Msg.Result := 1;
+          end;
+        SearchRequestRefresh:
+          begin
+            Lines := TStringList.Create;
+            try
+              Lines.Text := Payload;
+              for P in Lines do
+              begin
+                if Length(P) < 2 then Continue;
+                Path := Copy(P, 2, MaxInt);
+                if (P[1] = 'A') and FileExists(Path) then
+                begin
+                  for J := 1 to 2 do
+                  begin
+                    FZipMetaPath[J] := '';
+                    if Assigned(FZipViews[J]) and SameText(FZipViews[J].ArchivePath, Path) then
+                      FZipViews[J].ReloadAfterTransfer;
+                  end;
+                  Path := ExtractFileDir(Path);
+                end
+                else if P[1] <> 'D' then Continue;
+                if Assigned(LMDShellFolder1.ActiveFolder) and
+                  SameText(ExcludeTrailingPathDelimiter(LMDShellFolder1.ActiveFolder.PathName),
+                    ExcludeTrailingPathDelimiter(Path)) then RefreshTransferList(LMDShellList1);
+                if Assigned(LMDShellFolder2.ActiveFolder) and
+                  SameText(ExcludeTrailingPathDelimiter(LMDShellFolder2.ActiveFolder.PathName),
+                    ExcludeTrailingPathDelimiter(Path)) then RefreshTransferList(LMDShellList2);
+              end;
+            finally Lines.Free; end;
+            Msg.Result := 1;
+          end;
+      end;
+    except
+      on E: Exception do OutputDebugString(PChar('Suchprozess: ' + E.Message));
+    end;
+  finally FSearchRequestBusy := False; end;
 end;
 
 // Logical file sizes; do not follow junctions or symbolic links.
@@ -14659,50 +14881,11 @@ begin
 end;
 
 procedure TFreePDF64_Form.SuchenHistorylschen1Click(Sender: TObject);
-var
-  IniDat: TIniFile;
-  IniFile, Msg: String;
-  I: Integer;
 begin
-  Msg := 'Soll die Suchen nach-/Suchen in-/Textsuche-History im Suche-Fenster wirklich gelöscht werden?';
-  if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
-  begin
-    Suche_Form.SearchField.Items.Clear;
-    Suche_Form.FileField.Items.Clear;
-    Suche_Form.TextCB.Items.Clear;
-    try
-      IniFile := ExtractFilePath(Application.ExeName) + 'FreePDF64.ini';
-      IniDat := TIniFile.Create(IniFile);
-      // Speichere beim Beenden des Programmes in die 'FreePDF64.ini'
-      with IniDat do
-        // Verlauf Suche-Form schreiben.
-        IniDat.EraseSection('Search');
-      if Suche_Form.SearchField.Items.Count > 0 then
-        for I := 0 to Suche_Form.SearchField.Items.Count do
-          IniDat.WriteString('Search', 'SearchField' + IntToStr(I),
-            Suche_Form.SearchField.Items[I]);
-
-      if Suche_Form.FileField.Items.Count > 0 then
-        for I := 0 to Suche_Form.FileField.Items.Count do
-          IniDat.WriteString('Search', 'FileField' + IntToStr(I),
-            Suche_Form.FileField.Items[I]);
-
-      // Textsuche schreiben.
-      if Suche_Form.TextCB.Items.Count > 0 then
-        for I := 0 to Suche_Form.TextCB.Items.Count do
-          IniDat.WriteString('Search', 'Textsearch' + IntToStr(I),
-            Suche_Form.TextCB.Items[I]);
-
-      IniDat.WriteInteger('Search', 'Top', Suche_Form.Top);
-      IniDat.WriteInteger('Search', 'Left', Suche_Form.Left);
-      IniDat.WriteInteger('Search', 'Height', Suche_Form.Height);
-      IniDat.WriteInteger('Search', 'Width', Suche_Form.Width);
-      // Speicher wird wieder freigeben
-      IniDat.Free;
-    except
-      ShowMessage('Fehler festgestellt!');
-    end;
-  end;
+  if MessageDlgCenter('Soll die Suchen nach-/Suchen in-/Textsuche-History im Suche-Fenster wirklich gelöscht werden?',
+    mtInformation, [mbYes, mbNo]) = mrYes then
+  try ClearSearchHistory;
+  except on E: Exception do MessageDlgCenter(E.Message, mtError, [mbOK]); end;
 end;
 
 // Linke/Rechte History löschen
@@ -15063,6 +15246,7 @@ var V: TFreePDFZipList; L: TLMDShellList; D: TLMDShellFolder;
   Root, Dest, Digest, ActionName, SourceSyncStamp: string;
   SourceSide, Index, DoneCount, ConflictCount, FailedCount: Integer;
   Cancelled, Changed: Boolean; MovedItems: TArray<Boolean>;
+  ArchiveLock: THandle;
 begin
   if TransferUIActive or not (FActiveListSide in [1,2]) then Exit;
   SourceSide := FActiveListSide;
@@ -15137,13 +15321,16 @@ begin
         RememberZipSync(SourceSide, V.ArchivePath, SourceSyncStamp);
       if AMove then
       begin
-        if not Cancelled and (ConflictCount = 0) and (FailedCount = 0) and
-           (DoneCount = Paths.Count) and (ZipFileDigest(V.ArchivePath) = Digest) then
-        begin
-          RewriteZipEntries(Paths, '', '');
-          V.ReloadAfterTransfer;
-        end
-        else MessageDlg('Quelldateien bleiben im ZIP erhalten.', mtInformation, [mbOK], 0);
+        ArchiveLock := LockArchiveMutation;
+        try
+          if not Cancelled and (ConflictCount = 0) and (FailedCount = 0) and
+             (DoneCount = Paths.Count) and (ZipFileDigest(V.ArchivePath) = Digest) then
+          begin
+            RewriteZipEntries(Paths, '', '');
+            V.ReloadAfterTransfer;
+          end
+          else MessageDlg('Quelldateien bleiben im ZIP erhalten.', mtInformation, [mbOK], 0);
+        finally UnlockArchiveMutation(ArchiveLock); end;
       end
       else if DoneCount > 0 then
         V.ClearTransferredSelection(Paths, MovedItems);
@@ -16228,7 +16415,8 @@ end;
 // Ein-/Ausklappzustand bleibt unverändert.
 procedure TFreePDF64_Form.ShowBottomPreview;
 begin
-  FSearchTextPreviewActive := False;
+  FSearchPreviewWindow := 0;
+  FSearchPreviewPID := 0;
   if not FBottomPreviewActive then
   begin
     FBottomPreviewHeight := PDFPanel.Height;
@@ -18965,33 +19153,6 @@ begin
       if not FreePDF64_Notify.Ziel_FestCB.Checked then
         FreePDF64_Notify.ZielEdit.Text := IncludeTrailingBackslash(B_Z);
 
-      // Suche-SearchField lesen
-      for I := 0 to 254 do
-      begin
-        iec[I] := ReadString('Search', 'SearchField' + IntToStr(I), s);
-        if iec[I] = '' then
-          Break;
-        Suche_Form.SearchField.Items.Insert(I, iec[I]);
-      end;
-
-      // Suche-FileField lesen
-      for I := 0 to 254 do
-      begin
-        iec[I] := ReadString('Search', 'FileField' + IntToStr(I), s);
-        if iec[I] = '' then
-          Break;
-        Suche_Form.FileField.Items.Insert(I, iec[I]);
-      end;
-
-      // Suche-Textsuche lesen
-      for I := 0 to 254 do
-      begin
-        iec[I] := ReadString('Search', 'Textsearch' + IntToStr(I), s);
-        if iec[I] = '' then
-          Break;
-        Suche_Form.TextCB.Items.Insert(I, iec[I]);
-      end;
-
       // Zusatz lesen
       Zusatz_Form.ZusatzCB.Items.Clear;
       for ie1 := 0 to 19 do
@@ -20765,17 +20926,14 @@ begin
      (not (Key in [VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT]) or
       FBottomPreviewActive or (not FBottomCollapsed and (PDFPanel.Height > PDFPanelH)) or Assigned(FTextPreviewSource) or
       Assigned(FInfoPreviewSource) or (FInfoPreviewName <> '') or
-      (Assigned(Suche_Form) and
-       (Suche_Form.PreviewSuspended or IsIconic(Suche_Form.Handle)))) then
+      SearchPreviewWindowValid) then
   begin
     MemoBtn.Click;
   end;
 
   if (Key = VK_ESCAPE) then
   begin
-    if Assigned(Suche_Form) and
-       (Suche_Form.PreviewSuspended or IsIconic(Suche_Form.Handle)) then
-      Suche_Form.RestoreAfterPreview;
+    if SearchPreviewWindowValid then RestoreSearchPreviewWindow;
     Exit;
   end;
 
@@ -21980,13 +22138,9 @@ var
   InfoName: string;
   I, ZipSide: Integer;
   Item: TListItem;
-  MemoHadFocus, SearchPreview, RestoreSearch: Boolean;
+  MemoHadFocus, RestoreSearch: Boolean;
 begin
-  SearchPreview := FSearchTextPreviewActive;
-  RestoreSearch := Assigned(Suche_Form) and
-    (Suche_Form.PreviewSuspended or IsIconic(Suche_Form.Handle) or
-     (SearchPreview and Suche_Form.Visible));
-  FSearchTextPreviewActive := False;
+  RestoreSearch := SearchPreviewWindowValid;
   MemoHadFocus := Memo1.Focused or MemoSearchOwnsFocus;
   MemoPreviewClear;
   MemoSearchClear(False);
@@ -22091,8 +22245,7 @@ begin
 
   // Erst wenn die Vorschau vollständig geschlossen und das Hauptfenster
   // wieder eingerichtet ist, das fertige Suchfenster in den Vordergrund holen.
-  if RestoreSearch and Assigned(Suche_Form) then
-    Suche_Form.RestoreAfterPreview;
+  if RestoreSearch then RestoreSearchPreviewWindow;
 end;
 
 procedure TFreePDF64_Form.Memo1KeyDown(Sender: TObject; var Key: Word;

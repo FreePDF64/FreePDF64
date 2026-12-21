@@ -329,7 +329,9 @@ begin
     'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 +
     'F3 / Umschalt+F3|Nächste bzw. vorherige Fundstelle.' + #10 +
     '@Suchfenster' + #10 +
-    'Strg+F / Alt+F7|Suchfenster öffnen (Strg+F außerhalb des Memo-Felds).' + #10 +
+    'Strg+F / Alt+F7|Suchfenster in einem separaten Prozess öffnen (Strg+F außerhalb des Memo-Felds).' + #10 +
+    'Vorteile: Auch bei umfangreichen Suchvorgängen kann im Dateimanager uneingeschränkt weitergearbeitet werden. Mehrere Suchfenster können gleichzeitig mit unterschiedlichen Suchaufträgen laufen.' + #10 +
+    'Jedes Suchfenster ist unabhängig über Alt+Tab erreichbar und bleibt auch beim Beenden des Hauptprogramms geöffnet. F3 (Textvorschau), F9 (Datei-Informationen) und F10 (Gehe zu) benötigen ein geöffnetes Hauptprogramm.' + #10 +
     'Bei der Inhaltssuche mit aktivierter Option inkl. PDF werden PDF-Dateien direkt mit PDFium durchsucht (auch in ZIP-Archiven). Reine Bildscans ohne Textebene benötigen weiterhin OCR.' + #10 +
     'Zwischentreffer werden während der Suche gebündelt dargestellt; bei großen Ergebnismengen erscheint ein Wartehinweis zur Aufbereitung.' + #10 +
     '@Schnellsuche in der Dateiliste' + #10 +

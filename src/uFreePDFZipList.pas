@@ -103,6 +103,7 @@ type
     procedure ActivateItem;
     procedure NavigateUp;
     procedure NavigateRoot;
+    function GoToSearchEntry(const Entry: string; IsDir: Boolean): Boolean;
     procedure SelectArchiveItems;
     procedure ClearTransferredSelection(Paths: TStrings; const Completed: TArray<Boolean>);
     procedure KeepSingleSelection;
@@ -989,6 +990,43 @@ begin
   InvalidateSortHeader(List);
   if ANotify then NotifyPathChanged;
 end;
+function TFreePDFZipList.GoToSearchEntry(const Entry: string; IsDir: Boolean): Boolean;
+var N, Parent, Child: string; I, J: Integer; E: TEntry; Found: Boolean; R: TRect;
+begin
+  Result := False;
+  N := StringReplace(Entry, '\', '/', [rfReplaceAll]);
+  while (N <> '') and (N[Length(N)] = '/') do Delete(N, Length(N), 1);
+  if N = '' then Exit;
+  Found := False;
+  for E in ArchiveEntries do
+    if SameText(E.Name, N) or (IsDir and SameText(Copy(E.Name,1,Length(N)+1), N+'/')) then
+    begin Found := True; Break; end;
+  if not Found then Exit;
+  J := LastDelimiter('/', N);
+  Parent := Copy(N, 1, J);
+  Child := Copy(N, J+1, MaxInt);
+  CurrentPath := Parent;
+  FMarkedEntries.Clear;
+  Rebuild('');
+  for I := 0 to Entries.Count-1 do
+    if not Entries[I].IsParent and SameText(Entries[I].Name, Child) and
+       (Entries[I].Folder = IsDir) then
+    begin
+      ListView_SetItemState(List.Handle, -1, 0, LVIS_SELECTED or LVIS_FOCUSED);
+      ListView_SetItemState(List.Handle, I, LVIS_SELECTED or LVIS_FOCUSED,
+        LVIS_SELECTED or LVIS_FOCUSED);
+      List.Items[I].MakeVisible(False);
+      R := Default(TRect); R.Left := LVIR_BOUNDS;
+      if SendMessage(List.Handle, LVM_GETITEMRECT, I, LPARAM(@R)) <> 0 then
+        SendMessage(List.Handle, LVM_SCROLL, 0,
+          (I - Integer(SendMessage(List.Handle, LVM_GETCOUNTPERPAGE, 0, 0)) div 2 - ListView_GetTopIndex(List.Handle)) *
+          (R.Bottom-R.Top));
+      List.Invalidate;
+      Result := True;
+      Break;
+    end;
+end;
+
 procedure TFreePDFZipList.NavigateRoot;
 var N: string; P: Integer;
 begin
