@@ -688,6 +688,7 @@ type
       FFavoritePopup, FFavoriteFooter, FFavoriteSeparator: array[1..2] of TPanel;
       FFavoriteAdd: array[1..2] of TSpeedButton;
       FFavoriteAcceptedEnter: Boolean;
+      FFavoriteCtrlClickSide, FFavoriteCtrlClickIndex: Integer;
       FDriveBars: array[1..2] of TScrollBox;
       FFolderTabPanel: array[1..2] of TPanel;
       FFolderTabsMultiLine: Boolean;
@@ -1120,6 +1121,7 @@ type
       procedure LayoutFavorites(Side: Integer);
       procedure ToggleFavoritePopup(Side: Integer);
       function FavoriteNavigateKey(Key: Word): Boolean;
+      procedure OpenFavoriteInNewTab(Side, Index: Integer);
       procedure ShowBottomPreview;
       procedure LayoutMemoButton;
       procedure SetMemoButtonVisible(AVisible: Boolean);
@@ -10692,6 +10694,79 @@ begin
   end;
 end;
 
+// Strg+Linksklick: das Favoritenverzeichnis in einem neuen Tab öffnen.
+procedure TFreePDF64_Form.OpenFavoriteInNewTab(Side, Index: Integer);
+var
+  Box, Paths: TListBox;
+  T: TTabControl;
+  I, Sep, N: Integer;
+  Entry, Path, Name: string;
+begin
+  if not (Side in [1, 2]) then Exit;
+  if FFolderTabBusy or TransferUIActive or
+     not Assigned(FFolderTabs[Side]) then Exit;
+  if Side = 1 then
+  begin
+    Box := FavLbL;
+    Paths := ListBoxL;
+  end
+  else
+  begin
+    Box := FavLbR;
+    Paths := ListBoxR;
+  end;
+  if (Index < 0) or (Index >= Box.Items.Count) then Exit;
+
+  // Namen statt Listenindex abgleichen: die beiden Listen sind sortiert.
+  Name := Box.Items[Index];
+  Path := '';
+  for I := 0 to Paths.Items.Count - 1 do
+  begin
+    Entry := Paths.Items[I];
+    Sep := Pos('*|*', Entry);
+    if (Sep > 0) and (Copy(Entry, 1, Sep - 1) = Name) then
+    begin
+      Path := Copy(Entry, Sep + 3, MaxInt);
+      Break;
+    end;
+  end;
+  if Path = '' then Exit;
+  HideFavoritePopup(Side);
+  if not System.SysUtils.DirectoryExists(Path) then
+  begin
+    ShowMessage('"' + Path + '" ist nicht mehr vorhanden!');
+    Exit;
+  end;
+
+  // Dieselbe Registerkartenlogik wie beim Strg-Klick auf ein Laufwerk.
+  // SwitchFolderTab sichert auch den Zustand einer geöffneten ZIP-Ansicht.
+  SyncFolderTab(Side);
+  T := FFolderTabs[Side];
+  N := T.Tabs.Count;
+  FFolderTabBusy := True;
+  try
+    FFolderTabPaths[Side].Add(Path);
+    FFolderTabNames[Side].Add('');
+    T.Tabs.Add(FitFolderTabCaption(Side, FolderTabDefaultCaption(Path)));
+    T.TabIndex := FFolderTabIndex[Side];
+  finally
+    FFolderTabBusy := False;
+  end;
+  if not SwitchFolderTab(Side, N) then
+  begin
+    FFolderTabBusy := True;
+    try
+      FFolderTabPaths[Side].Delete(N);
+      FFolderTabNames[Side].Delete(N);
+      T.Tabs.Delete(N);
+      T.TabIndex := FFolderTabIndex[Side];
+    finally
+      FFolderTabBusy := False;
+    end;
+  end;
+  NormalizeDriveSelection;
+end;
+
 procedure TFreePDF64_Form.FavLbLClick(Sender: TObject);
 var
   I, j, L: Integer;
@@ -11902,6 +11977,8 @@ end;
 procedure TFreePDF64_Form.ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
 var Side, PartialIndex: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     LeftList, RightList, TargetList: TWinControl;
+    FavBox: TListBox;
+    FavIndex: Integer;
 begin
   if HandleStartBoxMessage(Msg, Handled) then Exit;
   // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
@@ -11919,6 +11996,50 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Den Strg-Linksklick vor der nativen Listbox abfangen, damit OnClick
+  // nicht zusätzlich das Verzeichnis der bisherigen Registerkarte ändert.
+  if (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_LBUTTONDBLCLK) then
+  begin
+    FFavoriteCtrlClickSide := 0;
+    if ((Msg.wParam and MK_CONTROL) <> 0) and FormLoaded and
+       (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
+       not FFolderTabBusy then
+      for Side := 1 to 2 do
+      begin
+        if not FavoritePopupVisible(Side) then Continue;
+        if Side = 1 then FavBox := FavLbL else FavBox := FavLbR;
+        if not FavBox.HandleAllocated or (Msg.hwnd <> FavBox.Handle) then
+          Continue;
+        P := FavBox.ScreenToClient(Msg.pt);
+        FavIndex := FavBox.ItemAtPos(P, True);
+        if FavIndex < 0 then Continue;
+        FFavoriteCtrlClickSide := Side;
+        FFavoriteCtrlClickIndex := FavIndex;
+        Handled := True;
+        Exit;
+      end;
+  end
+  else if (Msg.message = WM_LBUTTONUP) and
+          (FFavoriteCtrlClickSide in [1, 2]) then
+  begin
+    Side := FFavoriteCtrlClickSide;
+    FFavoriteCtrlClickSide := 0;
+    Handled := True;
+    // Nur bestätigen, wenn die Maustaste über demselben Eintrag losgelassen
+    // wird. Ein zwischenzeitlich geschlossenes Popup bleibt geschlossen.
+    if FormLoaded and (Screen.ActiveForm = Self) and
+       (Application.ModalLevel = 0) and FavoritePopupVisible(Side) then
+    begin
+      if Side = 1 then FavBox := FavLbL else FavBox := FavLbR;
+      if FavBox.HandleAllocated and (Msg.hwnd = FavBox.Handle) then
+      begin
+        P := FavBox.ScreenToClient(Msg.pt);
+        if FavBox.ItemAtPos(P, True) = FFavoriteCtrlClickIndex then
+          OpenFavoriteInNewTab(Side, FFavoriteCtrlClickIndex);
+      end;
+    end;
+    Exit;
+  end;
   // Nach der Bestätigung darf gehaltenes Enter nicht die Dateiliste öffnen.
   if Msg.wParam = VK_RETURN then
   begin

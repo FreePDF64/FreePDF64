@@ -262,6 +262,7 @@ begin
     'Esc|Geöffnete Favoritenliste schließen und zum Dateifenster zurückkehren.' + #10 +
     'Pfeil hoch/runter, Pos1, Ende|In der geöffneten Favoritenliste blättern und den Eintrag auswählen.' + #10 +
     'Eingabetaste oder Klick|Zum ausgewählten Favoritenverzeichnis wechseln.' + #10 +
+    'Strg+Linksklick|Favoritenverzeichnis in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten.' + #10 +
     'Hinzufügen zu Favoriten|Das aktuelle Verzeichnis über den Eintrag am unteren Listenende speichern, auch bei leerer Liste.' + #10 +
     'Rechtsklick|Markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
     'Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
