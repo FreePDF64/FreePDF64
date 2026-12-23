@@ -256,6 +256,10 @@ begin
     'Umschalt+Klick|Einen Bereich markieren.' + #10 +
     'Umschalt+Pfeil hoch/runter|Ausgangseintrag bei jedem neuen Tastendruck umschalten. Beim Halten der Pfeiltaste bleibt der Markier- oder Entmarkiermodus erhalten.' + #10 +
     'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
+    '@Verzeichnisgrößen' + #10 +
+    'Leertaste|Größe des ausgewählten Verzeichnisses einschließlich aller Unterverzeichnisse ermitteln.' + #10 +
+    'Umschalt+Leertaste|Größen aller angezeigten Verzeichnisse im aktiven Dateifenster ermitteln (alternativ im Menü Dateien). Bei laufender Dateisystemberechnung erneut drücken, um abzubrechen.' + #10 +
+    'Die Summe wird bytegenau berechnet und wie bei Dateien in Byte, KB, MB, GB oder TB angezeigt (größere Einheiten mit zwei Nachkommastellen). Im Dateisystem läuft die Berechnung im Hintergrund, … steht für eine laufende Ermittlung. Versteckte Dateien in Unterordnern werden mitgezählt. ≥ kennzeichnet eine unvollständige Summe; – bedeutet nicht ermittelbar oder übersprungen (z. B. Verzeichnisverknüpfungen). Cloud-Dateien werden anhand ihrer Metadaten gezählt, ohne Dateiinhalte zu laden. Die Statuszeile addiert die ermittelten Verzeichnisgrößen zur Dateisumme. ≥ zeigt an, dass noch Verzeichnisse fehlen oder unvollständig ermittelt wurden. In geöffneten ZIP-, TAR- und unterstützten GZIP-Archiven zeigen beide Tastenkombinationen die unkomprimierten Verzeichnisgrößen aus dem bereits eingelesenen Archivindex an, ohne zusätzlich zu entpacken.' + #10 +
     '@Favoriten' + #10 +
     'Lesezeichen-Symbol|Favoritenliste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
     'Strg+D|Favoritenliste des aktiven Dateifensters öffnen (wenn das Lesezeichen-Symbol verfügbar ist).' + #10 +
@@ -319,6 +323,8 @@ begin
     'Enter|Archive und Archiveinträge öffnen.' + #10 +
     'F3 / F4|Vorschau bzw. Editor. Archive selbst werden nicht als Text angezeigt.' + #10 +
     'F5 / F6|Dateien aus dem Archiv kopieren; Bewegen nur bei ZIP.' + #10 +
+    'Leertaste|Unkomprimierte Größe des ausgewählten Archivordners anzeigen.' + #10 +
+    'Umschalt+Leertaste|Größen aller Archivordner der aktuellen Ebene anzeigen. Die Statuszeile berücksichtigt die ermittelten Größen.' + #10 +
     'Strg+A|Archiveinträge markieren.' + #10 +
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
     'F7|Neuen Ordner erstellen (nur ZIP).' + #10 +

@@ -1,6 +1,6 @@
 ﻿unit uFreePDFZipList;
 interface
-uses System.SysUtils, System.Classes, System.Zip, System.Generics.Collections,
+uses System.SysUtils, System.Classes, System.Types, System.Zip, System.Generics.Collections,
   System.Generics.Defaults, System.Math, System.ZLib, System.IOUtils, System.DateUtils, Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.ComCtrls,
   Vcl.Dialogs, Vcl.ExtCtrls, Vcl.ImgList, Winapi.Windows, Winapi.Shlwapi, Winapi.ShellAPI, Winapi.CommCtrl, Winapi.Messages;
 type
@@ -26,6 +26,8 @@ type
     property Count: Integer read GetCount;
     property Items[Index: Integer]: TReadArchiveEntry read GetEntry; default;
   end;
+  // Ein Maximum je Anzeigeeinheit, nicht nur die groesste Datei.
+  TSizeColumnValues = array[0..4] of UInt64;
   TShiftArrowMarkMode = (samIdle, samMark, samUnmark);
 
   TZipSelectionList = class(TListView)
@@ -39,6 +41,8 @@ type
   TEntry = record
     Name, Kind: string;
     Folder, IsParent: Boolean;
+    // Bei Ordnern: nur auf Anforderung anzeigen, gespeicherte Summe ist unkomprimiert.
+    SizeKnown, SizePartial: Boolean;
     Size: UInt64;
     Modified: TDateTime;
   end;
@@ -70,6 +74,14 @@ type
     FDisplayGeneration: UInt64;
     FStatusFileCount, FStatusFolderCount: Integer;
     FStatusBytes: UInt64;
+    FStatusDirectoryBytes: UInt64;
+    FStatusDirectoryKnown, FStatusDirectoryComplete: Integer;
+    FStatusFilePartial, FStatusDirectoryPartial, FDirectorySizeCacheReady: Boolean;
+    FSizeHasPartial: Boolean;
+    FSizeValues: TSizeColumnValues;
+    FSizeWidth, FSizePPI: Integer;
+    FSizeFont: HFONT;
+    FSizeWidthDirty: Boolean;
     procedure ClearDisplayRows;
     function MarkedKey(AIndex: Integer): string;
     function NativeSelectedIndex: Integer;
@@ -95,6 +107,8 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    procedure UpdateSizeColumn;
+    procedure CalculateDirectorySizes(All: Boolean);
     procedure OpenArchive(const AFileName: string);
     procedure SaveTabState(S: TStrings);
     procedure LoadTabState(S: TStrings);
@@ -123,6 +137,9 @@ type
     function IsParentItem(AIndex: Integer): Boolean;
     property ListView: TListView read List;
   end;
+procedure IncludeSizeColumnValue(var Values: TSizeColumnValues; Bytes: UInt64);
+function SizeColumnWidth(AList: TWinControl; AFont: TFont;
+  const Values: TSizeColumnValues; const AdditionalText: string = ''): Integer;
 procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
 procedure InvalidateSortHeader(AList: TWinControl);
 function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
@@ -556,7 +573,29 @@ begin
     Message.Result := 0;
     Exit;
   end;
+  // Die automatische Groessenspalte nicht manuell verstellen.
+  if (Message.Msg = WM_NOTIFY) and (Message.LParam <> 0) then
+    if ((PNMHdr(Message.LParam)^.code = HDN_BEGINTRACKA) or
+        (PNMHdr(Message.LParam)^.code = HDN_BEGINTRACKW) or
+        (PNMHdr(Message.LParam)^.code = HDN_DIVIDERDBLCLICKA) or
+        (PNMHdr(Message.LParam)^.code = HDN_DIVIDERDBLCLICKW)) and
+       (PNMHdr(Message.LParam)^.hwndFrom = ListView_GetHeader(Handle)) and
+       (PInteger(NativeUInt(Message.LParam) + SizeOf(TNMHdr))^ = 1) then
+    begin
+      Message.Result := 1;
+      Exit;
+    end;
   inherited WndProc(Message);
+  if Owner is TFreePDFZipList then
+  begin
+    if (Message.Msg = WM_SETFONT) or (Message.Msg = $02E3) then
+    begin
+      TFreePDFZipList(Owner).FSizeWidthDirty := True;
+      if HandleAllocated then PostMessage(Handle, WM_APP + 301, 0, 0);
+    end
+    else if Message.Msg = WM_APP + 301 then
+      TFreePDFZipList(Owner).UpdateSizeColumn;
+  end;
   if Owner is TFreePDFZipList then
     DrawSortHeader(Self, TFreePDFZipList(Owner).SortIndex,
       TFreePDFZipList(Owner).Ascending, Message);
@@ -575,6 +614,96 @@ begin
   else
     Result := FormatFloat('0.00', Bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0)) + ' TB';
 end;
+procedure IncludeSizeColumnValue(var Values: TSizeColumnValues; Bytes: UInt64);
+var UnitIndex: Integer;
+begin
+  if Bytes < 1024 then UnitIndex := 0
+  else if Bytes < UInt64(1024)*1024 then UnitIndex := 1
+  else if Bytes < UInt64(1024)*1024*1024 then UnitIndex := 2
+  else if Bytes < UInt64(1024)*1024*1024*1024 then UnitIndex := 3
+  else UnitIndex := 4;
+  if Bytes > Values[UnitIndex] then Values[UnitIndex] := Bytes;
+end;
+
+function SizeColumnWidth(AList: TWinControl; AFont: TFont;
+  const Values: TSizeColumnValues; const AdditionalText: string): Integer;
+var C: TCanvas; I, J, W, DigitWidth, PPI: Integer;
+  S: string; Digit, WidestDigit: Char;
+  Header: HWND; HeaderFont: HFONT; DC: HDC; OldFont: HGDIOBJ;
+  Extent: TSize;
+begin
+  PPI := AList.CurrentPPI;
+  C := TCanvas.Create;
+  DC := GetDC(AList.Handle);
+  try
+    C.Handle := DC;
+    C.Font.Assign(AFont);
+    // Die Ziffer mit der groessten Breite als Obergrenze verwenden.
+    // So passt auch bei proportionalen Ziffern jeder kleinere Wert
+    // derselben Einheit, selbst wenn er mehr breite Ziffern besitzt.
+    DigitWidth := -1; WidestDigit := '0';
+    for Digit := '0' to '9' do
+    begin
+      W := C.TextWidth(string(Digit));
+      if W > DigitWidth then
+      begin DigitWidth := W; WidestDigit := Digit; end;
+    end;
+    Result := C.TextWidth(AdditionalText);
+    for I := Low(Values) to High(Values) do
+    begin
+      if (I <> 0) and (Values[I] = 0) then Continue;
+      S := ZipSizeText(Values[I]);
+      for J := 1 to Length(S) do
+        if CharInSet(S[J], ['0'..'9']) then S[J] := WidestDigit;
+      Result := Max(Result, C.TextWidth(S));
+    end;
+    Inc(Result, MulDiv(14, PPI, 96));
+    W := C.TextWidth('Größe');
+    // Header kann eine andere Schrift als die Liste verwenden.
+    Header := ListView_GetHeader(AList.Handle);
+    if Header <> 0 then
+    begin
+      HeaderFont := HFONT(SendMessage(Header, WM_GETFONT, 0, 0));
+      if HeaderFont <> 0 then
+      begin
+        OldFont := SelectObject(DC, HeaderFont);
+        try
+          if GetTextExtentPoint32(DC, PChar('Größe'), Length('Größe'), Extent) then
+            W := Extent.cx;
+        finally
+          SelectObject(DC, OldFont);
+        end;
+      end;
+    end;
+    // Platz fuer Beschriftung, Rahmen und Sortierpfeil.
+    Result := Max(Result, W + MulDiv(28, PPI, 96));
+  finally
+    C.Handle := 0;
+    C.Free;
+    ReleaseDC(AList.Handle, DC);
+  end;
+end;
+
+procedure TFreePDFZipList.UpdateSizeColumn;
+var W: Integer; Extra: string;
+begin
+  if not Assigned(List) or not List.HandleAllocated or
+     (List.Columns.Count < 2) or (csDestroying in ComponentState) then Exit;
+  if FSizeWidthDirty or (FSizeWidth = 0) or (FSizePPI <> List.CurrentPPI) or
+     (FSizeFont <> List.Font.Handle) then
+  begin
+    Extra := '';
+    if FSizeHasPartial then Extra := '≥ ' + ZipSizeText(High(UInt64));
+    FSizeWidth := SizeColumnWidth(List, List.Font, FSizeValues, Extra);
+    FSizePPI := List.CurrentPPI;
+    FSizeFont := List.Font.Handle;
+    FSizeWidthDirty := False;
+  end;
+  W := SendMessage(List.Handle, LVM_GETCOLUMNWIDTH, 1, 0);
+  if W <> FSizeWidth then
+    List.Columns[1].Width := FSizeWidth;
+end;
+
 constructor TFreePDFZipList.Create(AOwner: TComponent);
 var S: string; C: TListColumn;
 begin
@@ -867,7 +996,11 @@ begin
     Generation := FDisplayGeneration;
     D := Default(TZipDisplayRow);
     D.ItemIndex := I;
-    if not E.Folder then D.SizeText := ZipSizeText(E.Size);
+    if not E.Folder or E.SizeKnown then
+    begin
+      D.SizeText := ZipSizeText(E.Size);
+      if E.SizePartial then D.SizeText := '≥ ' + D.SizeText;
+    end;
     if E.Modified <> 0 then D.DateText := FormatDateTime('dd.mm.yyyy hh:nn:ss', E.Modified);
     D.IconIndex := IconFor(E);
     D.Valid := True;
@@ -919,6 +1052,91 @@ begin
   List.Invalidate;
   InvalidateSortHeader(List);
 end;
+procedure AddArchiveSize(var Total: UInt64; Bytes: UInt64; var Partial: Boolean);
+begin
+  if Bytes > High(UInt64) - Total then
+  begin Total := High(UInt64); Partial := True; end
+  else Total := Total + Bytes;
+end;
+
+procedure TFreePDFZipList.CalculateDirectorySizes(All: Boolean);
+var Targets: TDictionary<string, Integer>; Totals: TArray<UInt64>;
+    Partials: TArray<Boolean>; A, E: TEntry; Child: string;
+    I, P, FocusIndex, PrefixLength, FirstIndex, LastIndex: Integer; Pair: TPair<string, Integer>;
+    Changed: Boolean;
+begin
+  FocusIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  if FocusIndex < 0 then FocusIndex := NativeSelectedIndex;
+  if not All then
+  begin
+    if (FocusIndex < 0) or (FocusIndex >= Entries.Count) then Exit;
+    E := Entries[FocusIndex];
+    if not E.Folder or E.IsParent or E.SizeKnown then Exit;
+  end;
+  if (FStatusFolderCount = 0) or (All and (FStatusDirectoryKnown = FStatusFolderCount)) then Exit;
+  if not FDirectorySizeCacheReady then
+  begin
+    // Ein einziger Durchlauf ueber den RAM-Index des Archivs. Kein Entpacken,
+    // kein erneutes Oeffnen, keine rekursive Suche je Unterverzeichnis.
+    Targets := TDictionary<string, Integer>.Create;
+    try
+      SetLength(Totals, Entries.Count);
+      SetLength(Partials, Entries.Count);
+      for I := 0 to Entries.Count - 1 do
+      begin
+        E := Entries[I];
+        if E.Folder and not E.IsParent then Targets.AddOrSetValue(E.Name, I);
+      end;
+      PrefixLength := Length(CurrentPath);
+      for A in ArchiveEntries do
+      begin
+        if A.Folder or (Copy(A.Name, 1, PrefixLength) <> CurrentPath) then Continue;
+        P := Pos('/', A.Name, PrefixLength + 1);
+        if P <= PrefixLength + 1 then Continue; // Datei direkt im aktuellen Ordner.
+        Child := Copy(A.Name, PrefixLength + 1, P - PrefixLength - 1);
+        if Targets.TryGetValue(Child, I) then
+          AddArchiveSize(Totals[I], A.Size, Partials[I]);
+      end;
+      for Pair in Targets do
+      begin
+        I := Pair.Value;
+        E := Entries[I];
+        E.Size := Totals[I];
+        E.SizePartial := Partials[I];
+        Entries[I] := E;
+      end;
+      FDirectorySizeCacheReady := True;
+    finally
+      Targets.Free;
+    end;
+  end;
+  Changed := False;
+  if All then
+  begin FirstIndex := 0; LastIndex := Entries.Count - 1; end
+  else
+  begin FirstIndex := FocusIndex; LastIndex := FocusIndex; end;
+  for I := FirstIndex to LastIndex do
+  begin
+    E := Entries[I];
+    if not E.Folder or E.IsParent or E.SizeKnown then Continue;
+    E.SizeKnown := True;
+    Entries[I] := E;
+    Changed := True;
+    Inc(FStatusDirectoryKnown);
+    if not E.SizePartial then Inc(FStatusDirectoryComplete)
+    else FStatusDirectoryPartial := True;
+    AddArchiveSize(FStatusDirectoryBytes, E.Size, FStatusDirectoryPartial);
+    IncludeSizeColumnValue(FSizeValues, E.Size);
+    FSizeHasPartial := FSizeHasPartial or E.SizePartial;
+  end;
+  if not Changed then Exit;
+  ClearDisplayRows;
+  FSizeWidthDirty := True;
+  UpdateSizeColumn;
+  List.Invalidate;
+  NotifyPathChanged;
+end;
+
 procedure TFreePDFZipList.Rebuild(const FocusName: string; ANotify: Boolean);
 var A,E: TEntry; N, K: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
   ValidMarks: TDictionary<string, Byte>;
@@ -938,6 +1156,14 @@ begin
     FStatusFileCount := 0;
     FStatusFolderCount := 0;
     FStatusBytes := 0;
+    FStatusDirectoryBytes := 0;
+    FStatusDirectoryKnown := 0;
+    FStatusDirectoryComplete := 0;
+    FStatusFilePartial := False;
+    FStatusDirectoryPartial := False;
+    FDirectorySizeCacheReady := False;
+    FSizeHasPartial := False;
+    FSizeValues := Default(TSizeColumnValues);
     E := Default(TEntry);
     E.Name := '..'; E.Folder := True; E.IsParent := True;
     E.Kind := 'Ordner'; Entries.Add(E);
@@ -960,7 +1186,8 @@ begin
       else
       begin
         Inc(FStatusFileCount);
-        Inc(FStatusBytes, E.Size);
+        AddArchiveSize(FStatusBytes, E.Size, FStatusFilePartial);
+        IncludeSizeColumnValue(FSizeValues, E.Size);
       end;
     end;
     // Beim Neuladen eines veraenderten Archivs nur existierende rote
@@ -980,6 +1207,8 @@ begin
       finally ValidMarks.Free; end;
     end;
     SortEntries; List.Items.Count := Entries.Count;
+    FSizeWidthDirty := True;
+    UpdateSizeColumn;
     if Entries.Count > 0 then
     begin
       P := 0;
@@ -1274,31 +1503,62 @@ begin
       StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
 end;
 function TFreePDFZipList.StatusText: string;
-var I, SF, SD, NativeIndex: Integer; SB: UInt64; E: TEntry;
+var I, SF, SD, NativeIndex: Integer; SB, Total: UInt64; E: TEntry;
+    Partial, MarkPartial: Boolean; Prefix: string;
+  procedure AddSelected(const A: TEntry);
+  begin
+    if A.IsParent then Exit;
+    if A.Folder then
+    begin
+      Inc(SD);
+      if not A.SizeKnown then
+      begin MarkPartial := True; Exit; end;
+      MarkPartial := MarkPartial or A.SizePartial;
+    end
+    else Inc(SF);
+    AddArchiveSize(SB, A.Size, MarkPartial);
+  end;
 begin
-  SF := 0; SD := 0; SB := 0;
-  // Die Verzeichnissumme stammt aus Rebuild. Bei Einzelauswahl nur
-  // den aktuellen Eintrag abfragen statt die ganze Liste zu durchlaufen.
+  SF := 0; SD := 0; SB := 0; MarkPartial := False;
+  // Die Verzeichnissumme stammt aus dem RAM-Index. Bei Einzelauswahl
+  // nur den aktuellen Eintrag abfragen statt die ganze Liste zu durchlaufen.
   if FMarkedEntries.Count = 0 then
   begin
     NativeIndex := NativeSelectedIndex;
     if (NativeIndex >= 0) and (NativeIndex < Entries.Count) then
-    begin
-      E := Entries[NativeIndex];
-      if not E.IsParent then
-        if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
-    end;
+      AddSelected(Entries[NativeIndex]);
   end
   else
     for I := 0 to Entries.Count - 1 do
     begin
       E := Entries[I];
-      if not E.IsParent and IsTransferSelected(I, -1) then
-        if E.Folder then Inc(SD) else begin Inc(SF); Inc(SB, E.Size); end;
+      if not E.IsParent and IsTransferSelected(I, -1) then AddSelected(E);
     end;
-  Result := Format('Datei(en)/Verzeichnis(se): %d/%d - %d Datei(en) in %s',
-    [FStatusFileCount, FStatusFolderCount, FStatusFileCount, ZipSizeText(FStatusBytes)]);
-  if SF + SD > 0 then Result := Result + Format(' | Markiert: %d/%d - %s', [SF,SD,ZipSizeText(SB)]);
+  Total := FStatusBytes;
+  Partial := FStatusFilePartial;
+  Result := Format('Datei(en)/Verzeichnis(se): %d/%d - ',
+    [FStatusFileCount, FStatusFolderCount]);
+  if FStatusDirectoryKnown > 0 then
+  begin
+    Partial := Partial or FStatusDirectoryPartial or
+      (FStatusDirectoryComplete < FStatusFolderCount);
+    AddArchiveSize(Total, FStatusDirectoryBytes, Partial);
+    Prefix := '';
+    if Partial then Prefix := '≥ ';
+    Result := Result + 'Gesamt: ' + Prefix + ZipSizeText(Total);
+  end
+  else
+  begin
+    Prefix := '';
+    if Partial then Prefix := '≥ ';
+    Result := Result + Format('%d Datei(en) in %s%s', [FStatusFileCount, Prefix, ZipSizeText(Total)]);
+  end;
+  if SF + SD > 0 then
+  begin
+    Prefix := '';
+    if MarkPartial then Prefix := '≥ ';
+    Result := Result + Format(' | Markiert: %d/%d - %s%s', [SF,SD,Prefix,ZipSizeText(SB)]);
+  end;
 end;
 
 procedure TFreePDFZipList.SelectedTransferPaths(Paths: TStrings);
@@ -1429,6 +1689,10 @@ begin
   if ArrowStep and (FocusIndex < 0) then FocusIndex := NativeSelectedIndex;
   if (Key = Ord('A')) and (Shift * [ssShift, ssCtrl, ssAlt] = [ssCtrl]) then
   begin Key := 0; SelectArchiveItems; end
+  else if (Key = VK_SPACE) and (Shift = []) then
+  begin Key := 0; CalculateDirectorySizes(False); end
+  else if (Key = VK_SPACE) and (Shift = [ssShift]) then
+  begin Key := 0; CalculateDirectorySizes(True); end
   else if (Key = VK_INSERT) and (Shift = []) then
   begin Key := 0; ToggleMarkedEntry(FocusIndex); end
   else if (Key = VK_ESCAPE) and (FMarkedEntries.Count > 0) then
@@ -1471,13 +1735,21 @@ begin
   ClearDisplayRows;
   Entries.Sort(TComparer<TEntry>.Construct(
     function(const A,B: TEntry): Integer
+    var ASize, BSize: UInt64;
     begin
       if A.IsParent <> B.IsParent then
       begin if A.IsParent then Result := -1 else Result := 1; Exit; end;
       if A.Folder <> B.Folder then begin if A.Folder then Result := -1 else Result := 1; Exit; end;
       Result := 0;
       case SortIndex of
-        1: if A.Size < B.Size then Result := -1 else if A.Size > B.Size then Result := 1;
+        1: begin
+          ASize := A.Size; BSize := B.Size;
+          // Intern vorbereitete, aber noch nicht angezeigte Ordnergroessen
+          // duerfen die bisherige Sortierung nicht beeinflussen.
+          if A.Folder and not A.SizeKnown then ASize := 0;
+          if B.Folder and not B.SizeKnown then BSize := 0;
+          if ASize < BSize then Result := -1 else if ASize > BSize then Result := 1;
+        end;
         2: Result := CompareText(A.Kind,B.Kind);
         3: if A.Modified < B.Modified then Result := -1 else if A.Modified > B.Modified then Result := 1;
       end;

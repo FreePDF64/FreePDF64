@@ -79,6 +79,7 @@ uses
   LMDShCombo,
   LMDShDriveListBox,
   Vcl.Menus, LMDShListDlg, uFreePDFZipList, uFreePDFOneDrive,
+  uFreePDFDirectorySizes,
   LMDShConsts,
   ShellAPI,
   FileCtrl,
@@ -156,7 +157,8 @@ type
   IFolderStatusJob = interface
     procedure Execute;
     function TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
-      out Success: Boolean): Boolean;
+      out Success: Boolean; out SizeValues: TSizeColumnValues;
+      out DirectoryNames: TArray<string>): Boolean;
   end;
 
   IDriveLabelJob = interface
@@ -759,6 +761,11 @@ type
       FParentNavigationList: TLMDShellList;
       FParentColumnWidths: array[1..4] of Integer;
       FStableWidths: array[1..2, 0..4] of Integer;
+      FSizeColumnValues: array[1..2] of TSizeColumnValues;
+      FSizeColumnDirty: array[1..2] of Boolean;
+      FSizeColumnPPI, FSizeColumnWidth: array[1..2] of Integer;
+      FSizeColumnFont: array[1..2] of HFONT;
+      FSizeColumnPath: array[1..2] of string;
       FHeaderTracking: array[1..2] of Boolean;
       FListSubclassHandle1, FListSubclassHandle2: HWND;
       FFitColumns: Boolean;
@@ -795,6 +802,12 @@ type
       FStatusJobHidden, FStatusJobSystem, FStatusJobPending: array[1..2] of Boolean;
       FStatusRevision, FStatusJobRevision: array[1..2] of UInt64;
       FStatusJobTimer: TTimer;
+      FStatusBaseValid: array[1..2] of Boolean;
+      FStatusBasePath: array[1..2] of string;
+      FStatusBaseFileCount, FStatusBaseDirCount: array[1..2] of Integer;
+      FStatusBaseBytes: array[1..2] of UInt64;
+      FStatusBaseDirectoryNames: array[1..2] of TArray<string>;
+      FStatusBaseHidden, FStatusBaseSystem: array[1..2] of Boolean;
       FOneDriveRoots: TStringList;
       FOneDriveTimer: TTimer;
       FOneDrivePath: array[1..2] of string;
@@ -821,6 +834,11 @@ type
       FFolderOrder1, FFolderOrder2: TArray<string>;
       FFolderOrderPath1, FFolderOrderPath2: string;
       FDirectorySizes: TDictionary<string, string>;
+      FDirectorySizeValues: array[1..2] of TDictionary<string, TDirectorySizeUpdate>;
+      FDirectorySizesMenu: TMenuItem;
+      FDirectorySizeJobs: array[1..2] of IDirectorySizeJob;
+      FDirectorySizeTimer: TTimer;
+      FDirectorySizeWidthMayShrink: array[1..2] of Boolean;
       FFormattedSizes: TDictionary<Int64, string>;
       FNavigationAttrs: array[1..2] of TDictionary<string, DWORD>;
       FNavigationAttrPath: array[1..2] of string;
@@ -1017,8 +1035,11 @@ type
       procedure TrackReturnFolder(Side: Integer; AFolder: TLMDShellFolder);
       procedure RestoreReturnFolder(Side: Integer);
       procedure ColumnQuietTimerTick(Sender: TObject);
+      procedure SetSizeColumnValues(Side: Integer; const Path: string;
+        const Values: TSizeColumnValues);
+      procedure UpdateSizeColumn(AList: TLMDShellList; Side: Integer);
       procedure ResetDirectorySizes(AList: TLMDShellList; AFolder: TLMDShellFolder;
-        var APath: string; var AGeneration: UInt64);
+        var APath: string; var AGeneration: UInt64; Force: Boolean = False);
       procedure CaptureFolderOrder(AList: TLMDShellList; AFolder: TLMDShellFolder;
         var Msg: TMessage; var AOrder: TArray<string>; var APath: string);
       procedure DeleteTreeRedrawTimerTick(Sender: TObject);
@@ -1062,6 +1083,14 @@ type
         Build: Boolean; out Attr: DWORD): Boolean;
       function DirectorySizeKey(AList: TLMDShellList; const Caption: string): string;
       procedure RequestDirectorySize(AList: TLMDShellList; var Key: Word);
+      procedure RequestAllDirectorySizes(AList: TLMDShellList);
+      procedure DirectorySizesMenuClick(Sender: TObject);
+      procedure StartDirectorySizeJob(Side: Integer; const Tasks: TArray<TDirectorySizeTask>);
+      procedure CancelDirectorySizes(Side: Integer);
+      procedure DirectorySizeTick(Sender: TObject);
+      procedure SetFolderStatusBase(Side: Integer; const Path: string;
+        FileCount, DirCount: Integer; TotalSize: Int64; const DirectoryNames: TArray<string>);
+      procedure UpdateDirectorySizeStatus(Side: Integer);
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
       function FormattedFileSize(Bytes: Int64): string;
       function MarkedForDrawing(AList: TLMDShellList; AFolder: TLMDShellFolder;
@@ -1093,7 +1122,7 @@ type
       procedure StartFolderStatus(Side: Integer);
       procedure FolderStatusTick(Sender: TObject);
       procedure WMUpdateFolderStatus(var Msg: TMessage); message WM_APP + 175;
-      procedure WMDirectorySizeReady(var Msg: TMessage); message WM_APP + 174;
+
       procedure WMStartInTray(var Msg: TMessage); message WM_START_IN_TRAY;
       procedure WMActivateFreePDFMain(var Msg: TMessage); message WM_ACTIVATE_FREEPDF_MAIN;
       procedure WMSearchCopyData(var Msg: TMessage); message WM_COPYDATA;
@@ -1141,7 +1170,6 @@ type
 
 var
   FreePDF64_Form: TFreePDF64_Form;
-  DirectorySizeClosing: Boolean; 
   // Globale Variablen
   Left, Top, Width, Height: Integer;
   AP4, AP5, AP6, Editor, Ghostscript, ViewJPEG, QPDF, STA1, STA2, Auswahl,
@@ -1354,17 +1382,14 @@ type
     FShowHidden, FShowSystem, FSuccess: Boolean;
     FDone, FFileCount, FDirCount: Integer;
     FTotalSize: Int64;
+    FSizeValues: TSizeColumnValues;
+    FDirectoryNames: TArray<string>;
   public
     constructor Create(const Path: string; ShowHidden, ShowSystem: Boolean);
     procedure Execute;
     function TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
-      out Success: Boolean): Boolean;
-  end;
-
-  TDirectorySizeResult = class
-  public
-    CacheKey: string;
-    Display: string;
+      out Success: Boolean; out SizeValues: TSizeColumnValues;
+      out DirectoryNames: TArray<string>): Boolean;
   end;
 
 function FPSetWindowSubclass(hWnd: HWND; pfnSubclass: TFPListSubclassProc;
@@ -1682,7 +1707,8 @@ begin
     if ((NM^.code = HDN_BEGINTRACKA) or (NM^.code = HDN_BEGINTRACKW) or
         (NM^.code = HDN_DIVIDERDBLCLICKA) or (NM^.code = HDN_DIVIDERDBLCLICKW)) and
        (NM^.hwndFrom = Winapi.Windows.HWND(SendMessage(hWnd, LVM_GETHEADER, 0, 0))) and
-       (PInteger(NativeUInt(lParam) + SizeOf(TNMHdr))^ = 5) then
+       ((PInteger(NativeUInt(lParam) + SizeOf(TNMHdr))^ = 5) or
+        (PInteger(NativeUInt(lParam) + SizeOf(TNMHdr))^ = 1)) then
     begin
       Result := 1;
       Exit;
@@ -1739,6 +1765,12 @@ begin
   if (uMsg = LVM_SETITEMCOUNT) or (uMsg = $289E) then
     Form.ClearOneDriveRows(Side);
   Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+  if Form.FormLoaded and not (csDestroying in Form.ComponentState) and
+     ((uMsg = WM_SETFONT) or (uMsg = $02E3)) then
+  begin
+    Form.FSizeColumnDirty[Side] := True;
+    PostMessage(Form.Handle, WM_APP + 173, Side, 0);
+  end;
   // LMD kann nach dem Setzen der Anzahl bzw. bei einer spaeten
   // Shell-Aktualisierung (auch ohne Anzahlwechsel) erneut sortieren.
   // Erst nach Rueckkehr aus LMD pruefen, nicht mitten im Cache-Aufbau.
@@ -3180,8 +3212,15 @@ begin
   end;
   EndSearchShellGuard;
   FreeAndNil(FColumnQuietTimer);
-  DirectorySizeClosing := True;
+  FreeAndNil(FDirectorySizeTimer);
+  for I := 1 to 2 do
+    if Assigned(FDirectorySizeJobs[I]) then
+    begin
+      FDirectorySizeJobs[I].Cancel;
+      FDirectorySizeJobs[I] := nil;
+    end;
   FreeAndNil(FDirectorySizes);
+  for I := 1 to 2 do FreeAndNil(FDirectorySizeValues[I]);
   FreeAndNil(FFormattedSizes);
   for I := 1 to 2 do ClearNavigationAttributes(I);
   FreeAndNil(FZipMeta[1]);
@@ -3695,39 +3734,52 @@ procedure ReadZipFolderStatus(const Path: string; out FileCount, DirCount: Integ
   out TotalSize: Int64); forward;
 
 procedure ScanFolderStatus(const Path: string; ShowHidden, ShowSystem: Boolean;
-  out FileCount, DirCount: Integer; out TotalSize: Int64);
+  out FileCount, DirCount: Integer; out TotalSize: Int64;
+  out SizeValues: TSizeColumnValues; out DirectoryNames: TArray<string>);
 var
   SR: TSearchRec;
   SearchResult: Integer;
+  Names: TList<string>;
 begin
   FileCount := 0;
   DirCount := 0;
   TotalSize := 0;
+  SizeValues := Default(TSizeColumnValues);
+  DirectoryNames := nil;
   SearchResult := FindFirst(IncludeTrailingPathDelimiter(Path) + '*', faAnyFile, SR);
   if SearchResult <> 0 then Exit;
+  Names := nil;
   try
+    Names := TList<string>.Create;
     repeat
       if (SR.Name = '.') or (SR.Name = '..') then Continue;
       if not ShowHidden and ((SR.Attr and $02) <> 0) then Continue;
       if not ShowSystem and ((SR.Attr and $04) <> 0) then Continue;
       if (SR.Attr and faDirectory) <> 0 then
-        Inc(DirCount)
+      begin
+        Inc(DirCount);
+        Names.Add(SR.Name);
+      end
       else
       begin
         Inc(FileCount);
         Inc(TotalSize, SR.Size);
+        if SR.Size >= 0 then IncludeSizeColumnValue(SizeValues, UInt64(SR.Size));
       end;
     until FindNext(SR) <> 0;
+    DirectoryNames := Names.ToArray;
   finally
+    Names.Free;
     FindClose(SR);
   end;
 end;
 
 procedure ReadFolderStatus(const Path: string; out FileCount, DirCount: Integer;
-  out TotalSize: Int64);
+  out TotalSize: Int64; out SizeValues: TSizeColumnValues;
+  out DirectoryNames: TArray<string>);
 begin
   ScanFolderStatus(Path, FreePDF64_Form.VersteckteDateienanzeigen1.Checked,
-    SystemFilesEnabled, FileCount, DirCount, TotalSize);
+    SystemFilesEnabled, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
 end;
 
 constructor TFolderStatusJob.Create(const Path: string; ShowHidden, ShowSystem: Boolean);
@@ -3742,7 +3794,8 @@ procedure TFolderStatusJob.Execute;
 begin
   try
     try
-      ScanFolderStatus(FPath, FShowHidden, FShowSystem, FFileCount, FDirCount, FTotalSize);
+      ScanFolderStatus(FPath, FShowHidden, FShowSystem, FFileCount, FDirCount, FTotalSize,
+        FSizeValues, FDirectoryNames);
       FSuccess := True;
     except
       FSuccess := False;
@@ -3753,7 +3806,8 @@ begin
 end;
 
 function TFolderStatusJob.TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
-  out Success: Boolean): Boolean;
+  out Success: Boolean; out SizeValues: TSizeColumnValues;
+  out DirectoryNames: TArray<string>): Boolean;
 begin
   Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
   if not Result then Exit;
@@ -3761,6 +3815,8 @@ begin
   DirCount := FDirCount;
   TotalSize := FTotalSize;
   Success := FSuccess;
+  SizeValues := FSizeValues;
+  DirectoryNames := FDirectoryNames;
 end;
 
 function NewFolderStatusJob(const Path: string; ShowHidden, ShowSystem: Boolean): IFolderStatusJob;
@@ -3800,11 +3856,13 @@ end;
 
 procedure SB_Left(AForce: Boolean = False);
 var Path, NewText: string; FileCount, DirCount: Integer; TotalSize: Int64;
+  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
 begin
   // Verzeichniszaehlung waehrend eines Transfers zurueckstellen.
   if TransferUIActive and not AForce then Exit;
   Inc(FreePDF64_Form.FStatusRevision[1]);
   FreePDF64_Form.FStatusJobPending[1] := False;
+  FreePDF64_Form.FStatusBaseValid[1] := False;
   if Assigned(FreePDF64_Form.FZipViews[1]) then
   begin
     NewText := FreePDF64_Form.FZipViews[1].StatusText;
@@ -3817,7 +3875,12 @@ begin
   if ZipFolder(FreePDF64_Form.LMDShellList1) then
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
   else
-    ReadFolderStatus(Path, FileCount, DirCount, TotalSize);
+  begin
+    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
+    FreePDF64_Form.SetSizeColumnValues(1, Path, SizeValues);
+    FreePDF64_Form.SetFolderStatusBase(1, Path, FileCount, DirCount, TotalSize, DirectoryNames);
+    Exit;
+  end;
   NewText := 'Datei(en)/Verzeichnis(se): ' +
     IntToStr(FileCount) + '/' + IntToStr(DirCount) + ' - ' +
     IntToStr(FileCount) + ' Datei(en) in ' + FormatByteString(TotalSize);
@@ -3827,11 +3890,13 @@ end;
 
 procedure SB_Right(AForce: Boolean = False);
 var Path, NewText: string; FileCount, DirCount: Integer; TotalSize: Int64;
+  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
 begin
   // Verzeichniszaehlung waehrend eines Transfers zurueckstellen.
   if TransferUIActive and not AForce then Exit;
   Inc(FreePDF64_Form.FStatusRevision[2]);
   FreePDF64_Form.FStatusJobPending[2] := False;
+  FreePDF64_Form.FStatusBaseValid[2] := False;
   if Assigned(FreePDF64_Form.FZipViews[2]) then
   begin
     NewText := FreePDF64_Form.FZipViews[2].StatusText;
@@ -3844,7 +3909,12 @@ begin
   if ZipFolder(FreePDF64_Form.LMDShellList2) then
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
   else
-    ReadFolderStatus(Path, FileCount, DirCount, TotalSize);
+  begin
+    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
+    FreePDF64_Form.SetSizeColumnValues(2, Path, SizeValues);
+    FreePDF64_Form.SetFolderStatusBase(2, Path, FileCount, DirCount, TotalSize, DirectoryNames);
+    Exit;
+  end;
   NewText := 'Datei(en)/Verzeichnis(se): ' +
     IntToStr(FileCount) + '/' + IntToStr(DirCount) + ' - ' +
     IntToStr(FileCount) + ' Datei(en) in ' + FormatByteString(TotalSize);
@@ -4100,7 +4170,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '21.12.2026';
+  Datum := '23.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -5253,7 +5323,18 @@ procedure TFreePDF64_Form.RefreshBtClick(Sender: TObject);
             mtWarning, [mbOK]);
       end;
     end
-    else L.RefreshData;
+    else
+    begin
+      if Sender = RefreshBt then
+      begin
+        if Side = 1 then
+          ResetDirectorySizes(L, LMDShellFolder1, FDirectorySizePath1, FDirectorySizeGeneration1, True)
+        else
+          ResetDirectorySizes(L, LMDShellFolder2, FDirectorySizePath2, FDirectorySizeGeneration2, True);
+        PostMessage(Handle, WM_APP + 173, Side, 0);
+      end;
+      L.RefreshData;
+    end;
   end;
 begin
   if not FormLoaded or TransferUIActive or FFolderTabBusy or FZipPilotActive then Exit;
@@ -11562,40 +11643,6 @@ begin
   finally FSearchRequestBusy := False; end;
 end;
 
-// Logical file sizes; do not follow junctions or symbolic links.
-procedure ScanDirectorySize(const Path: string; var Bytes: Int64;
-  var Partial: Boolean);
-var
-  SR: TSearchRec;
-  Code: Integer;
-  Base: string;
-begin
-  Base := IncludeTrailingPathDelimiter(Path);
-  Code := FindFirst(Base + '*', faAnyFile, SR);
-  if Code <> 0 then
-  begin
-    if Code <> ERROR_FILE_NOT_FOUND then Partial := True;
-    Exit;
-  end;
-  try
-    repeat
-      if (SR.Name <> '.') and (SR.Name <> '..') then
-      begin
-        if (SR.Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
-          Partial := True
-        else if (SR.Attr and faDirectory) <> 0 then
-          ScanDirectorySize(Base + SR.Name, Bytes, Partial)
-        else if SR.Size >= 0 then
-          Inc(Bytes, SR.Size);
-      end;
-      Code := FindNext(SR);
-    until Code <> 0;
-    if Code <> ERROR_NO_MORE_FILES then Partial := True;
-  finally
-    FindClose(SR);
-  end;
-end;
-
 function DirectorySizeText(Bytes: Int64): string;
 begin
   if Bytes < 1024 then
@@ -11622,7 +11669,7 @@ begin
 end;
 
 procedure TFreePDF64_Form.ResetDirectorySizes(AList: TLMDShellList;
-  AFolder: TLMDShellFolder; var APath: string; var AGeneration: UInt64);
+  AFolder: TLMDShellFolder; var APath: string; var AGeneration: UInt64; Force: Boolean);
 var
 
   NewPath, Prefix, CacheKey: string;
@@ -11632,9 +11679,25 @@ begin
   NewPath := '';
   if Assigned(AFolder.ActiveFolder) then
     NewPath := AFolder.ActiveFolder.PathName;
-  if SameText(APath, NewPath) then Exit;
+  if not Force and SameText(APath, NewPath) then Exit;
   APath := NewPath;
   Inc(AGeneration);
+  if AList = LMDShellList1 then
+  begin
+    CancelDirectorySizes(1);
+    FStatusBaseValid[1] := False;
+    FStatusBaseDirectoryNames[1] := nil;
+    if Assigned(FDirectorySizeValues[1]) then FDirectorySizeValues[1].Clear;
+    FSizeColumnDirty[1] := True;
+  end
+  else
+  begin
+    CancelDirectorySizes(2);
+    FStatusBaseValid[2] := False;
+    FStatusBaseDirectoryNames[2] := nil;
+    if Assigned(FDirectorySizeValues[2]) then FDirectorySizeValues[2].Clear;
+    FSizeColumnDirty[2] := True;
+  end;
   if not Assigned(FDirectorySizes) then Exit;
   Prefix := AList.Name + '|';
   Keys := FDirectorySizes.Keys.ToArray;
@@ -11665,68 +11728,216 @@ begin
       IncludeTrailingPathDelimiter(Folder.ActiveFolder.PathName) + Caption;
 end;
 
+// Nur einen Worker je Dateifenster starten. Weitere Einzelanfragen werden
+// in den laufenden Auftrag eingereiht. Kein Worker benutzt VCL/Shell-Objekte.
+procedure TFreePDF64_Form.StartDirectorySizeJob(Side: Integer;
+  const Tasks: TArray<TDirectorySizeTask>);
+begin
+  if Length(Tasks) = 0 then Exit;
+  if not Assigned(FDirectorySizes) then
+    FDirectorySizes := TDictionary<string, string>.Create;
+  if not Assigned(FDirectorySizeValues[Side]) then
+    FDirectorySizeValues[Side] := TDictionary<string, TDirectorySizeUpdate>.Create;
+  if not Assigned(FDirectorySizeTimer) then
+  begin
+    FDirectorySizeTimer := TTimer.Create(Self);
+    FDirectorySizeTimer.Enabled := False;
+    FDirectorySizeTimer.Interval := 100;
+    FDirectorySizeTimer.OnTimer := DirectorySizeTick;
+  end;
+  FDirectorySizeWidthMayShrink[Side] := False;
+  try
+    FDirectorySizeJobs[Side] := NewDirectorySizeJob(Tasks);
+    FDirectorySizeTimer.Enabled := True;
+  except
+    on E: Exception do
+      MessageDlg('Die Verzeichnisgrößen konnten nicht ermittelt werden: ' + E.Message,
+        mtWarning, [mbOK], 0);
+  end;
+end;
+
+procedure TFreePDF64_Form.CancelDirectorySizes(Side: Integer);
+var L: TLMDShellList; K, Prefix, Display: string; Keys: TArray<string>;
+    U: TDirectorySizeUpdate;
+begin
+  if not Assigned(FDirectorySizeJobs[Side]) then Exit;
+  FDirectorySizeJobs[Side].Cancel;
+  FDirectorySizeJobs[Side] := nil;
+  FDirectorySizeWidthMayShrink[Side] := False;
+  if Assigned(FDirectorySizeTimer) then
+    FDirectorySizeTimer.Enabled := Assigned(FDirectorySizeJobs[1]) or
+      Assigned(FDirectorySizeJobs[2]);
+  if Assigned(FDirectorySizeValues[Side]) then
+  begin
+    Keys := FDirectorySizeValues[Side].Keys.ToArray;
+    for K in Keys do
+      if FDirectorySizeValues[Side].TryGetValue(K, U) and (U.Display = '…') then
+        FDirectorySizeValues[Side].Remove(K);
+  end;
+  if not Assigned(FDirectorySizes) then Exit;
+  if Side = 1 then L := LMDShellList1 else L := LMDShellList2;
+  Prefix := L.Name + '|';
+  Keys := FDirectorySizes.Keys.ToArray;
+  // Fertige Ergebnisse bleiben beim manuellen Abbruch sichtbar.
+  for K in Keys do
+    if StartsText(Prefix, K) and FDirectorySizes.TryGetValue(K, Display) and
+       (Display = '…') then FDirectorySizes.Remove(K);
+end;
+
+// Die bereits vorhandenen sichtbaren LMD-Eintraege liefern auch bei deutschen
+// Shell-Anzeigenamen den realen Pfad. Keine Markierung umstellen und keine
+// Dateiinhalte/rekursiven Metadaten im UI-Thread lesen.
+function CollectDirectorySizeTasks(AList: TLMDShellList;
+  const ParentPath: string; out Tasks: TArray<TDirectorySizeTask>): Boolean;
+var
+  Ctx: TRttiContext; Field: TRttiField; Cache, Obj: TObject; Raw: TList;
+  TaskList: TList<TDirectorySizeTask>; Item: TLMDCustomShellItem;
+  I, N, Row: Integer; Direct, Reverse: Boolean;
+  Task: TDirectorySizeTask; Caption: string;
+  function Matches(ViewIndex, CacheIndex: Integer): Boolean;
+  var SI: TLMDCustomShellItem; C: string;
+  begin
+    Result := False;
+    if not (TObject(Raw[CacheIndex]) is TLMDCustomShellItem) then Exit;
+    SI := TLMDCustomShellItem(Raw[CacheIndex]);
+    C := AList.Items[ViewIndex].Caption;
+    Result := (C = SI.DisplayName) or (C = SI.ExtDisplayName);
+  end;
+begin
+  Result := False;
+  Tasks := nil;
+  Ctx := TRttiContext.Create;
+  TaskList := TList<TDirectorySizeTask>.Create;
+  try
+    try
+      Field := Ctx.GetType(AList.ClassType).GetField('FItemsCache');
+      if Field = nil then Exit;
+      Cache := Field.GetValue(AList).AsObject;
+      if Cache = nil then Exit;
+      Field := Ctx.GetType(Cache.ClassType).GetField('FList');
+      if Field = nil then Exit;
+      Obj := Field.GetValue(Cache).AsObject;
+      if not (Obj is TList) then Exit;
+      Raw := TList(Obj);
+      N := Raw.Count;
+      if N <> AList.Items.Count then Exit;
+      if N = 0 then Exit(True);
+      Direct := Matches(0, 0) and Matches(N - 1, N - 1);
+      Reverse := Matches(0, N - 1) and Matches(N - 1, 0);
+      if Direct and Reverse and (N > 1) then
+        for I := 0 to N - 1 do
+        begin
+          if Direct then Direct := Matches(I, I);
+          if Reverse then Reverse := Matches(I, N - 1 - I);
+          if Direct <> Reverse then Break;
+        end;
+      if (not Direct and not Reverse) or (Direct and Reverse and (N > 1)) then Exit;
+      for I := 0 to N - 1 do
+      begin
+        if not (TObject(Raw[I]) is TLMDCustomShellItem) then Exit;
+        Item := TLMDCustomShellItem(Raw[I]);
+        if not Item.IsFolder or (Item.DisplayName = '..') then Continue;
+        if Reverse and not Direct then Row := N - 1 - I else Row := I;
+        Caption := AList.Items[Row].Caption;
+        if (Caption = '') or (Caption = '..') or
+           ((Caption <> Item.DisplayName) and (Caption <> Item.ExtDisplayName)) then Continue;
+        Task.Path := ExcludeTrailingPathDelimiter(Item.PathName);
+        if not SameText(IncludeTrailingPathDelimiter(ExtractFileDir(Task.Path)),
+          IncludeTrailingPathDelimiter(ParentPath)) then Continue;
+        Task.Caption := Caption;
+        TaskList.Add(Task);
+      end;
+      Tasks := TaskList.ToArray;
+      Result := True;
+    except
+      Tasks := nil;
+    end;
+  finally
+    TaskList.Free;
+    Ctx.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.RequestAllDirectorySizes(AList: TLMDShellList);
+var Side: Integer; F: TLMDShellFolder; Path: string;
+    Tasks: TArray<TDirectorySizeTask>;
+begin
+  if AList.IsEditing or TransferUIActive then Exit;
+  if AList = LMDShellList1 then
+  begin Side := 1; F := LMDShellFolder1; end
+  else
+  begin Side := 2; F := LMDShellFolder2; end;
+  if Assigned(FZipViews[Side]) or not Assigned(F.ActiveFolder) then Exit;
+  Path := F.ActiveFolder.PathName;
+  if (Path = '') or StartsWithColons(Path) then Exit;
+  if Side = 1 then ResetDirectorySizes(AList, F, FDirectorySizePath1, FDirectorySizeGeneration1)
+  else ResetDirectorySizes(AList, F, FDirectorySizePath2, FDirectorySizeGeneration2);
+  if Assigned(FDirectorySizeJobs[Side]) then
+  begin
+    CancelDirectorySizes(Side);
+    UpdateDirectorySizeStatus(Side);
+    FSizeColumnDirty[Side] := True;
+    PostMessage(Handle, WM_APP + 173, Side, 0);
+    AList.Invalidate;
+    Exit;
+  end;
+  if not CollectDirectorySizeTasks(AList, Path, Tasks) then
+  begin
+    MessageDlg('Die Verzeichnisse konnten nicht eindeutig ermittelt werden.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  StartDirectorySizeJob(Side, Tasks);
+end;
+
+procedure TFreePDF64_Form.DirectorySizesMenuClick(Sender: TObject);
+var Side: Integer;
+begin
+  if TransferUIActive or FFolderTabBusy then Exit;
+  if FActiveListSide = 2 then Side := 2 else Side := 1;
+  if Assigned(FZipViews[Side]) then FZipViews[Side].CalculateDirectorySizes(True)
+  else if Side = 2 then RequestAllDirectorySizes(LMDShellList2)
+  else RequestAllDirectorySizes(LMDShellList1);
+end;
+
 procedure TFreePDF64_Form.RequestDirectorySize(AList: TLMDShellList;
   var Key: Word);
 var
-  Path, CacheKey, Existing: string;
-  Attr: DWORD;
-  Worker: TThread;
-  TargetHandle: HWND;
+  Side: Integer; F: TLMDShellFolder;
+  Task: TDirectorySizeTask; Attr: DWORD;
+  Tasks: TArray<TDirectorySizeTask>;
 begin
   if AList.IsEditing or not Assigned(AList.Selected) or
      not Assigned(AList.SelectedItem) then Exit;
   if AList.Selected.Caption = '..' then Exit;
-  Path := AList.SelectedItem.PathName;
-  Attr := GetFileAttributes(PChar(Path));
-  if (Attr = INVALID_FILE_ATTRIBUTES) or ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0) then
+  if AList = LMDShellList1 then
+  begin Side := 1; F := LMDShellFolder1; end
+  else
+  begin Side := 2; F := LMDShellFolder2; end;
+  if Assigned(FZipViews[Side]) or not Assigned(F.ActiveFolder) then Exit;
+  Task.Path := AList.SelectedItem.PathName;
+  Task.Caption := AList.Selected.Caption;
+  Attr := GetFileAttributes(PChar(DirectorySizeLongPath(Task.Path)));
+  if ((Attr <> INVALID_FILE_ATTRIBUTES) and ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0)) or
+     ((Attr = INVALID_FILE_ATTRIBUTES) and not AList.SelectedItem.IsFolder) then
   begin
     PropertiesBtn.Click;
     Exit;
   end;
   Key := 0;
-  if AList = LMDShellList1 then
-    ResetDirectorySizes(AList, LMDShellFolder1, FDirectorySizePath1, FDirectorySizeGeneration1)
-  else
-    ResetDirectorySizes(AList, LMDShellFolder2, FDirectorySizePath2, FDirectorySizeGeneration2);
-  CacheKey := DirectorySizeKey(AList, AList.Selected.Caption);
-  if CacheKey = '' then Exit;
-  if not Assigned(FDirectorySizes) then
-    FDirectorySizes := TDictionary<string, string>.Create;
-  if FDirectorySizes.TryGetValue(CacheKey, Existing) and (Existing = '…') then Exit;
-  if (Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+  if (F.ActiveFolder.PathName = '') or StartsWithColons(F.ActiveFolder.PathName) then Exit;
+  if Side = 1 then ResetDirectorySizes(AList, F, FDirectorySizePath1, FDirectorySizeGeneration1)
+  else ResetDirectorySizes(AList, F, FDirectorySizePath2, FDirectorySizeGeneration2);
+  if Assigned(FDirectorySizeJobs[Side]) then
   begin
-    FDirectorySizes.AddOrSetValue(CacheKey, '–');
-    AList.Invalidate;
-    Exit;
+    if FDirectorySizeJobs[Side].TryAppend(Task) then Exit;
+    // Der Worker ist fertig, der letzte Timerlauf steht noch aus.
+    DirectorySizeTick(nil);
+    if Assigned(FDirectorySizeJobs[Side]) then Exit;
   end;
-  FDirectorySizes.AddOrSetValue(CacheKey, '…');
-  AList.Invalidate;
-  TargetHandle := Handle;
-  Worker := TThread.CreateAnonymousThread(
-    procedure
-    var
-      Bytes: Int64;
-      Partial: Boolean;
-      Display: string;
-      UpdateData: TDirectorySizeResult;
-    begin
-      Bytes := 0;
-      Partial := False;
-      try
-        ScanDirectorySize(Path, Bytes, Partial);
-        Display := DirectorySizeText(Bytes);
-        if Partial then Display := '≥ ' + Display;
-      except
-        Display := '–';
-      end;
-      UpdateData := TDirectorySizeResult.Create;
-      UpdateData.CacheKey := CacheKey;
-      UpdateData.Display := Display;
-      if not PostMessage(TargetHandle, WM_APP + 174,
-        WPARAM(UpdateData), 0) then
-        UpdateData.Free;
-    end);
-  Worker.Start;
+  SetLength(Tasks, 1);
+  Tasks[0] := Task;
+  StartDirectorySizeJob(Side, Tasks);
 end;
 
 // ZIP-Metadaten einmal pro angezeigtem Archiv einlesen, nicht pro Zelle.
@@ -12160,6 +12371,30 @@ begin
     // Texteingabe und Dialognavigation nicht an ZIP-/Tab-Aktionen weiterleiten.
     if MemoSearchOwnsFocus and (Msg.wParam <> VK_F1) then Exit;
   end;
+  // Umschalt+Leertaste berechnet alle sichtbaren Verzeichnisse im
+  // aktiven Dateifenster. Tastenwiederholungen duerfen nicht abbrechen.
+  if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_SPACE) and FormLoaded and
+     (Screen.ActiveForm = Self) and (GetKeyState(VK_SHIFT) < 0) and
+     (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) then
+  begin
+    if LMDShellList1.Focused and not LMDShellList1.IsEditing and not Assigned(FZipViews[1]) then
+      Side := 1
+    else if LMDShellList2.Focused and not LMDShellList2.IsEditing and not Assigned(FZipViews[2]) then
+      Side := 2
+    else if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then Side := 1
+    else if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then Side := 2
+    else Side := 0;
+    if Side <> 0 then
+    begin
+      Handled := True;
+      if (NativeUInt(Msg.lParam) and $40000000) = 0 then
+      begin
+        FActiveListSide := Side;
+        DirectorySizesMenuClick(Self);
+      end;
+      Exit;
+    end;
+  end;
   // F1: Funktionsuebersicht auch bei aktiver ZIP-Liste.
   if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_F1) and
      FormLoaded and ((Screen.ActiveForm = Self) or (GetActiveWindow = Handle)) and
@@ -12411,7 +12646,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
   begin
     // Schnellsuche und Dateien > Beenden bleiben immer erreichbar.
     if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) or
-       (M = Eigenschaften1) or (M = Suche2) or (M = ShowFolders1) or
+       (M = Eigenschaften1) or (M = FDirectorySizesMenu) or
+       (M = Suche2) or (M = ShowFolders1) or
        (M = Einstellungen1) or (M = Aktualisieren1) then Exit;
     // Hilfe einschliesslich aller Untermenues auch im ZIP-Fenster freigeben.
     if M = Hilfe1 then Exit;
@@ -12468,6 +12704,7 @@ var V: TFreePDFZipList; P: string;
 begin
   if not (Sender is TFreePDFZipList) then Exit;
   V := TFreePDFZipList(Sender);
+  V.UpdateSizeColumn;
   P := IncludeTrailingBackslash(V.ArchivePath) +
     StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]);
   if V = FZipViews[1] then
@@ -12559,6 +12796,7 @@ begin
     try
       for I := 0 to 3 do
       begin
+        if I = 1 then Continue; // Groesse wird automatisch bestimmt.
         W := Ini.ReadInteger(Section, 'Width' + IntToStr(I), -1);
         if (W >= 0) and (W <= 32767) then
           V.Columns[I].Width := MulDiv(W, PPI, 96);
@@ -12608,6 +12846,7 @@ begin
   if not IsSupportedArchive(Archive) or not FileExists(Archive) then
   begin ZipClosePane(Side, False); Exit; end;
   if Assigned(FZipViews[Side]) then Exit;
+  CancelDirectorySizes(Side);
   if FQuickList = L then QuickClose(False);
   FZipPilotActive := True;
   PaintLocked := not FFolderTabBusy and HandleAllocated and LockWindowUpdate(Handle);
@@ -14799,6 +15038,12 @@ begin
   Sendenan1.ShortCut := 0;
   FZipKeyEvents := TApplicationEvents.Create(Self);
   FZipKeyEvents.OnMessage := ZipApplicationMessage;
+  FDirectorySizesMenu := TMenuItem.Create(MainMenu1);
+  // Die Tastenkombination wird nur in der Dateiliste verarbeitet.
+  // Deshalb reine Menueanzeige, kein globaler VCL-Shortcut in Eingabefeldern.
+  FDirectorySizesMenu.Caption := 'Verzeichnisgrößen ermitteln' + #9 + 'Umsch+Leertaste';
+  FDirectorySizesMenu.OnClick := DirectorySizesMenuClick;
+  Eigenschaften1.Parent.Insert(Eigenschaften1.MenuIndex, FDirectorySizesMenu);
   // Suchtreffer auch bei Tastaturfokus im Suchfeld sichtbar lassen.
   Memo1.HideSelection := False;
   FMarkedPaths[1] := TDictionary<string, Byte>.Create;
@@ -19221,7 +19466,9 @@ var
     begin
       AList.Column[Col].AutoSize := False;
       DefaultW := MulDiv(DefaultWidths[Col], AList.CurrentPPI, 96);
-      if Col = 4 then
+      if Col = 1 then
+        W := DefaultW // automatische Groesse, INI nur fuer Altversionen
+      else if Col = 4 then
       begin
         // Attributspalte ist bereits in 96-DPI-Einheiten gespeichert.
         W := IniDat.ReadInteger('Start', Prefix + IntToStr(Col), DefaultWidths[Col]);
@@ -20619,6 +20866,8 @@ function TFreePDF64_Form.TryNavigationAttributes(Side: Integer; const ItemPath: 
 const ProbeLimit = 12; MaxEntries = 50000; MaxAge = 500;
 var ParentPath, Name: string; Data: TWin32FindData; H: THandle;
     Complete: Boolean;
+    SizeValues: TSizeColumnValues;
+    ShowHidden, ShowSystem: Boolean;
 begin
   Result := False;
   if not LocalNavigationPath(ItemPath) or (Length(ItemPath) <= 3) then Exit;
@@ -20640,13 +20889,23 @@ begin
     H := Winapi.Windows.FindFirstFile(PChar(IncludeTrailingPathDelimiter(ParentPath) + '*'), Data);
     if H = INVALID_HANDLE_VALUE then Exit;
     Complete := False;
+    SizeValues := Default(TSizeColumnValues);
+    ShowHidden := VersteckteDateienanzeigen1.Checked;
+    ShowSystem := SystemFilesEnabled;
     try
       try
         FNavigationAttrs[Side] := TDictionary<string, DWORD>.Create;
         repeat
           Name := string(PChar(@Data.cFileName[0]));
           if (Name <> '.') and (Name <> '..') then
+          begin
             FNavigationAttrs[Side].AddOrSetValue(Name, Data.dwFileAttributes);
+            if ((Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0) and
+               (ShowHidden or ((Data.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) = 0)) and
+               (ShowSystem or ((Data.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) = 0)) then
+              IncludeSizeColumnValue(SizeValues,
+                (UInt64(Data.nFileSizeHigh) shl 32) or Data.nFileSizeLow);
+          end;
           if FNavigationAttrs[Side].Count >= MaxEntries then Break;
           if not Winapi.Windows.FindNextFile(H, Data) then
           begin
@@ -20663,6 +20922,7 @@ begin
       if not Complete then FreeAndNil(FNavigationAttrs[Side]);
     end;
     FNavigationAttrTick[Side] := GetTickCount64;
+    if Complete then SetSizeColumnValues(Side, ParentPath, SizeValues);
     Name := ExtractFileName(ItemPath);
   end;
   if Assigned(FNavigationAttrs[Side]) and
@@ -21329,7 +21589,7 @@ begin
         end;
     end;
 
-  if (Key = VK_SPACE) then
+  if (Key = VK_SPACE) and (Shift = []) then
     RequestDirectorySize(AList, Key);
 
   if Key = VK_RETURN then
@@ -23301,23 +23561,149 @@ begin
     FitShellListColumns(AList);
 end;
 
-procedure TFreePDF64_Form.WMDirectorySizeReady(var Msg: TMessage);
-var
-  UpdateData: TDirectorySizeResult;
+// Nur der Hauptthread aendert den Cache. Ergebnisse werden gebuendelt
+// uebernommen; keine geposteten Objektzeiger und kein WaitFor beim Beenden.
+procedure TFreePDF64_Form.DirectorySizeTick(Sender: TObject);
+var Side: Integer; L: TLMDShellList; F: TLMDShellFolder;
+    ExpectedPath, K, OldText: string; Updates: TArray<TDirectorySizeUpdate>;
+    U: TDirectorySizeUpdate; Done, Changed, WidthChanged: Boolean;
+    DC: HDC; OldFont: HGDIOBJ; Extent: TSize;
 begin
-  UpdateData := TDirectorySizeResult(Pointer(Msg.WParam));
-  if not Assigned(UpdateData) then Exit;
-  try
-    if DirectorySizeClosing or not Assigned(FDirectorySizes) then Exit;
-    if not FDirectorySizes.ContainsKey(UpdateData.CacheKey) then Exit;
-    FDirectorySizes.AddOrSetValue(UpdateData.CacheKey, UpdateData.Display);
-    if StartsText(LMDShellList1.Name + '|', UpdateData.CacheKey) then
-      LMDShellList1.Invalidate
-    else if StartsText(LMDShellList2.Name + '|', UpdateData.CacheKey) then
-      LMDShellList2.Invalidate;
-  finally
-    UpdateData.Free;
+  if not Assigned(FDirectorySizeTimer) or (csDestroying in ComponentState) then Exit;
+  if TransferUIActive or SearchShellGuardActive or FFolderTabBusy or FFolderChangeActive1 or
+     FFolderChangeActive2 or (FRefreshDepth <> 0) then Exit;
+  for Side := 1 to 2 do
+  begin
+    if not Assigned(FDirectorySizeJobs[Side]) then Continue;
+    if FolderPaintLocked(Side) then Continue;
+    if Side = 1 then
+    begin L := LMDShellList1; F := LMDShellFolder1; ExpectedPath := FDirectorySizePath1; end
+    else
+    begin L := LMDShellList2; F := LMDShellFolder2; ExpectedPath := FDirectorySizePath2; end;
+    if Assigned(FZipViews[Side]) or not Assigned(F.ActiveFolder) or
+       not SameText(F.ActiveFolder.PathName, ExpectedPath) then
+    begin
+      CancelDirectorySizes(Side);
+      Continue;
+    end;
+    Updates := FDirectorySizeJobs[Side].ReadUpdates(Done);
+    Changed := False;
+    WidthChanged := False;
+    DC := 0;
+    OldFont := 0;
+    try
+      for U in Updates do
+      begin
+        K := DirectorySizeKey(L, U.Caption);
+        if K = '' then Continue;
+        if U.Display = '' then
+          FDirectorySizeValues[Side].Remove(ExtractFileName(ExcludeTrailingPathDelimiter(U.Path)))
+        else
+          FDirectorySizeValues[Side].AddOrSetValue(
+            ExtractFileName(ExcludeTrailingPathDelimiter(U.Path)), U);
+        OldText := '';
+        FDirectorySizes.TryGetValue(K, OldText);
+        if OldText = U.Display then Continue;
+        if (OldText <> '') and (OldText <> '…') then
+          FDirectorySizeWidthMayShrink[Side] := True;
+        if U.Display = '' then FDirectorySizes.Remove(K)
+        else FDirectorySizes.AddOrSetValue(K, U.Display);
+        Changed := True;
+        // Nur eine neue, breitere Zahl loest eine Spaltenberechnung aus.
+        if (U.Display = '') or (U.Display = '…') or WidthChanged then Continue;
+        if DC = 0 then
+        begin
+          DC := GetDC(L.Handle);
+          if DC <> 0 then OldFont := SelectObject(DC, L.Font.Handle);
+        end;
+        if (DC = 0) or (OldFont = 0) then WidthChanged := True
+        else if GetTextExtentPoint32(DC, PChar(U.Display), Length(U.Display), Extent) then
+          WidthChanged := Extent.cx + MulDiv(14, L.CurrentPPI, 96) > FSizeColumnWidth[Side]
+        else WidthChanged := True;
+      end;
+    finally
+      if DC <> 0 then
+      begin
+        if OldFont <> 0 then SelectObject(DC, OldFont);
+        ReleaseDC(L.Handle, DC);
+      end;
+    end;
+    if Done then
+    begin
+      FDirectorySizeJobs[Side] := nil;
+      WidthChanged := WidthChanged or FDirectorySizeWidthMayShrink[Side];
+      FDirectorySizeWidthMayShrink[Side] := False;
+    end;
+    if WidthChanged then
+    begin
+      FSizeColumnDirty[Side] := True;
+      PostMessage(Handle, WM_APP + 173, Side, 0);
+    end;
+    if Changed then L.Invalidate;
+    if (Length(Updates) > 0) or Done then UpdateDirectorySizeStatus(Side);
   end;
+  FDirectorySizeTimer.Enabled := Assigned(FDirectorySizeJobs[1]) or
+    Assigned(FDirectorySizeJobs[2]);
+end;
+
+procedure TFreePDF64_Form.SetFolderStatusBase(Side: Integer;
+  const Path: string; FileCount, DirCount: Integer; TotalSize: Int64;
+  const DirectoryNames: TArray<string>);
+begin
+  FStatusBasePath[Side] := Path;
+  FStatusBaseFileCount[Side] := FileCount;
+  FStatusBaseDirCount[Side] := DirCount;
+  if TotalSize >= 0 then FStatusBaseBytes[Side] := UInt64(TotalSize)
+  else FStatusBaseBytes[Side] := 0;
+  FStatusBaseDirectoryNames[Side] := DirectoryNames;
+  FStatusBaseHidden[Side] := VersteckteDateienanzeigen1.Checked;
+  FStatusBaseSystem[Side] := SystemFilesEnabled;
+  FStatusBaseValid[Side] := True;
+  UpdateDirectorySizeStatus(Side);
+end;
+
+procedure TFreePDF64_Form.UpdateDirectorySizeStatus(Side: Integer);
+var F: TLMDShellFolder; Status: TStatusBar; Name, NewText, Prefix: string;
+    U: TDirectorySizeUpdate; Bytes: UInt64; CompleteCount: Integer;
+    Attempted, Partial: Boolean;
+begin
+  if not FStatusBaseValid[Side] or Assigned(FZipViews[Side]) then Exit;
+  if Side = 1 then
+  begin F := LMDShellFolder1; Status := StatusBar_Left; end
+  else
+  begin F := LMDShellFolder2; Status := StatusBar_Right; end;
+  if not Assigned(F.ActiveFolder) or
+     not SameText(F.ActiveFolder.PathName, FStatusBasePath[Side]) or
+     (FStatusBaseHidden[Side] <> VersteckteDateienanzeigen1.Checked) or
+     (FStatusBaseSystem[Side] <> SystemFilesEnabled) then Exit;
+  Bytes := FStatusBaseBytes[Side];
+  CompleteCount := 0;
+  Attempted := False;
+  Partial := False;
+  // Nur aktuelle sichtbare Verzeichnisse, keinerlei zusaetzliche Dateisystemabfrage.
+  if Assigned(FDirectorySizeValues[Side]) and (FDirectorySizeValues[Side].Count > 0) then
+    for Name in FStatusBaseDirectoryNames[Side] do
+      if FDirectorySizeValues[Side].TryGetValue(Name, U) then
+      begin
+        Attempted := True;
+        if not U.HasSize then Continue;
+        if not U.Partial then Inc(CompleteCount);
+        if U.Bytes > High(UInt64) - Bytes then
+        begin Bytes := High(UInt64); Partial := True; end
+        else Bytes := Bytes + U.Bytes;
+      end;
+  NewText := 'Datei(en)/Verzeichnis(se): ' + IntToStr(FStatusBaseFileCount[Side]) + '/' +
+    IntToStr(FStatusBaseDirCount[Side]) + ' - ';
+  if Attempted then
+  begin
+    Prefix := '';
+    if Partial or (CompleteCount < FStatusBaseDirCount[Side]) then Prefix := '≥ ';
+    NewText := NewText + 'Gesamt: ' + Prefix + FormatByteString(Bytes);
+  end
+  else
+    NewText := NewText + IntToStr(FStatusBaseFileCount[Side]) + ' Datei(en) in ' +
+      FormatByteString(Bytes);
+  if Status.SimpleText <> NewText then Status.SimpleText := NewText;
 end;
 
 procedure TFreePDF64_Form.RequestFolderStatus(Side: Integer);
@@ -23376,6 +23762,7 @@ end;
 procedure TFreePDF64_Form.FolderStatusTick(Sender: TObject);
 var Side, FileCount, DirCount: Integer; TotalSize: Int64;
     Success: Boolean; F: TLMDShellFolder; Status: TStatusBar; NewText: string;
+    SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
 begin
   if csDestroying in ComponentState then Exit;
   if TransferUIActive or SearchShellGuardActive or (FRefreshDepth <> 0) or
@@ -23385,7 +23772,7 @@ begin
   begin
     if FFolderRedrawLocked[Side] then Continue;
     if Assigned(FStatusJobs[Side]) and
-       FStatusJobs[Side].TryRead(FileCount, DirCount, TotalSize, Success) then
+       FStatusJobs[Side].TryRead(FileCount, DirCount, TotalSize, Success, SizeValues, DirectoryNames) then
     begin
       FStatusJobs[Side] := nil;
       if Side = 1 then
@@ -23400,11 +23787,16 @@ begin
          (FStatusJobSystem[Side] = SystemFilesEnabled) then
       begin
         if Success then
-          NewText := 'Datei(en)/Verzeichnis(se): ' + IntToStr(FileCount) + '/' +
-            IntToStr(DirCount) + ' - ' + IntToStr(FileCount) + ' Datei(en) in ' +
-            FormatByteString(TotalSize)
-        else NewText := 'Verzeichnisstatus nicht verfügbar';
-        if Status.SimpleText <> NewText then Status.SimpleText := NewText;
+        begin
+          SetFolderStatusBase(Side, FStatusJobPath[Side], FileCount, DirCount, TotalSize, DirectoryNames);
+          SetSizeColumnValues(Side, FStatusJobPath[Side], SizeValues);
+        end
+        else
+        begin
+          FStatusBaseValid[Side] := False;
+          NewText := 'Verzeichnisstatus nicht verfügbar';
+          if Status.SimpleText <> NewText then Status.SimpleText := NewText;
+        end;
       end;
     end;
     StartFolderStatus(Side);
@@ -24160,6 +24552,74 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.SetSizeColumnValues(Side: Integer;
+  const Path: string; const Values: TSizeColumnValues);
+var I: Integer; Changed: Boolean;
+begin
+  if (Path = '') or StartsWithColons(Path) then Exit;
+  Changed := not SameText(FSizeColumnPath[Side], IncludeTrailingPathDelimiter(Path));
+  for I := Low(Values) to High(Values) do
+    if FSizeColumnValues[Side][I] <> Values[I] then Changed := True;
+  if not Changed and (FSizeColumnWidth[Side] > 0) then Exit;
+  FSizeColumnPath[Side] := IncludeTrailingPathDelimiter(Path);
+  FSizeColumnValues[Side] := Values;
+  FSizeColumnDirty[Side] := True;
+  if FormLoaded and HandleAllocated then
+    PostMessage(Handle, WM_APP + 173, Side, 0);
+end;
+
+procedure TFreePDF64_Form.UpdateSizeColumn(AList: TLMDShellList; Side: Integer);
+var Values: TSizeColumnValues; Folder: TLMDShellFolder;
+  Prefix, Path, Text, Extra: string; Pair: TPair<string, string>;
+  C: TCanvas; DC: HDC; W, MaxW: Integer;
+begin
+  if Assigned(FZipViews[Side]) then Exit;
+  if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  Path := Folder.ActiveFolder.PathName;
+  if not SameText(IncludeTrailingPathDelimiter(Path), FSizeColumnPath[Side]) then Exit;
+  if FSizeColumnDirty[Side] or (FSizeColumnWidth[Side] = 0) or
+     (FSizeColumnPPI[Side] <> AList.CurrentPPI) or
+     (FSizeColumnFont[Side] <> AList.Font.Handle) then
+  begin
+    Values := FSizeColumnValues[Side];
+    Extra := '';
+    // Nur bereits berechnete Ordnergroessen, keine rekursive Suche.
+    if Assigned(FDirectorySizes) and (FDirectorySizes.Count > 0) then
+    begin
+      Prefix := DirectorySizeKey(AList, '');
+      if Prefix <> '' then
+      begin
+        C := TCanvas.Create;
+        try
+          DC := GetDC(AList.Handle);
+          C.Handle := DC;
+          try
+            C.Font.Assign(AList.Font);
+            MaxW := 0;
+            for Pair in FDirectorySizes do
+              if StartsText(Prefix, Pair.Key) then
+              begin
+                Text := Pair.Value;
+                W := C.TextWidth(Text);
+                if W > MaxW then
+                begin MaxW := W; Extra := Text; end;
+              end;
+          finally
+            C.Handle := 0;
+            ReleaseDC(AList.Handle, DC);
+          end;
+        finally C.Free; end;
+      end;
+    end;
+    FSizeColumnWidth[Side] := SizeColumnWidth(AList, AList.Font, Values, Extra);
+    FSizeColumnPPI[Side] := AList.CurrentPPI;
+    FSizeColumnFont[Side] := AList.Font.Handle;
+    FSizeColumnDirty[Side] := False;
+  end;
+  FStableWidths[Side, 1] := FSizeColumnWidth[Side];
+end;
+
 procedure TFreePDF64_Form.FitShellListColumns(AList: TLMDShellList);
 var
 
@@ -24189,6 +24649,7 @@ begin
   RedrawLocked := False;
   WidthsChanged := False;
   try
+  UpdateSizeColumn(AList, Side);
   UpdateOneDrivePane(AList, Side, HeaderHandle);
   ActualCloudWidth := 0;
   if SendMessage(HeaderHandle, HDM_GETITEMCOUNT, 0, 0) = 6 then
