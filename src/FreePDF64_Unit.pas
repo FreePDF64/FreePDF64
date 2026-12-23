@@ -688,7 +688,10 @@ type
       FQuickZip: TFreePDFZipList;
       FQuickClosing: Boolean;
       FFavoritePopup, FFavoriteFooter, FFavoriteSeparator: array[1..2] of TPanel;
+      FFavoriteBottomLine: array[1..2] of TPanel;
       FFavoriteAdd: array[1..2] of TSpeedButton;
+      FHistoryOldWndProc: array[1..2] of TWndMethod;
+      FHistoryAccepted: array[1..2] of Boolean;
       FFavoriteAcceptedEnter: Boolean;
       FFavoriteCtrlClickSide, FFavoriteCtrlClickIndex: Integer;
       FDriveBars: array[1..2] of TScrollBox;
@@ -1144,6 +1147,11 @@ type
       procedure AllesSpeichern;
       procedure SaveCounter;
       procedure FavClose;
+      procedure HistoryWindowProc(Side: Integer; var Msg: TMessage);
+      procedure HistoryLeftWindowProc(var Msg: TMessage);
+      procedure HistoryRightWindowProc(var Msg: TMessage);
+      procedure HistoryCloseUp(Side: Integer);
+      procedure HistoryDropDown(Side: Integer);
       procedure InitFavoritePopups;
       function FavoritePopupVisible(Side: Integer): Boolean;
       procedure HideFavoritePopup(Side: Integer);
@@ -3162,6 +3170,10 @@ var
   I: Integer;
 begin
   FormLoaded := False;
+  if Assigned(FHistoryOldWndProc[1]) then
+    ComboBoxL.WindowProc := FHistoryOldWndProc[1];
+  if Assigned(FHistoryOldWndProc[2]) then
+    ComboBoxR.WindowProc := FHistoryOldWndProc[2];
   if HandleAllocated then RemoveProp(Handle, PChar(SearchMainMarker));
   UnregisterMainHotkey;
   ReleaseStartBox;
@@ -9451,67 +9463,133 @@ begin
   RefreshBt.Click;
 end;
 
+// CBN_CLOSEUP wird auch bei Abbruch gesendet. Nur eine von Windows
+// bestaetigte Auswahl darf die aktuelle ZIP-Ansicht verlassen.
+procedure TFreePDF64_Form.HistoryWindowProc(Side: Integer; var Msg: TMessage);
+begin
+  if Msg.Msg = CN_COMMAND then
+    case HiWord(Msg.WParam) of
+      CBN_DROPDOWN, CBN_SELENDCANCEL: FHistoryAccepted[Side] := False;
+      CBN_SELENDOK: FHistoryAccepted[Side] := True;
+    end;
+  FHistoryOldWndProc[Side](Msg);
+end;
+
+procedure TFreePDF64_Form.HistoryLeftWindowProc(var Msg: TMessage);
+begin
+  HistoryWindowProc(1, Msg);
+end;
+
+procedure TFreePDF64_Form.HistoryRightWindowProc(var Msg: TMessage);
+begin
+  HistoryWindowProc(2, Msg);
+end;
+
+procedure TFreePDF64_Form.HistoryCloseUp(Side: Integer);
+var
+  Box: TComboBox;
+  Folder: TLMDShellFolder;
+  L: TLMDShellList;
+  Index: Integer;
+  Path: string;
+  Accepted: Boolean;
+begin
+  Accepted := FHistoryAccepted[Side];
+  FHistoryAccepted[Side] := False;
+  if not FormLoaded or TransferUIActive or FFolderTabBusy or
+     (csDestroying in ComponentState) then Exit;
+  if Side = 1 then
+  begin
+    Box := ComboBoxL;
+    Folder := LMDShellFolder1;
+    L := LMDShellList1;
+  end
+  else
+  begin
+    Box := ComboBoxR;
+    Folder := LMDShellFolder2;
+    L := LMDShellList2;
+  end;
+  try
+    Index := Box.ItemIndex;
+    if not Accepted or (Index < 0) or (Index >= Box.Items.Count) then Exit;
+    Path := Box.Items[Index];
+    // Den Pfad vor ChDir sichern: das Change-Ereignis kann die History aendern.
+    if not System.SysUtils.DirectoryExists(Path) then
+    begin
+      Box.Items.Delete(Index);
+      Exit;
+    end;
+    ZipClosePane(Side, False);
+    L.Perform(WM_SETREDRAW, 0, 0);
+    try
+      Folder.ChDir(Path);
+    finally
+      L.Perform(WM_SETREDRAW, 1, 0);
+      L.Invalidate;
+      L.Update;
+    end;
+  finally
+    // Bei Abbruch oder ungueltigem Ziel im bisherigen Archiv bleiben.
+    if Assigned(FZipViews[Side]) then
+    begin
+      if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
+    end
+    else if L.CanFocus then L.SetFocus;
+  end;
+end;
+
 procedure TFreePDF64_Form.ComboBoxLCloseUp(Sender: TObject);
 begin
-  if System.SysUtils.DirectoryExists(ComboBoxL.Items[ComboBoxL.ItemIndex]) then
-  begin
-    LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
-    try
-      LMDShellFolder1.ChDir(ComboBoxL.Items[ComboBoxL.ItemIndex])
-    finally
-      LMDShellList2.Perform(WM_SETREDRAW, 1, 0);
-      LMDShellList2.Invalidate;
-      LMDShellList2.Update;
-    end;
-  end else
-    ComboBoxL.Items.Delete(ComboBoxL.ItemIndex);
-  LMDShellList1.SetFocus;
+  HistoryCloseUp(1);
 end;
 
 procedure TFreePDF64_Form.ComboBoxRCloseUp(Sender: TObject);
 begin
-  if System.SysUtils.DirectoryExists(ComboBoxR.Items[ComboBoxR.ItemIndex]) then
+  HistoryCloseUp(2);
+end;
+
+procedure TFreePDF64_Form.HistoryDropDown(Side: Integer);
+var
+  Box: TComboBox;
+  Folder: TLMDShellFolder;
+  s: string;
+begin
+  FavClose;
+  FHistoryAccepted[Side] := False;
+  if Side = 1 then
   begin
-    LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
-    try
-      LMDShellFolder2.ChDir(ComboBoxR.Items[ComboBoxR.ItemIndex])
-    finally
-      LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
-      LMDShellList1.Invalidate;
-      LMDShellList1.Update;
-    end;
-  end else
-    ComboBoxR.Items.Delete(ComboBoxR.ItemIndex);
-  LMDShellList2.SetFocus;
+    Box := ComboBoxL;
+    Folder := LMDShellFolder1;
+  end
+  else
+  begin
+    Box := ComboBoxR;
+    Folder := LMDShellFolder2;
+  end;
+  // Die History enthaelt Verzeichnisse, keine Archiv-Unterordner.
+  if Assigned(FZipViews[Side]) then
+    s := ExtractFileDir(FZipViews[Side].ArchivePath)
+  else
+  begin
+    if not Assigned(Folder.ActiveFolder) then Exit;
+    if StartsWithColons(Folder.ActiveFolder.PathName) then
+      s := Folder.ActiveFolder.DisplayName
+    else
+      s := Folder.ActiveFolder.PathName;
+  end;
+  if (s <> '') and not IsZipTempPath(s) and (Box.Items.IndexOf(s) = -1) then
+    Box.Items.Insert(0, s);
 end;
 
 procedure TFreePDF64_Form.ComboBoxLDropDown(Sender: TObject);
-var
-  s: String;
 begin
-  FavClose;
-  if StartsWithColons(LMDShellFolder1.ActiveFolder.PathName) then
-    s := LMDShellFolder1.ActiveFolder.DisplayName
-  else
-    s := LMDShellFolder1.ActiveFolder.PathName;
-  // Keine doppelten Einträge zulassen...
-  if not IsZipTempPath(s) and (ComboBoxL.Items.IndexOf(s) = -1) then
-    ComboBoxL.Items.Insert(0, s);
+  HistoryDropDown(1);
 end;
 
 procedure TFreePDF64_Form.ComboBoxRDropDown(Sender: TObject);
-var
-  s: String;
 begin
-  FavClose;
-
-  if StartsWithColons(LMDShellFolder2.ActiveFolder.PathName) then
-    s := LMDShellFolder2.ActiveFolder.DisplayName
-  else
-    s := LMDShellFolder2.ActiveFolder.PathName;
-  // Keine doppelten Einträge zulassen...
-  if not IsZipTempPath(s) and (ComboBoxR.Items.IndexOf(s) = -1) then
-    ComboBoxR.Items.Insert(0, s);
+  HistoryDropDown(2);
 end;
 
 procedure TFreePDF64_Form.ConfigBtnClick(Sender: TObject);
@@ -11040,6 +11118,18 @@ begin
     Line.Height := Max(1, MulDiv(1, CurrentPPI, 96));
     Line.Align := alTop;
 
+    Line := TPanel.Create(Footer);
+    FFavoriteBottomLine[Side] := Line;
+    Line.Parent := Footer;
+    Line.Caption := '';
+    Line.BevelOuter := bvNone;
+    Line.ParentBackground := False;
+    Line.ParentColor := False;
+    Line.StyleElements := [];
+    Line.Color := clBtnShadow;
+    Line.Height := Max(1, MulDiv(1, CurrentPPI, 96));
+    Line.Align := alBottom;
+
     AddButton := TSpeedButton.Create(Footer);
     FFavoriteAdd[Side] := AddButton;
     AddButton.Parent := Footer;
@@ -11078,7 +11168,7 @@ var
   Box: TListBox;
   FileList: TWinControl;
   Star, AddButton: TSpeedButton;
-  Popup, Footer, Line: TPanel;
+  Popup, Footer, Line, BottomLine: TPanel;
   PPI, I, W, H, TextWidth, ListWidth, RowHeight, FooterHeight,
     Border, VScroll, HScroll, MaxWidth, MaxHeight, RightX, DropTop,
     ScrollHeight, VisibleRows, ExtraHeight, MissingHeight, MaxTop: Integer;
@@ -11103,6 +11193,7 @@ begin
   Popup := FFavoritePopup[Side];
   Footer := FFavoriteFooter[Side];
   Line := FFavoriteSeparator[Side];
+  BottomLine := FFavoriteBottomLine[Side];
   AddButton := FFavoriteAdd[Side];
   PPI := CurrentPPI;
   if PPI <= 0 then PPI := 96;
@@ -11138,6 +11229,8 @@ begin
     MulDiv(6, PPI, 96);
   Line.Height := Max(1, MulDiv(1, PPI, 96));
   if HasItems then Inc(FooterHeight, Line.Height);
+  BottomLine.Height := Max(1, MulDiv(1, PPI, 96));
+  Inc(FooterHeight, BottomLine.Height);
 
   Border := Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI));
   ExtraHeight := 0;
@@ -12622,7 +12715,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
          (C = ToolButtonPDFViewer) or (C = LogBt) or (C = ConfigBtn) or
          (C = MonitorBtn) or (C = StatusBitBtn) then Continue;
       // Back/Fwd haben nur eine LMD-Historie, keine Archiv-Unterordnerhistorie.
-      // Favoriten und die direkten Spruenge sind reine Navigation.
+      // Favoriten, Verzeichnis-History und direkte Spruenge sind Navigation.
+      if (C = ComboBoxL) or (C = ComboBoxR) then Continue;
       if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
          (C = FFavoritePopup[2]) then Continue;
@@ -15025,6 +15119,10 @@ begin
   FOneDriveRoots.CaseSensitive := False;
   ReadOneDriveRoots(FOneDriveRoots);
   InitFavoritePopups;
+  FHistoryOldWndProc[1] := ComboBoxL.WindowProc;
+  FHistoryOldWndProc[2] := ComboBoxR.WindowProc;
+  ComboBoxL.WindowProc := HistoryLeftWindowProc;
+  ComboBoxR.WindowProc := HistoryRightWindowProc;
   Anleitung1.Caption := 'Funktionsübersicht';
   FreePDFHowTo1.ShortCut := 0;
   Anleitung1.ShortCut := Vcl.Menus.ShortCut(VK_F1, []);
@@ -20256,7 +20354,9 @@ begin
     // ------------------------------------------------------------
     if Assigned(FZipViews[1]) then ZipPathChanged(FZipViews[1]);
 
-    if ComboBoxL.Items.IndexOf(s) = -1 then
+    if (ComboBoxL.Items.IndexOf(s) = -1) and
+       not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+         FileExists(ExcludeTrailingPathDelimiter(s))) then
       ComboBoxL.Items.Insert(0, s);
 
     // ------------------------------------------------------------
@@ -20495,7 +20595,9 @@ begin
     // ------------------------------------------------------------
     if Assigned(FZipViews[2]) then ZipPathChanged(FZipViews[2]);
 
-    if ComboBoxR.Items.IndexOf(s) = -1 then
+    if (ComboBoxR.Items.IndexOf(s) = -1) and
+       not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+         FileExists(ExcludeTrailingPathDelimiter(s))) then
       ComboBoxR.Items.Insert(0, s);
 
     // ------------------------------------------------------------
