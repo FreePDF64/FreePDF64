@@ -1138,9 +1138,8 @@ object Einstellungen_Form: TEinstellungen_Form
     Width = 220
     Height = 42
     Hint = 
-      'Umschalten zwischen Schriftart Consolas und Courier New im unter' +
-      'en Anzeigefenster:'#13#10'Checked: Consolas 10, Unchecked: Courier New' +
-      ' 10'
+      'Schriftart im Ausgabebereich (Memo):'#13#10'Aktiviert: Consolas, ' +
+      'deaktiviert: Courier New.'#13#10'Schriftgr'#246#223'e mit Strg+Mausrad '#228'ndern.'
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8

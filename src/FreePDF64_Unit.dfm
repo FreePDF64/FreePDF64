@@ -580,25 +580,38 @@
       Height = 64
       BevelOuter = bvNone
       BorderWidth = 3
-      Color = clHighlight
+      Color = 6319059
+      ParentColor = False
       ParentBackground = False
       TabOrder = 4
       Visible = False
-      object MemoBtn: TSpeedButton
+      object MemoBtnFace: TPanel
         Left = 3
         Top = 3
         Width = 90
         Height = 58
-        Hint = 'Unteres Anzeigefenster schlie'#223'en [ESC]'
         Align = alClient
-        ImageIndex = 73
-        ImageName = 'Item77'
-        Images = ToolbarImageList
-        Flat = True
-        ParentShowHint = False
-        ShowHint = True
-        Transparent = False
-        OnClick = MemoBtnClick
+        BevelOuter = bvNone
+        Color = clBtnFace
+        ParentBackground = False
+        ParentColor = False
+        TabOrder = 0
+        object MemoBtn: TSpeedButton
+          Left = 0
+          Top = 0
+          Width = 90
+          Height = 58
+          Hint = 'Unteres Anzeigefenster schlie'#223'en [ESC]'
+          Align = alClient
+          ImageIndex = 73
+          ImageName = 'Item77'
+          Images = ToolbarImageList
+          Flat = True
+          ParentShowHint = False
+          ShowHint = True
+          Transparent = False
+          OnClick = MemoBtnClick
+        end
       end
     end
   end

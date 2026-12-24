@@ -400,6 +400,7 @@ type
     ToolButton7: TToolButton;
     MemoBtnSlot: TToolButton;
     MemoBtnHost: TPanel;
+    MemoBtnFace: TPanel;
     MemoBtn: TSpeedButton;
     SuchenHistorylschen1: TMenuItem;
     Systray_Taskleiste: TMenuItem;
@@ -759,6 +760,8 @@ type
       FDeleteTreeRedrawTimer: TTimer;
       FDeleteTreeRedrawSide: Integer;
       FParentDummy: string;
+      FStartupParentTimer: TTimer;
+      FStartupParentPath: array[1..2] of string;
       FParentBusy: Boolean;
       FParentInputBusy: Boolean;
       FParentNavigationList: TLMDShellList;
@@ -874,6 +877,7 @@ type
       FMemoSearchIndex: Integer;
       FMemoSearchDirty: Boolean;
       FMemoOldWndProc: TWndMethod;
+      FMemoZoomWheelRemainder: Integer;
       FMemoPreviewStream: TFileStream;
       FMemoPreviewRoot: string;
       FMemoPreviewSize, FMemoPreviewPage, FMemoPreviewPages: Int64;
@@ -905,6 +909,7 @@ type
       procedure MemoSearchOpen;
       procedure MemoSelectAndScroll(AStart, AEnd: Integer);
       procedure MemoScrollPage(AKey: Word);
+      procedure MemoZoomWheel(Delta: Integer);
       procedure RestoreMainWindow(ForceNormal: Boolean);
       function RegisterMainHotkey: Boolean;
       procedure UnregisterMainHotkey;
@@ -1070,6 +1075,9 @@ type
       procedure ClearVerifiedNavOrder(Side: Integer);
       procedure QueueNormalParentOrder(ASide: Integer);
       procedure CheckNormalParentOrder(ASide: Integer);
+      procedure InitParentDummy;
+      procedure EnsureStartupParentEntry(ASide: Integer);
+      procedure StartupParentTimerTick(Sender: TObject);
       procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage;
         ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil;
         AAllowVerifiedSkip: Boolean = False);
@@ -3170,6 +3178,7 @@ var
   I: Integer;
 begin
   FormLoaded := False;
+  FreeAndNil(FStartupParentTimer);
   if Assigned(FHistoryOldWndProc[1]) then
     ComboBoxL.WindowProc := FHistoryOldWndProc[1];
   if Assigned(FHistoryOldWndProc[2]) then
@@ -4182,7 +4191,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '23.12.2026';
+  Datum := '24.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -4593,6 +4602,7 @@ begin
     else
       WriteInteger('Position', 'Memo Panel Height', PDFPanel.Height);
     WriteBool('Position', 'Bottom Collapsed', FBottomCollapsed);
+    WriteInteger('Position', 'Memo Font Size', Memo1.Font.Size);
     A_S := IncludeTrailingBackslash(PersistentPath(1,
       LMDShellFolder1.ActiveFolder.PathName, ReadString('Folder', 'Left', A_S)));
     B_Z := IncludeTrailingBackslash(PersistentPath(2,
@@ -12440,6 +12450,23 @@ begin
       Exit;
     end;
   end;
+  // Strg+Mausrad nur über dem sichtbaren Memo abfangen, unabhängig vom
+  // Tastaturfokus. Keine normale Scroll- oder Nachladeaktion weiterleiten.
+  if Msg.message = WM_MOUSEWHEEL then
+  begin
+    if FormLoaded and (Screen.ActiveForm = Self) and
+       (Application.ModalLevel = 0) and
+       PDFPanel.Visible and Memo1.Visible and Memo1.HandleAllocated and
+       ((LoWord(Msg.wParam) and MK_CONTROL) <> 0) and
+       (WindowFromPoint(Msg.pt) = Memo1.Handle) then
+    begin
+      Handled := True;
+      MemoZoomWheel(SmallInt(HiWord(Msg.wParam)));
+      Exit;
+    end;
+    FMemoZoomWheelRemainder := 0;
+  end;
+
   // Beim Öffnen hat das Suchfeld den Fokus. Das Mausrad über der großen
   // Memo-Vorschau soll trotzdem direkt das Memo scrollen.
   if (Msg.message = WM_MOUSEWHEEL) and FormLoaded and
@@ -14553,6 +14580,192 @@ begin
   RegroupNormalAfterNavigation(L, F);
 end;
 
+// Den leeren Shell-Platzhalter vor dem Listenaufbau anlegen. Ein beim
+// Windows-Start noch nicht verfuegbares TEMP darf den Programmstart nicht
+// abbrechen; die gezielte Startpruefung kann die Anlage erneut versuchen.
+procedure TFreePDF64_Form.InitParentDummy;
+var
+  G: TGUID;
+  P: string;
+begin
+  if (FParentDummy <> '') and DirectoryExists(FParentDummy) then Exit;
+  FParentDummy := '';
+  try
+    if CreateGUID(G) <> 0 then Exit;
+    P := TPath.Combine(TPath.GetTempPath, 'FreePDF64_Navigation_' + GUIDToString(G));
+    if ForceDirectories(P) then FParentDummy := P;
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 navigation temp: ' + E.Message));
+  end;
+end;
+
+// Ausschliesslich beim Start: die bisherige Abschlusspruefung kann einen
+// vorhandenen '..'-Eintrag umsortieren, aber keinen fehlenden ergaenzen.
+// Bei korrekten Listen werden weder Cache noch Dateisystem erneut gelesen.
+procedure TFreePDF64_Form.EnsureStartupParentEntry(ASide: Integer);
+var
+  L: TLMDShellList;
+  F: TLMDShellFolder;
+  Path, ParentPath, FocusName, TopName, Caption: string;
+  Names: TDictionary<string, Byte>;
+  I, TopIndex, CurrentTop: Integer;
+  State: TLVItem;
+  R: TRect;
+  RedrawHere: Boolean;
+
+  function SameStartupFolder: Boolean;
+  begin
+    Result := Assigned(F.ActiveFolder) and
+      SameText(ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName), Path);
+  end;
+
+  function ParentRow: Integer;
+  begin
+    Result := FindNavigationRow(L, '..', '', True, True);
+  end;
+
+  procedure ReissueListCount;
+  begin
+    // Nur einen nachweislich passenden OwnerData-Cache erneut melden.
+    // Perform geht durch List1/2WindowProc und ParentBeforeCount.
+    if L.HandleAllocated and
+       ((GetWindowLong(L.Handle, GWL_STYLE) and LVS_OWNERDATA) <> 0) and
+       MatchingNavigationCacheCount(L) then
+      L.Perform(LVM_SETITEMCOUNT, WPARAM(L.Items.Count), 0);
+  end;
+
+begin
+  if not (ASide in [1, 2]) or not FormLoaded or
+     (csDestroying in ComponentState) or FParentBusy or FParentFailed or
+     (FRefreshDepth <> 0) or FFolderChangeActive1 or FFolderChangeActive2 or
+     FNormalSortBusy[ASide] or FFolderTabBusy or TransferUIActive or
+     SearchShellGuardActive or Assigned(FParentNavigationList) or
+     Assigned(FZipViews[ASide]) then Exit;
+  if ASide = 1 then begin L := LMDShellList1; F := LMDShellFolder1; end
+  else begin L := LMDShellList2; F := LMDShellFolder2; end;
+  if not L.HandleAllocated or L.IsEditing or not Assigned(F.ActiveFolder) then Exit;
+  Path := FStartupParentPath[ASide];
+  if (Path = '') or not SameStartupFolder then Exit;
+  if (L.Items.Count > 0) and (L.Items[0].Caption = '..') then Exit;
+  // Dieselben Voraussetzungen wie ParentBeforeCount. Keine Laufwerkswurzel,
+  // kein ZIP und kein Shell-Sonderordner.
+  if (Length(Path) <= 3) or ZipFolder(L) or not DirectoryExists(Path) then Exit;
+  ParentPath := ExtractFileDir(Path);
+  if (ParentPath = '') or SameText(Path, ParentPath) or
+     not DirectoryExists(ParentPath) then Exit;
+  InitParentDummy;
+  if FParentDummy = '' then Exit;
+  if ParentRow >= 0 then
+  begin
+    CheckNormalParentOrder(ASide);
+    Exit;
+  end;
+
+  // Nur im Fehlerfall den vorhandenen Einfuegeweg nochmals ausloesen.
+  // Der LMD-Cache bleibt in seiner eigenen Besitzverwaltung. Vor dem
+  // Mengenwechsel Auswahl, Cursor und ggf. Scrollposition per Namen sichern.
+  Names := TDictionary<string, Byte>.Create;
+  Inc(FRefreshDepth);
+  RedrawHere := not FFolderRedrawLocked[ASide];
+  try
+    FocusName := '';
+    TopName := '';
+    I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED));
+    while (I >= 0) and (I < L.Items.Count) do
+    begin
+      Names.AddOrSetValue(L.Items[I].Caption, 0);
+      I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(I), LVNI_SELECTED));
+    end;
+    I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED));
+    if (I >= 0) and (I < L.Items.Count) then FocusName := L.Items[I].Caption;
+    I := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
+    if (I > 0) and (I < L.Items.Count) then TopName := L.Items[I].Caption;
+    if RedrawHere then L.Perform(WM_SETREDRAW, 0, 0);
+    try
+      try
+        EnsureListSubclass(L);
+        ReissueListCount;
+        // Nur wenn die Cache-Reparatur nicht moeglich war: einmaliger
+        // nativer Refresh. Keine pauschale Aktualisierung nach jedem Start.
+        if SameStartupFolder and (ParentRow < 0) then
+        begin
+          L.RefreshData;
+          // Falls LMD die unveraenderte Anzahl nicht erneut gemeldet hat,
+          // nach dem Refresh den jetzt fertigen Cache nochmals pruefen.
+          if SameStartupFolder and (ParentRow < 0) then ReissueListCount;
+        end;
+        if SameStartupFolder then CheckNormalParentOrder(ASide);
+      except
+        on E: Exception do OutputDebugString(PChar('FreePDF64 startup parent: ' + E.Message));
+      end;
+      if SameStartupFolder and L.HandleAllocated then
+      begin
+        State := Default(TLVItem);
+        State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
+        SendMessage(L.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
+        I := 0;
+        while (I < L.Items.Count) and ((Names.Count > 0) or (FocusName <> '')) do
+        begin
+          Caption := L.Items[I].Caption;
+          State.state := 0;
+          if Names.ContainsKey(Caption) then
+          begin
+            State.state := LVIS_SELECTED;
+            Names.Remove(Caption);
+          end;
+          if (FocusName <> '') and (Caption = FocusName) then
+          begin
+            State.state := State.state or LVIS_FOCUSED;
+            FocusName := '';
+          end;
+          if State.state <> 0 then
+            SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(I), LPARAM(@State));
+          Inc(I);
+        end;
+        // Ein leeres Startverzeichnis besitzt jetzt nur den Elterneintrag.
+        if (L.Items.Count = 1) and (L.Items[0].Caption = '..') then
+          ListView_SetItemState(L.Handle, 0, LVIS_SELECTED or LVIS_FOCUSED,
+            LVIS_SELECTED or LVIS_FOCUSED);
+        if TopName <> '' then
+        begin
+          TopIndex := FindNavigationRow(L, TopName, '', True, True);
+          if TopIndex >= 0 then
+          begin
+            CurrentTop := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
+            R := Default(TRect);
+            R.Left := LVIR_BOUNDS;
+            if SendMessage(L.Handle, LVM_GETITEMRECT, WPARAM(TopIndex), LPARAM(@R)) <> 0 then
+              SendMessage(L.Handle, LVM_SCROLL, 0, (TopIndex - CurrentTop) * (R.Bottom - R.Top));
+          end;
+        end;
+      end;
+    finally
+      // Nur eine hier selbst gesetzte Zeichensperre aufheben. Eine
+      // laufende LMD-Navigation wird wie bisher durch WMFit freigegeben.
+      if RedrawHere and not FFolderRedrawLocked[ASide] and L.HandleAllocated then
+        L.Perform(WM_SETREDRAW, 1, 0);
+      L.Invalidate;
+    end;
+  finally
+    Dec(FRefreshDepth);
+    Names.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.StartupParentTimerTick(Sender: TObject);
+begin
+  // Ein einziger Nachlauf fuer spaete Shell-Nachrichten nach Kaltstart.
+  // Nicht in neue Ordner eingreifen und nicht dauerhaft pollen.
+  FStartupParentTimer.Enabled := False;
+  try
+    if GetTickCount64 >= FListInputUntil[1] then EnsureStartupParentEntry(1);
+    if GetTickCount64 >= FListInputUntil[2] then EnsureStartupParentEntry(2);
+  finally
+    FStartupParentPath[1] := '';
+    FStartupParentPath[2] := '';
+  end;
+end;
+
 procedure TFreePDF64_Form.WMNormalParentOrder(var Msg: TMessage);
 var Side: Integer;
 begin
@@ -15110,7 +15323,6 @@ var
   Ini: TIniFile;
   IniPath, S: string;
   Entry: string;
-  ParentGuid: TGUID;
   PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
   WantMainHotkey: Boolean;
 begin
@@ -15379,6 +15591,9 @@ begin
 
   Btn_Delete.Align := alClient;
   Btn_Delete.Width := I;
+  // Der Navigations-Platzhalter muss vor dem ersten abgefangenen
+  // LVM_SETITEMCOUNT bereitstehen (auch bei kaltem Windows-Start).
+  InitParentDummy;
   FList1OldWndProc := LMDShellList1.WindowProc;
   FList2OldWndProc := LMDShellList2.WindowProc;
   LMDShellList1.WindowProc := List1WindowProc;
@@ -15404,10 +15619,6 @@ begin
     SendMessage(LMDShellList1.Handle, LVM_SETCOLUMNWIDTH, 5, 0);
   if LMDShellList2.HandleAllocated then
     SendMessage(LMDShellList2.Handle, LVM_SETCOLUMNWIDTH, 5, 0);
-  CreateGUID(ParentGuid);
-  FParentDummy := IncludeTrailingPathDelimiter(GetEnvironmentVariable('TEMP')) +
-    'FreePDF64_Navigation_' + GUIDToString(ParentGuid);
-  if not ForceDirectories(FParentDummy) then FParentDummy := '';
 
 end;
 
@@ -19856,15 +20067,10 @@ begin
 
       Einstellungen_Form.FontCB.Checked := ReadBool('Zusatz', 'Memo Font', Einstellungen_Form.FontCB.Checked);
       if Einstellungen_Form.FontCB.Checked then
-      begin
-        Memo1.Font.Name := 'Consolas';
-        Memo1.Font.Size := 10;
-      end
+        Memo1.Font.Name := 'Consolas'
       else
-      begin
         Memo1.Font.Name := 'Courier New';
-        Memo1.Font.Size := 10;
-      end;
+      Memo1.Font.Size := EnsureRange(ReadInteger('Position', 'Memo Font Size', 10), 8, 32);
 
       if not FreePDF64_Notify.Ziel_FestCB.Checked then
         FreePDF64_Notify.ZielEdit.Text := IncludeTrailingBackslash(B_Z);
@@ -20157,6 +20363,23 @@ begin
     // Das Startlayout vor dem ersten regulaeren Zeichnen abschliessen.
     // Spaetere Resize-Nachrichten bleiben unveraendert.
     Perform(WM_APP + 173, 0, 0);
+
+    // Erst jetzt stehen die tatsaechlichen Startpfade nach Tab- bzw.
+    // Neustartwiederherstellung fest. Fehlende Elterneintraege in beiden
+    // Dateifenstern gezielt ergaenzen; korrekte Listen bleiben unberuehrt.
+    if Assigned(LMDShellFolder1.ActiveFolder) then
+      FStartupParentPath[1] := ExcludeTrailingPathDelimiter(LMDShellFolder1.ActiveFolder.PathName);
+    if Assigned(LMDShellFolder2.ActiveFolder) then
+      FStartupParentPath[2] := ExcludeTrailingPathDelimiter(LMDShellFolder2.ActiveFolder.PathName);
+    EnsureStartupParentEntry(1);
+    EnsureStartupParentEntry(2);
+    // Einmalige Abschlusspruefung auch nach spaet eintreffenden
+    // Shell-Meldungen. Kein Warten und keine laufenden Timerpruefungen.
+    FStartupParentTimer := TTimer.Create(Self);
+    FStartupParentTimer.Enabled := False;
+    FStartupParentTimer.Interval := 1000;
+    FStartupParentTimer.OnTimer := StartupParentTimerTick;
+    FStartupParentTimer.Enabled := True;
 
     // Zuletzt aktive Dateiliste bzw. ZIP-Ansicht wieder aktivieren.
     FActiveListSide := FStartupActiveListSide;
@@ -22569,6 +22792,35 @@ begin
   EnableMemoBufferedPainting;
   if AKey = VK_PRIOR then Memo1.Perform(EM_SCROLL, SB_PAGEUP, 0)
   else if AKey = VK_NEXT then Memo1.Perform(EM_SCROLL, SB_PAGEDOWN, 0);
+end;
+
+procedure TFreePDF64_Form.MemoZoomWheel(Delta: Integer);
+var
+  Steps, NewSize, FirstLine, TopChar, TargetLine: Integer;
+begin
+  // Auch Mausräder mit kleineren Delta-Werten korrekt unterstützen.
+  Inc(FMemoZoomWheelRemainder, Delta);
+  Steps := FMemoZoomWheelRemainder div WHEEL_DELTA;
+  FMemoZoomWheelRemainder := FMemoZoomWheelRemainder mod WHEEL_DELTA;
+  if Steps = 0 then Exit;
+  NewSize := EnsureRange(Memo1.Font.Size + Steps, 8, 32);
+  if NewSize = Memo1.Font.Size then Exit;
+
+  // Den Textanfang der obersten sichtbaren Zeile merken, nicht ihre
+  // Zeilennummer: Durch den neuen Schriftgrad kann sich der Umbruch ändern.
+  FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+  TopChar := Max(0, Integer(Memo1.Perform(EM_LINEINDEX, WPARAM(FirstLine), 0)));
+
+  // Schriftgröße in Punkten; VCL berücksichtigt die aktuelle DPI.
+  // Nur die Schrift ändern, ohne Text oder Suchtreffer neu aufzubauen.
+  Memo1.Font.Size := NewSize;
+
+  FirstLine := Integer(Memo1.Perform(EM_GETFIRSTVISIBLELINE, 0, 0));
+  TargetLine := Integer(Memo1.Perform(EM_LINEFROMCHAR, WPARAM(TopChar), 0));
+  if (TargetLine >= 0) and (TargetLine <> FirstLine) then
+    Memo1.Perform(EM_LINESCROLL, 0, LPARAM(TargetLine - FirstLine))
+  else
+    MemoPreviewUpdatePosition;
 end;
 
 function TFreePDF64_Form.MemoPreviewScrollDirection(const Msg: TMessage): Integer;

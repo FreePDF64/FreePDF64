@@ -351,6 +351,7 @@ begin
     'Enter / F3|Nächster Treffer; bei Bedarf automatisch ins Sichtfeld scrollen.' + #10 +
     'Umschalt+F3|Vorheriger Treffer.' + #10 +
     'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
+    'Strg+Mausrad|Schriftgröße im Memo ändern (8 bis 32 pt), auch bei Fokus im Suchfeld. Über Alle Einstellungen speichern dauerhaft übernehmen.' + #10 +
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
     'Große Textdateien|F3 lädt bei Dateien über 128 KiB zwei benachbarte Abschnitte. Beim Scrollen über Anfang/Ende wird automatisch nachgeladen. Strg+Bild hoch/runter wechselt den Abschnitt. Die Suchleiste zeigt die ungefähre Dateiposition in Prozent; ein Klick darauf ermöglicht den direkten Sprung (0 bis 100 %).' + #10 +

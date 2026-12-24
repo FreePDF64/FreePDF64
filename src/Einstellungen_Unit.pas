@@ -957,12 +957,10 @@ begin
   if FontCB.Checked = True then
   begin
     FreePDF64_Form.Memo1.Font.Name := 'Consolas';
-    FreePDF64_Form.Memo1.Font.Size := 10;
   end
   else
   begin
     FreePDF64_Form.Memo1.Font.Name := 'Courier New';
-    FreePDF64_Form.Memo1.Font.Size := 10;
   end;
 end;
 
