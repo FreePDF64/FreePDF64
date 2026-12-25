@@ -33,9 +33,12 @@ type
   TZipSelectionList = class(TListView)
   private
     FMouseDownFocusIndex: Integer;
+    FExtraRowSpacing: Integer;
   protected
+    procedure CreateWnd; override;
     procedure WndProc(var Message: TMessage); override;
   public
+    procedure SetExtraRowSpacing(AValue: Integer);
     property MouseDownFocusIndex: Integer read FMouseDownFocusIndex write FMouseDownFocusIndex;
   end;
   TEntry = record
@@ -59,6 +62,8 @@ type
     CurrentPath, ArchiveName: string;
     Images: TImageList;
     IconCache: TDictionary<string,Integer>;
+    FIconLogicalSize: Integer;
+    FArchiveIconSource: IUnknown;
     SortIndex: Integer;
     Ascending: Boolean;
     FCloseAtRoot: Boolean;
@@ -82,6 +87,7 @@ type
     FSizeWidth, FSizePPI: Integer;
     FSizeFont: HFONT;
     FSizeWidthDirty: Boolean;
+    procedure UpdateIconSize;
     procedure ClearDisplayRows;
     function MarkedKey(AIndex: Integer): string;
     function NativeSelectedIndex: Integer;
@@ -107,6 +113,8 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    procedure SetExtraRowSpacing(AValue: Integer);
+    procedure SetIconSize(AValue: Integer);
     procedure UpdateSizeColumn;
     procedure CalculateDirectorySizes(All: Boolean);
     procedure OpenArchive(const AFileName: string);
@@ -142,6 +150,12 @@ function SizeColumnWidth(AList: TWinControl; AFont: TFont;
   const Values: TSizeColumnValues; const AdditionalText: string = ''): Integer;
 procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
 procedure InvalidateSortHeader(AList: TWinControl);
+procedure SetNativeListRowSpacing(AWnd: HWND; AValue: Integer; AImmediate: Boolean = False);
+procedure SetNativeShellIconSize(AWnd: HWND; ASize: Integer);
+procedure MapNativeShellIcon(AWnd: HWND; var Msg: TMessage);
+function NormalizeFileIconSize(AValue: Integer): Integer;
+function FileIconSizeAtIndex(AIndex: Integer): Integer;
+function FileIconSizeIndex(AValue: Integer): Integer;
 function ApplyShiftArrowMark(AMarks: TDictionary<string, Byte>; const AKey: string;
   var AMode: TShiftArrowMarkMode): Boolean;
 function IsReadOnlyArchive(const AFileName: string): Boolean;
@@ -482,6 +496,839 @@ function SortRemoveSubclass(Wnd: HWND; Proc: TSortHeaderProc;
 function SortDefSubclass(Wnd: HWND; Msg: UINT; WParam: WPARAM;
   LParam: LPARAM): LRESULT; stdcall; external 'comctl32.dll' name 'DefSubclassProc';
 
+const
+  FileIconSizes: array[0..4] of Integer = (16, 24, 32, 48, 64);
+  ShellIconSubclassID = $F64031;
+  WM_FP_SHELLICONS = WM_APP + 314;
+  FP_IID_ImageList: TGUID = '{46EB5926-582E-4017-9FDF-E8998DAA0950}';
+
+type
+  // Win32 IImageList ABI (CommonControls.h), auch fuer Delphi-Versionen
+  // ohne eigene vollstaendige IImageList-Deklaration.
+  IFPImageList = interface(IUnknown)
+    ['{46EB5926-582E-4017-9FDF-E8998DAA0950}']
+    function Add(Image, Mask: HBITMAP; out Index: Integer): HRESULT; stdcall;
+    function ReplaceIcon(Index: Integer; Icon: HICON; out NewIndex: Integer): HRESULT; stdcall;
+    function SetOverlayImage(Index, Overlay: Integer): HRESULT; stdcall;
+    function Replace(Index: Integer; Image, Mask: HBITMAP): HRESULT; stdcall;
+    function AddMasked(Image: HBITMAP; MaskColor: COLORREF; out Index: Integer): HRESULT; stdcall;
+    function Draw(Params: Pointer): HRESULT; stdcall;
+    function Remove(Index: Integer): HRESULT; stdcall;
+    function GetIcon(Index: Integer; Flags: UINT; out Icon: HICON): HRESULT; stdcall;
+    function GetImageInfo(Index: Integer; Info: Pointer): HRESULT; stdcall;
+    function Copy(Dest: Integer; Source: IUnknown; Src: Integer; Flags: UINT): HRESULT; stdcall;
+    function Merge(Index: Integer; Other: IUnknown; OtherIndex, DX, DY: Integer;
+      const IID: TGUID; out Obj): HRESULT; stdcall;
+    function Clone(const IID: TGUID; out Obj): HRESULT; stdcall;
+    function GetImageRect(Index: Integer; out R: TRect): HRESULT; stdcall;
+    function GetIconSize(out X, Y: Integer): HRESULT; stdcall;
+    function SetIconSize(X, Y: Integer): HRESULT; stdcall;
+    function GetImageCount(out Count: Integer): HRESULT; stdcall;
+    function SetImageCount(Count: UINT): HRESULT; stdcall;
+    function SetBkColor(Color: COLORREF; out Previous: COLORREF): HRESULT; stdcall;
+    function GetBkColor(out Color: COLORREF): HRESULT; stdcall;
+    function BeginDrag(Index, X, Y: Integer): HRESULT; stdcall;
+    function EndDrag: HRESULT; stdcall;
+    function DragEnter(Lock: HWND; X, Y: Integer): HRESULT; stdcall;
+    function DragLeave(Lock: HWND): HRESULT; stdcall;
+    function DragMove(X, Y: Integer): HRESULT; stdcall;
+    function SetDragCursorImage(Other: IUnknown; Index, X, Y: Integer): HRESULT; stdcall;
+    function DragShowNolock(Show: BOOL): HRESULT; stdcall;
+    function GetDragImage(Point, Hotspot: Pointer; const IID: TGUID; out Obj): HRESULT; stdcall;
+    function GetItemFlags(Index: Integer; out Flags: DWORD): HRESULT; stdcall;
+    function GetOverlayImage(Overlay: Integer; out Index: Integer): HRESULT; stdcall;
+  end;
+
+  TShellIconState = class
+    Original, Display, PrivateList: HIMAGELIST;
+    Source: IFPImageList;
+    LogicalSize, PixelSize: Integer;
+    Busy, Pending: Boolean;
+    IndexMap: TDictionary<Integer,Integer>;
+    ReverseMap: TList<Integer>;
+    FirstDynamicIndex, NextRecycle: Integer;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  // Die ersten Felder von NMLVDISPINFOA/W sind identisch; TLVItem ist
+  // Unicode, enthaelt aber dieselben numerischen Felder/Zeigerbreiten.
+  PFPListDispInfo = ^TFPListDispInfo;
+  TFPListDispInfo = record
+    hdr: TNMHdr;
+    item: TLVItem;
+  end;
+
+type
+  TFPGetShellImageListProc = function(Kind: Integer; const IID: TGUID;
+    out Obj: IFPImageList): HRESULT; stdcall;
+  TFPQueryImageListProc = function(List: HIMAGELIST; const IID: TGUID;
+    out Obj: IFPImageList): HRESULT; stdcall;
+
+function FPGetShellImageList(Kind: Integer; const IID: TGUID;
+  out Obj: IFPImageList): HRESULT;
+var M: HMODULE; Proc: TFPGetShellImageListProc;
+begin
+  Obj := nil;
+  Result := E_NOTIMPL;
+  // Nur bei tatsaechlicher Nutzung aufloesen, nie als statischen
+  // Programmstart-Import erzwingen.
+  M := GetModuleHandle(PChar('shell32.dll'));
+  if M = 0 then Exit;
+  Proc := TFPGetShellImageListProc(GetProcAddress(M, 'SHGetImageList'));
+  if Assigned(Proc) then Result := Proc(Kind,IID,Obj);
+end;
+
+function FPQueryImageList(List: HIMAGELIST; const IID: TGUID;
+  out Obj: IFPImageList): HRESULT;
+var M: HMODULE; Proc: TFPQueryImageListProc;
+begin
+  Obj := nil;
+  Result := E_NOTIMPL;
+  if List = 0 then Exit;
+  // Dokumentierter Windows-Name: HIMAGELIST_QueryInterface.
+  // LoadLibrary verwendet den aktiven Side-by-Side-Kontext (ComCtl32 v6).
+  // Fehlt der Export, bleibt die normale Symbolanzeige funktionsfaehig.
+  M := LoadLibrary(PChar('comctl32.dll'));
+  if M = 0 then Exit;
+  try
+    Proc := TFPQueryImageListProc(GetProcAddress(M, 'HIMAGELIST_QueryInterface'));
+    if Assigned(Proc) then Result := Proc(List,IID,Obj);
+  finally
+    FreeLibrary(M);
+  end;
+end;
+
+function FileIconSizeAtIndex(AIndex: Integer): Integer;
+begin
+  Result := FileIconSizes[EnsureRange(AIndex, Low(FileIconSizes), High(FileIconSizes))];
+end;
+
+function FileIconSizeIndex(AValue: Integer): Integer;
+var I: Integer;
+begin
+  Result := 0;
+  for I := Low(FileIconSizes) to High(FileIconSizes) do
+    if FileIconSizes[I] = AValue then Exit(I);
+end;
+
+function NormalizeFileIconSize(AValue: Integer): Integer;
+begin
+  Result := FileIconSizeAtIndex(FileIconSizeIndex(AValue));
+end;
+
+constructor TShellIconState.Create;
+begin
+  inherited;
+  IndexMap := TDictionary<Integer,Integer>.Create;
+  ReverseMap := TList<Integer>.Create;
+end;
+
+destructor TShellIconState.Destroy;
+begin
+  ReverseMap.Free;
+  IndexMap.Free;
+  inherited;
+end;
+
+// Die kleinste ausreichend grosse Windows-Bildliste bevorzugen.
+// Shell-Index bleibt in allen Systemgroessen gleich.
+function BestShellImageList(APixels: Integer): IFPImageList;
+const Kinds: array[0..3] of Integer = (1, 0, 2, 4); // SMALL,LARGE,EXTRALARGE,JUMBO
+var I, X, Y, Best, Score: Integer; Candidate: IFPImageList;
+begin
+  Result := nil;
+  Best := MaxInt;
+  for I := Low(Kinds) to High(Kinds) do
+  begin
+    Candidate := nil;
+    if FPGetShellImageList(Kinds[I], FP_IID_ImageList, Candidate) < 0 then Continue;
+    if not Assigned(Candidate) then Continue;
+    if Candidate.GetIconSize(X,Y) < 0 then Continue;
+    if X < APixels then Score := 10000 + APixels-X else Score := X-APixels;
+    if Score < Best then
+    begin
+      Best := Score;
+      Result := Candidate;
+    end;
+    if Score < 10000 then Break;
+  end;
+end;
+
+function ScaledListIcon(ASource: IFPImageList; AOriginal: HIMAGELIST;
+  AIndex, APixels: Integer): HICON;
+var H, Scaled: HICON;
+begin
+  Result := 0;
+  H := 0;
+  if Assigned(ASource) then
+    if ASource.GetIcon(AIndex, ILD_TRANSPARENT, H) < 0 then H := 0;
+  if (H = 0) and (AOriginal <> 0) then
+    H := ImageList_GetIcon(AOriginal, AIndex, ILD_TRANSPARENT);
+  if H = 0 then Exit;
+  Scaled := HICON(CopyImage(H, IMAGE_ICON, APixels, APixels, 0));
+  if (Scaled <> 0) and (Scaled <> H) then
+  begin
+    DestroyIcon(H);
+    Result := Scaled;
+  end
+  else Result := H;
+end;
+
+function CacheShellIcon(S: TShellIconState; AIndex: Integer): Integer;
+const MaxCachedIcons = 256;
+var H: HICON; Slot, OldIndex: Integer;
+begin
+  if AIndex < 0 then Exit(AIndex);
+  if S.IndexMap.TryGetValue(AIndex, Result) then Exit;
+  Result := -1;
+  H := ScaledListIcon(S.Source, S.Original, AIndex, S.PixelSize);
+  if H = 0 then Exit;
+  try
+    // Nur sichtbare/benutzte Icons, maximal 256 pro Liste. Die ersten
+    // Eintraege gehoeren den Overlays und werden nicht recycelt.
+    if S.ReverseMap.Count < MaxCachedIcons then
+    begin
+      Result := ImageList_AddIcon(S.PrivateList,H);
+      if Result >= 0 then
+      begin
+        while S.ReverseMap.Count <= Result do S.ReverseMap.Add(-1);
+        S.ReverseMap[Result] := AIndex;
+      end;
+    end
+    else
+    begin
+      Slot := EnsureRange(S.NextRecycle,S.FirstDynamicIndex,S.ReverseMap.Count-1);
+      OldIndex := S.ReverseMap[Slot];
+      Result := ImageList_ReplaceIcon(S.PrivateList,Slot,H);
+      if Result >= 0 then
+      begin
+        S.IndexMap.Remove(OldIndex);
+        S.ReverseMap[Slot] := AIndex;
+        S.NextRecycle := Slot+1;
+        if S.NextRecycle >= S.ReverseMap.Count then S.NextRecycle := S.FirstDynamicIndex;
+      end;
+    end;
+    if Result >= 0 then S.IndexMap.AddOrSetValue(AIndex,Result);
+  finally
+    DestroyIcon(H);
+  end;
+end;
+
+procedure RecalculateNativeListMetrics(Wnd: HWND);
+var FontHandle: LRESULT;
+begin
+  if Wnd = 0 then Exit;
+  FontHandle := SendMessage(Wnd,WM_GETFONT,0,0);
+  // Ein identischer WM_SETFONT reicht bei kleiner werdenden Symbolen
+  // nicht immer. Einen echten Wechsel ausloesen und exakt zuruecksetzen.
+  // Keine VCL-Fontzuweisung und kein RecreateWnd.
+  if FontHandle <> 0 then
+    SendMessage(Wnd,WM_SETFONT,0,0);
+  SendMessage(Wnd,WM_SETFONT,WPARAM(FontHandle),0);
+end;
+
+procedure ReleaseShellIcons(Wnd: HWND; S: TShellIconState);
+var OldDisplay: HIMAGELIST;
+begin
+  OldDisplay := S.Display;
+  S.Display := 0;
+  if (OldDisplay <> 0) and
+     (HIMAGELIST(SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_SMALL, 0)) = OldDisplay) and
+     (OldDisplay <> S.Original) then
+    SendMessage(Wnd, LVM_SETIMAGELIST, LVSIL_SMALL, LPARAM(S.Original));
+  if S.PrivateList <> 0 then ImageList_Destroy(S.PrivateList);
+  S.PrivateList := 0;
+  S.Source := nil;
+  S.IndexMap.Clear;
+  S.ReverseMap.Clear;
+  S.FirstDynamicIndex := 0;
+  S.NextRecycle := 0;
+end;
+
+procedure QueueShellIcons(Wnd: HWND; S: TShellIconState);
+begin
+  if not S.Pending and not S.Busy then
+    S.Pending := PostMessage(Wnd, WM_FP_SHELLICONS, 0, 0);
+end;
+
+procedure RefreshShellIcons(Wnd: HWND; S: TShellIconState);
+var OriginalCOM: IFPImageList; X,Y,DPI,I,Index,Mapped: Integer;
+    Info: TSHFileInfo; ShellDefault: HIMAGELIST;
+begin
+  if S.Busy then Exit;
+  S.Pending := False;
+  S.Busy := True;
+  try
+    ReleaseShellIcons(Wnd, S);
+    S.Original := HIMAGELIST(SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_SMALL, 0));
+    if (S.Original = 0) or (S.LogicalSize = 16) then Exit;
+    DPI := GetDpiForWindow(Wnd);
+    if DPI <= 0 then DPI := 96;
+    S.PixelSize := MulDiv(S.LogicalSize,DPI,96);
+    if not ImageList_GetIconSize(S.Original,X,Y) then Exit;
+    if (X = S.PixelSize) and (Y = S.PixelSize) then Exit;
+    OriginalCOM := nil;
+    FPQueryImageList(S.Original, FP_IID_ImageList, OriginalCOM);
+    // Nur bei bekannter Original-Systembildliste die groessere Shell-
+    // Quelle verwenden; bei fremden LMD-Listen zwingend Originalindizes.
+    FillChar(Info,SizeOf(Info),0);
+    ShellDefault := HIMAGELIST(SHGetFileInfo(PChar('folder'),
+      FILE_ATTRIBUTE_DIRECTORY,Info,SizeOf(Info),
+      SHGFI_SYSICONINDEX or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES));
+    if S.Original = ShellDefault then
+    begin
+      // Falls der optionale ComCtl32-Export fehlt, die bekannte
+      // Systembildliste ueber die ebenfalls optionale Shell-API beziehen.
+      if not Assigned(OriginalCOM) then
+        FPGetShellImageList(1,FP_IID_ImageList,OriginalCOM); // SHIL_SMALL
+      S.Source := BestShellImageList(S.PixelSize);
+    end
+    else S.Source := OriginalCOM;
+    if Assigned(S.Source) and (S.Original = ShellDefault) and
+       (S.Source.GetIconSize(X,Y) >= 0) and (X = S.PixelSize) and (Y = S.PixelSize) then
+    begin
+      // Exakt passende Systemgroesse: native Zeichnung ohne eigenen Cache.
+      S.Display := HIMAGELIST(Pointer(S.Source));
+      SendMessage(Wnd,LVM_SETIMAGELIST,LVSIL_SMALL,LPARAM(S.Display));
+      Exit;
+    end;
+    // Nur OwnerData-Listen liefern die Quellindizes ueber GETDISPINFO.
+    if (GetWindowLong(Wnd,GWL_STYLE) and LVS_OWNERDATA) = 0 then Exit;
+    // Ohne IImageList-Zugriff waere die Overlay-Zuordnung nicht sicher.
+    if not Assigned(OriginalCOM) then Exit;
+    S.PrivateList := ImageList_Create(S.PixelSize,S.PixelSize,ILC_COLOR32 or ILC_MASK,16,16);
+    if S.PrivateList = 0 then Exit;
+    // Vorhandene Shell-Overlays (Verknuepfung, Status usw.) in denselben
+    // Slots registrieren; die Zustandsbits der ListItems bleiben erhalten.
+    if Assigned(OriginalCOM) then
+      for I := 1 to 15 do
+      begin
+        Index := -1;
+        if (OriginalCOM.GetOverlayImage(I,Index) >= 0) and (Index >= 0) then
+        begin
+          Mapped := CacheShellIcon(S,Index);
+          if Mapped >= 0 then ImageList_SetOverlayImage(S.PrivateList,Mapped,I);
+        end;
+      end;
+    S.FirstDynamicIndex := S.ReverseMap.Count;
+    S.NextRecycle := S.FirstDynamicIndex;
+    S.Display := S.PrivateList;
+    SendMessage(Wnd,LVM_SETIMAGELIST,LVSIL_SMALL,LPARAM(S.Display));
+  finally
+    // Auch nach einer kleineren Bildliste die native Zeilenhoehe
+    // ausdruecklich neu ermitteln lassen.
+    RecalculateNativeListMetrics(Wnd);
+    if (S.Display <> 0) and
+       (HIMAGELIST(SendMessage(Wnd,LVM_GETIMAGELIST,LVSIL_SMALL,0)) <> S.Display) then
+      SendMessage(Wnd,LVM_SETIMAGELIST,LVSIL_SMALL,LPARAM(S.Display));
+    S.Busy := False;
+    InvalidateRect(Wnd,nil,False);
+  end;
+end;
+
+function ShellIconProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  ALParam: LPARAM; SubclassID, RefData: NativeUInt): LRESULT; stdcall;
+var S: TShellIconState; Data: NativeUInt;
+begin
+  S := TShellIconState(Pointer(RefData));
+  if (Msg = WM_DESTROY) or (Msg = WM_NCDESTROY) then
+  begin
+    S.Busy := True;
+    ReleaseShellIcons(Wnd,S);
+    SortRemoveSubclass(Wnd,ShellIconProc,SubclassID);
+    S.Free;
+    Result := SortDefSubclass(Wnd,Msg,WParam,ALParam);
+    Exit;
+  end;
+  if S.Busy then
+  begin
+    Result := SortDefSubclass(Wnd,Msg,WParam,ALParam);
+    Exit;
+  end;
+  if Msg = WM_FP_SHELLICONS then
+  begin
+    if S.Pending then
+    begin
+      S.Pending := False;
+      RefreshShellIcons(Wnd,S);
+    end;
+    Result := 0;
+    Exit;
+  end;
+  if (Msg = LVM_SETIMAGELIST) and (WParam = LVSIL_SMALL) then
+  begin
+    if (S.Display <> 0) and (HIMAGELIST(ALParam) = S.Display) then
+    begin
+      Result := SortDefSubclass(Wnd,Msg,WParam,ALParam);
+      Exit;
+    end;
+    // LMD weist bei Refreshs oft dasselbe Quellhandle erneut zu. Die
+    // gewaehlte Groesse dann nicht kurzzeitig durch Standard ersetzen.
+    if (S.Display <> 0) and (HIMAGELIST(ALParam) = S.Original) and
+       (HIMAGELIST(SendMessage(Wnd,LVM_GETIMAGELIST,LVSIL_SMALL,0)) = S.Display) then
+    begin
+      Result := LRESULT(S.Original);
+      Exit;
+    end;
+    // Eine wirklich neue Quellbildliste uebernehmen; nie unsere
+    // private Liste als fremden Rueckgabewert zurueckgeben.
+    S.Busy := True;
+    try
+      ReleaseShellIcons(Wnd,S);
+      Result := SortDefSubclass(Wnd,Msg,WParam,ALParam);
+      S.Original := HIMAGELIST(ALParam);
+    finally
+      S.Busy := False;
+    end;
+    QueueShellIcons(Wnd,S);
+    Exit;
+  end;
+  Result := SortDefSubclass(Wnd,Msg,WParam,ALParam);
+  if Msg = $02E3 then // WM_DPICHANGED_AFTERPARENT
+  begin
+    Data := 0;
+    if SortGetSubclass(Wnd,ShellIconProc,SubclassID,Data) and (Data = RefData) then
+      QueueShellIcons(Wnd,S);
+  end;
+end;
+
+procedure SetNativeShellIconSize(AWnd: HWND; ASize: Integer);
+var Data: NativeUInt; S: TShellIconState;
+begin
+  if AWnd = 0 then Exit;
+  ASize := NormalizeFileIconSize(ASize);
+  Data := 0;
+  if SortGetSubclass(AWnd,ShellIconProc,ShellIconSubclassID,Data) then
+  begin
+    S := TShellIconState(Pointer(Data));
+    if S.LogicalSize = ASize then
+    begin
+      if S.Pending or ((S.Display <> 0) and
+        (HIMAGELIST(SendMessage(AWnd,LVM_GETIMAGELIST,LVSIL_SMALL,0)) <> S.Display)) then
+        RefreshShellIcons(AWnd,S);
+      Exit;
+    end;
+    S.LogicalSize := ASize;
+    if ASize = 16 then
+    begin
+      S.Busy := True;
+      S.Pending := False;
+      ReleaseShellIcons(AWnd,S);
+      RecalculateNativeListMetrics(AWnd);
+      SortRemoveSubclass(AWnd,ShellIconProc,ShellIconSubclassID);
+      S.Free;
+      InvalidateRect(AWnd,nil,False);
+    end
+    else RefreshShellIcons(AWnd,S);
+    Exit;
+  end;
+  // 16 ist der unveraenderte native Standard: kein Hook/Cache.
+  if ASize = 16 then Exit;
+  S := TShellIconState.Create;
+  S.LogicalSize := ASize;
+  if SortSetSubclass(AWnd,ShellIconProc,ShellIconSubclassID,NativeUInt(S)) then
+    RefreshShellIcons(AWnd,S)
+  else S.Free;
+end;
+
+procedure MapNativeShellIcon(AWnd: HWND; var Msg: TMessage);
+var Data: NativeUInt; S: TShellIconState; D: PFPListDispInfo;
+begin
+  if (Msg.Msg <> CN_NOTIFY) or (Msg.LParam = 0) then Exit;
+  D := PFPListDispInfo(Msg.LParam);
+  if (D^.hdr.hwndFrom <> AWnd) or
+     ((D^.hdr.code <> LVN_GETDISPINFOA) and (D^.hdr.code <> LVN_GETDISPINFOW)) or
+     ((D^.item.mask and LVIF_IMAGE) = 0) or (D^.item.iImage < 0) then Exit;
+  Data := 0;
+  if not SortGetSubclass(AWnd,ShellIconProc,ShellIconSubclassID,Data) then Exit;
+  S := TShellIconState(Pointer(Data));
+  if (S.PrivateList = 0) or (S.Display <> S.PrivateList) then Exit;
+  D^.item.iImage := CacheShellIcon(S,D^.item.iImage);
+  // Den kompakten Cacheindex nie als urspruenglichen Shellindex merken.
+  D^.item.mask := D^.item.mask and not LVIF_DI_SETITEM;
+end;
+
+// Eine eigene, leere State-ImageList vergroessert ausschliesslich die
+// native Zeilenhoehe. Die Shell-/Archiv-SmallImages bleiben unangetastet.
+// Pro HWND ein kleiner Zustand; kein Zeichnen oder Messen pro Datei.
+const
+  RowSpacingSubclassID = $F64030;
+  WM_FP_ROWSPACING = WM_APP + 313;
+
+type
+  PRowSpacingState = ^TRowSpacingState;
+  TRowSpacingState = record
+    Extra: Integer;
+    BaseHeight, BasePPI: Integer;
+    BaseFont: LRESULT;
+    BaseSmallList: HIMAGELIST;
+    Spacer: HIMAGELIST;
+    Busy, Pending, NeedRows: Boolean;
+  end;
+
+procedure QueueRowSpacing(Wnd: HWND; S: PRowSpacingState);
+begin
+  if not S^.Pending and not S^.Busy then
+    S^.Pending := PostMessage(Wnd, WM_FP_ROWSPACING, 0, 0);
+end;
+
+function CreateRowSpacer(AHeight: Integer): HIMAGELIST;
+var B: Vcl.Graphics.TBitmap;
+begin
+  Result := ImageList_Create(1,Max(1,AHeight),ILC_COLOR32 or ILC_MASK,1,1);
+  if Result = 0 then Exit;
+  // Eine tatsaechlich vorhandene transparente Grafik: leere Bildlisten
+  // werden von einigen Common-Controls-Versionen bei der Groessen-
+  // berechnung ignoriert, insbesondere nach dem Verkleinern.
+  B := Vcl.Graphics.TBitmap.Create;
+  try
+    B.PixelFormat := pf24bit;
+    B.SetSize(1,Max(1,AHeight));
+    B.Canvas.Brush.Color := clFuchsia;
+    B.Canvas.FillRect(Rect(0,0,B.Width,B.Height));
+    if ImageList_AddMasked(Result,B.Handle,ColorToRGB(clFuchsia)) < 0 then
+    begin
+      ImageList_Destroy(Result);
+      Result := 0;
+    end;
+  finally
+    B.Free;
+  end;
+end;
+
+procedure ReleaseRowSpacer(Wnd: HWND; S: PRowSpacingState;
+  ResetMetrics: Boolean = True);
+var OldSpacer, Neutral: HIMAGELIST;
+begin
+  OldSpacer := S^.Spacer;
+  if OldSpacer = 0 then Exit;
+  S^.Spacer := 0;
+  if HIMAGELIST(SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_STATE, 0)) = OldSpacer then
+  begin
+    // Ein NULL-Handle allein kann die zuletzt verwendete State-Bildhoehe
+    // im nativen ListView stehen lassen. Zuerst eine echte, minimale
+    // Bildliste zuweisen, damit auch die gespeicherten Masse schrumpfen.
+    Neutral := 0;
+    if ResetMetrics then
+      Neutral := CreateRowSpacer(1);
+    try
+      if Neutral <> 0 then
+        SendMessage(Wnd, LVM_SETIMAGELIST, LVSIL_STATE, LPARAM(Neutral));
+      SendMessage(Wnd, LVM_SETIMAGELIST, LVSIL_STATE, 0);
+    finally
+      if Neutral <> 0 then ImageList_Destroy(Neutral);
+    end;
+    if ResetMetrics then RecalculateNativeListMetrics(Wnd);
+  end;
+  ImageList_Destroy(OldSpacer);
+end;
+
+function NativeRowHeight(Wnd: HWND): Integer;
+var R, Adjacent: TRect; Index, Count, Other: Integer;
+begin
+  Result := 0;
+  Count := Integer(SendMessage(Wnd,LVM_GETITEMCOUNT,0,0));
+  if Count <= 0 then Exit;
+  Index := EnsureRange(Integer(SendMessage(Wnd,LVM_GETTOPINDEX,0,0)),0,Count-1);
+  R := Default(TRect);
+  R.Left := LVIR_BOUNDS;
+  if SendMessage(Wnd,LVM_GETITEMRECT,WPARAM(Index),LPARAM(@R)) = 0 then Exit;
+  Result := Max(0,R.Bottom-R.Top);
+  // Wirklicher Zeilenabstand: Abstand zweier Zeilenoberkanten. Die
+  // Bounds eines Einzelitems koennen theoretisch nur Text/Icon umfassen.
+  if Count > 1 then
+  begin
+    if Index < Count-1 then Other := Index+1 else Other := Index-1;
+    Adjacent := Default(TRect);
+    Adjacent.Left := LVIR_BOUNDS;
+    if SendMessage(Wnd,LVM_GETITEMRECT,WPARAM(Other),LPARAM(@Adjacent)) <> 0 then
+      if Adjacent.Top <> R.Top then Result := Abs(Adjacent.Top-R.Top);
+  end;
+end;
+
+procedure RebuildNativeReportGeometry(Wnd: HWND);
+const
+  FP_LVM_SETVIEW = LVM_FIRST + 142;
+  FP_LVM_GETVIEW = LVM_FIRST + 143;
+  FP_VIEW_DETAILS = 1;
+  FP_VIEW_LIST = 3;
+var TopIndex, NewTop, HPos, NewHPos, H, DeltaY: Integer;
+    SI: TScrollInfo;
+    WasVisible: Boolean;
+begin
+  // Nur bei nachgewiesenem falschem Zeilenmass. Der native Layoutwechsel
+  // bleibt am selben HWND; keine Shell-Navigation, keine Sortierung, keine
+  // Aenderung von Selektion oder Fokus.
+  if SendMessage(Wnd,FP_LVM_GETVIEW,0,0) <> FP_VIEW_DETAILS then Exit;
+  TopIndex := Max(0,Integer(SendMessage(Wnd,LVM_GETTOPINDEX,0,0)));
+  SI := Default(TScrollInfo);
+  SI.cbSize := SizeOf(SI);
+  SI.fMask := SIF_POS;
+  HPos := 0;
+  if GetScrollInfo(Wnd,SB_HORZ,SI) then HPos := SI.nPos;
+  WasVisible := IsWindowVisible(Wnd) and (GetProp(Wnd,PChar('SysSetRedraw')) = 0);
+  if WasVisible then SendMessage(Wnd,WM_SETREDRAW,0,0);
+  try
+    if SendMessage(Wnd,FP_LVM_SETVIEW,FP_VIEW_LIST,0) = 1 then
+    begin
+      SendMessage(Wnd,FP_LVM_SETVIEW,FP_VIEW_DETAILS,0);
+      // Zur Sicherheit den urspruenglichen Report-Stil beibehalten, auch
+      // falls der native Rueckwechsel wider Erwarten abgelehnt wird.
+      if SendMessage(Wnd,FP_LVM_GETVIEW,0,0) <> FP_VIEW_DETAILS then
+        SetWindowLong(Wnd,GWL_STYLE,
+          (GetWindowLong(Wnd,GWL_STYLE) and not LVS_TYPEMASK) or LVS_REPORT);
+      NewTop := Max(0,Integer(SendMessage(Wnd,LVM_GETTOPINDEX,0,0)));
+      H := NativeRowHeight(Wnd);
+      DeltaY := (TopIndex-NewTop)*H;
+      NewHPos := 0;
+      SI.fMask := SIF_POS;
+      if GetScrollInfo(Wnd,SB_HORZ,SI) then NewHPos := SI.nPos;
+      if (HPos <> NewHPos) or (DeltaY <> 0) then
+        SendMessage(Wnd,LVM_SCROLL,WPARAM(HPos-NewHPos),LPARAM(DeltaY));
+    end;
+  finally
+    if WasVisible then
+    begin
+      SendMessage(Wnd,WM_SETREDRAW,1,0);
+      InvalidateRect(Wnd,nil,False);
+      if ListView_GetHeader(Wnd) <> 0 then InvalidateRect(ListView_GetHeader(Wnd),nil,False);
+    end;
+  end;
+end;
+
+function RowBaselineMatches(Wnd: HWND; S: PRowSpacingState): Boolean;
+var DPI: Integer;
+begin
+  DPI := GetDpiForWindow(Wnd);
+  if DPI <= 0 then DPI := 96;
+  Result := (S^.BaseHeight > 0) and (S^.BasePPI = DPI) and
+    (S^.BaseFont = SendMessage(Wnd,WM_GETFONT,0,0)) and
+    (S^.BaseSmallList = HIMAGELIST(SendMessage(Wnd,LVM_GETIMAGELIST,LVSIL_SMALL,0)));
+end;
+
+procedure RefreshRowSpacing(Wnd: HWND; S: PRowSpacingState; RepairView: Boolean = False);
+var BaseHeight, TargetHeight, ActualHeight, ImageHeight, Delta, DPI: Integer;
+    H: HIMAGELIST;
+begin
+  if S^.Busy then Exit;
+  S^.Pending := False;
+  S^.Busy := True;
+  try
+    ReleaseRowSpacer(Wnd, S);
+    S^.NeedRows := False;
+    if S^.Extra = 0 then Exit;
+    if (GetWindowLong(Wnd, GWL_STYLE) and LVS_TYPEMASK) <> LVS_REPORT then Exit;
+    // Niemals vorhandene Statusbilder/Checkboxen zerstoeren oder ersetzen.
+    if SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_STATE, 0) <> 0 then Exit;
+    if (SendMessage(Wnd, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) and LVS_EX_CHECKBOXES) <> 0 then Exit;
+    BaseHeight := NativeRowHeight(Wnd);
+    if BaseHeight <= 0 then
+    begin
+      S^.NeedRows := True;
+      Exit;
+    end;
+    DPI := GetDpiForWindow(Wnd);
+    if DPI <= 0 then DPI := 96;
+    // Gleiche Schrift und Symbolgroesse: eine ggf. noch im nativen
+    // Cache verbliebene Zusatzhoehe niemals wieder als Basis addieren.
+    if RowBaselineMatches(Wnd,S) then
+    begin
+      if RepairView and (BaseHeight <> S^.BaseHeight) then
+      begin
+        RebuildNativeReportGeometry(Wnd);
+        BaseHeight := NativeRowHeight(Wnd);
+      end;
+      if BaseHeight <= 0 then BaseHeight := S^.BaseHeight
+      else BaseHeight := Min(BaseHeight,S^.BaseHeight);
+    end;
+    S^.BaseHeight := BaseHeight;
+    S^.BasePPI := DPI;
+    S^.BaseFont := SendMessage(Wnd, WM_GETFONT, 0, 0);
+    S^.BaseSmallList := HIMAGELIST(SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_SMALL, 0));
+    TargetHeight := BaseHeight + MulDiv(S^.Extra, DPI, 96);
+    ImageHeight := TargetHeight;
+    H := CreateRowSpacer(ImageHeight);
+    if H = 0 then Exit;
+    S^.Spacer := H;
+    SendMessage(Wnd, LVM_SETIMAGELIST, LVSIL_STATE, LPARAM(H));
+    // Je nach Common-Controls-Version kann ein nativer Rand hinzukommen.
+    // Einmalig auf die tatsaechliche Zeilenhoehe kalibrieren.
+    ActualHeight := NativeRowHeight(Wnd);
+    if (ActualHeight > 0) and (ActualHeight <> TargetHeight) then
+    begin
+      Delta := TargetHeight - ActualHeight;
+      ReleaseRowSpacer(Wnd, S);
+      H := CreateRowSpacer(Max(1,ImageHeight+Delta));
+      if H <> 0 then
+      begin
+        S^.Spacer := H;
+        SendMessage(Wnd, LVM_SETIMAGELIST, LVSIL_STATE, LPARAM(H));
+      end;
+    end;
+    // Bei expliziter Einstellung auch die Verkleinerung kontrollieren.
+    // Eine reine Invalidierung der Liste setzt die Zeilenmaße nicht neu.
+    ActualHeight := NativeRowHeight(Wnd);
+    if RepairView and (ActualHeight > 0) and (ActualHeight <> TargetHeight) then
+      RebuildNativeReportGeometry(Wnd);
+  finally
+    S^.Busy := False;
+    InvalidateRect(Wnd,nil,False);
+  end;
+end;
+
+function RowSpacingProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  ALParam: LPARAM; SubclassID, RefData: NativeUInt): LRESULT; stdcall;
+var S: PRowSpacingState; Data: NativeUInt;
+begin
+  S := PRowSpacingState(Pointer(RefData));
+  if (Msg = WM_DESTROY) or (Msg = WM_NCDESTROY) then
+  begin
+    S^.Busy := True;
+    ReleaseRowSpacer(Wnd, S, False);
+    SortRemoveSubclass(Wnd, RowSpacingProc, SubclassID);
+    Dispose(S);
+    Result := SortDefSubclass(Wnd, Msg, WParam, ALParam);
+    Exit;
+  end;
+  if S^.Busy then
+  begin
+    Result := SortDefSubclass(Wnd, Msg, WParam, ALParam);
+    Exit;
+  end;
+  if Msg = WM_FP_ROWSPACING then
+  begin
+    if S^.Pending then
+    begin
+      S^.Pending := False;
+      RefreshRowSpacing(Wnd, S);
+    end;
+    Result := 0;
+    Exit;
+  end;
+  // Scrollen, Zeichnen und Tastatur unveraendert weiterreichen. Bei
+  // solchen Nachrichten kann die Liste innerhalb des Handlers verschwinden.
+  case Msg of
+    WM_SETFONT, $02E3, WM_THEMECHANGED, LVM_SETIMAGELIST,
+    LVM_SETITEMCOUNT, LVM_INSERTITEMA, LVM_INSERTITEMW: ;
+  else
+    Result := SortDefSubclass(Wnd, Msg, WParam, ALParam);
+    Exit;
+  end;
+  // Bei einer fremden State-ImageList zuerst unsere eigene abmelden.
+  if (Msg = LVM_SETIMAGELIST) and (WParam = LVSIL_STATE) and
+     (S^.Spacer <> 0) and (HIMAGELIST(ALParam) <> S^.Spacer) then
+  begin
+    if (ALParam = 0) and (S^.Extra > 0) and
+       (HIMAGELIST(SendMessage(Wnd,LVM_GETIMAGELIST,LVSIL_STATE,0)) = S^.Spacer) then
+    begin
+      // Die Original-State-Liste war leer. LMDs redundantes Setzen
+      // von NULL darf den aktiven Benutzerabstand nicht aufheben.
+      Result := 0;
+      Exit;
+    end;
+    S^.Busy := True;
+    try
+      ReleaseRowSpacer(Wnd, S);
+    finally
+      S^.Busy := False;
+    end;
+  end;
+  Result := SortDefSubclass(Wnd, Msg, WParam, ALParam);
+  Data := 0;
+  if not SortGetSubclass(Wnd, RowSpacingProc, SubclassID, Data) then Exit;
+  if Data <> RefData then Exit;
+  if S^.Extra = 0 then Exit;
+  case Msg of
+    WM_SETFONT, $02E3, WM_THEMECHANGED:
+      QueueRowSpacing(Wnd, S);
+    LVM_SETIMAGELIST:
+      if (WParam = LVSIL_SMALL) or (WParam = LVSIL_STATE) then
+        QueueRowSpacing(Wnd, S);
+    LVM_SETITEMCOUNT, LVM_INSERTITEMA, LVM_INSERTITEMW:
+      if S^.NeedRows then QueueRowSpacing(Wnd, S);
+  end;
+end;
+
+procedure SetNativeListRowSpacing(AWnd: HWND; AValue: Integer; AImmediate: Boolean);
+var Data: NativeUInt; S: PRowSpacingState; ActualHeight: Integer;
+begin
+  if AWnd = 0 then Exit;
+  AValue := EnsureRange(AValue, 0, 10);
+  Data := 0;
+  if SortGetSubclass(AWnd, RowSpacingProc, RowSpacingSubclassID, Data) then
+  begin
+    S := PRowSpacingState(Pointer(Data));
+    if S^.Extra = AValue then
+    begin
+      if AImmediate and S^.Pending then RefreshRowSpacing(AWnd,S,True);
+      if not (AImmediate and (AValue = 0) and RowBaselineMatches(AWnd,S) and
+         (NativeRowHeight(AWnd) > 0) and (NativeRowHeight(AWnd) <> S^.BaseHeight)) then Exit;
+    end;
+    S^.Extra := AValue;
+    S^.Pending := False;
+    if AValue = 0 then
+    begin
+      S^.Busy := True;
+      try
+        ReleaseRowSpacer(AWnd, S);
+        // Falls der native Cache trotz geloeschter State-Liste noch
+        // zu gross ist, die Report-Geometrie am gleichen HWND erneuern.
+        // Danach erst die Basis aufgeben, wenn 0 wirklich erreicht ist.
+        if AImmediate and RowBaselineMatches(AWnd,S) and
+           (SendMessage(AWnd,LVM_GETIMAGELIST,LVSIL_STATE,0) = 0) and
+           (NativeRowHeight(AWnd) <> S^.BaseHeight) and
+           (NativeRowHeight(AWnd) > 0) then
+          RebuildNativeReportGeometry(AWnd);
+      finally
+        S^.Busy := False;
+      end;
+      S^.NeedRows := False;
+      ActualHeight := NativeRowHeight(AWnd);
+      if not RowBaselineMatches(AWnd,S) or (ActualHeight = S^.BaseHeight) then
+      begin
+        SortRemoveSubclass(AWnd, RowSpacingProc, RowSpacingSubclassID);
+        Dispose(S);
+      end;
+      // Falls 0 noch nicht messbar ist, die urspruengliche Basishoehe
+      // bis zum naechsten expliziten Wechsel/Destroy behalten. Keine
+      // erneute Addition auf einen eventuell veralteten nativen Cache.
+      InvalidateRect(AWnd, nil, False);
+    end
+    else if AImmediate then RefreshRowSpacing(AWnd, S, True)
+    else QueueRowSpacing(AWnd, S);
+    Exit;
+  end;
+  // Standard 0: kein Hook, keine Hilfsbildliste.
+  if AValue = 0 then Exit;
+  New(S);
+  S^ := Default(TRowSpacingState);
+  S^.Extra := AValue;
+  if SortSetSubclass(AWnd, RowSpacingProc, RowSpacingSubclassID, NativeUInt(S)) then
+  begin
+    if AImmediate then RefreshRowSpacing(AWnd, S, True)
+    else QueueRowSpacing(AWnd, S);
+  end
+  else Dispose(S);
+end;
+
+procedure TZipSelectionList.CreateWnd;
+begin
+  inherited;
+  SetNativeListRowSpacing(Handle, FExtraRowSpacing);
+end;
+
+procedure TZipSelectionList.SetExtraRowSpacing(AValue: Integer);
+begin
+  FExtraRowSpacing := EnsureRange(AValue, 0, 10);
+  if HandleAllocated then SetNativeListRowSpacing(Handle, FExtraRowSpacing, True);
+end;
+
+procedure TFreePDFZipList.SetExtraRowSpacing(AValue: Integer);
+begin
+  if Assigned(List) then TZipSelectionList(List).SetExtraRowSpacing(AValue);
+end;
+
 function SortHeaderProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
   ALParam: LPARAM; SubclassID, RefData: NativeUInt): LRESULT; stdcall;
 var DC: HDC; R, Client: TRect; Col, DPI, X, Y, W, V, Saved: Integer;
@@ -591,6 +1438,7 @@ begin
     if (Message.Msg = WM_SETFONT) or (Message.Msg = $02E3) then
     begin
       TFreePDFZipList(Owner).FSizeWidthDirty := True;
+      if Message.Msg = $02E3 then TFreePDFZipList(Owner).UpdateIconSize;
       if HandleAllocated then PostMessage(Handle, WM_APP + 301, 0, 0);
     end
     else if Message.Msg = WM_APP + 301 then
@@ -704,6 +1552,34 @@ begin
     List.Columns[1].Width := FSizeWidth;
 end;
 
+procedure TFreePDFZipList.UpdateIconSize;
+var PPI, Pixels: Integer;
+begin
+  if not Assigned(Images) or not Assigned(List) then Exit;
+  PPI := List.CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  Pixels := MulDiv(FIconLogicalSize,PPI,96);
+  if (Images.Width = Pixels) and (Images.Height = Pixels) then Exit;
+  // Cacheindizes werden mit einer neuen Bildliste ungueltig. Keine
+  // Neu-Navigation und kein erneutes Lesen des Archivs erforderlich.
+  ClearDisplayRows;
+  IconCache.Clear;
+  FArchiveIconSource := nil;
+  Images.SetSize(Pixels,Pixels);
+  // Auch eine synchron erzwungene OnData-Abfrage waehrend SetSize
+  // darf keine alten Bildindizes in den Anzeige-Cache uebernehmen.
+  ClearDisplayRows;
+  IconCache.Clear;
+  if List.HandleAllocated then RecalculateNativeListMetrics(List.Handle);
+  List.Invalidate;
+end;
+
+procedure TFreePDFZipList.SetIconSize(AValue: Integer);
+begin
+  FIconLogicalSize := NormalizeFileIconSize(AValue);
+  UpdateIconSize;
+end;
+
 constructor TFreePDFZipList.Create(AOwner: TComponent);
 var S: string; C: TListColumn;
 begin
@@ -726,7 +1602,8 @@ begin
   Images.Masked := True;
   Images.DrawingStyle := dsTransparent;
   Images.BkColor := clNone;
-  Images.Width := MulDiv(16, CurrentPPI, 96);
+  FIconLogicalSize := 16;
+  Images.Width := MulDiv(FIconLogicalSize, CurrentPPI, 96);
   Images.Height := Images.Width;
   Ascending := True;
   List := TZipSelectionList.Create(Self); List.Parent := Self; List.Align := alClient;
@@ -1718,14 +2595,36 @@ begin
 end;
 function TFreePDFZipList.IconFor(const E: TEntry): Integer;
 var K,N: string; Info: TSHFileInfo; Attr: DWORD;
+    Source: IFPImageList; H: HICON; SystemList: HIMAGELIST;
 begin
   if E.Folder then begin K := '<folder>'; N := 'folder'; Attr := FILE_ATTRIBUTE_DIRECTORY; end
   else begin K := LowerCase(ExtractFileExt(E.Name)); N := 'file'+K; Attr := FILE_ATTRIBUTE_NORMAL; end;
   if IconCache.TryGetValue(K,Result) then Exit;
   Result := -1; FillChar(Info,SizeOf(Info),0);
-  if SHGetFileInfo(PChar(N),Attr,Info,SizeOf(Info),SHGFI_ICON or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES) <> 0 then
-  try Result := ImageList_AddIcon(Images.Handle,Info.hIcon);
-  finally if Info.hIcon <> 0 then DestroyIcon(Info.hIcon); end;
+  if FIconLogicalSize > 16 then
+  begin
+    SystemList := HIMAGELIST(SHGetFileInfo(PChar(N),Attr,Info,SizeOf(Info),
+      SHGFI_SYSICONINDEX or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES));
+    if SystemList <> 0 then
+    begin
+      if not Assigned(FArchiveIconSource) then FArchiveIconSource := BestShellImageList(Images.Width);
+      Source := nil;
+      if Assigned(FArchiveIconSource) then
+        FArchiveIconSource.QueryInterface(FP_IID_ImageList,Source);
+      H := ScaledListIcon(Source,SystemList,Info.iIcon,Images.Width);
+      if H <> 0 then
+        try Result := ImageList_AddIcon(Images.Handle,H);
+        finally DestroyIcon(H); end;
+    end;
+  end;
+  if Result < 0 then
+  begin
+    FillChar(Info,SizeOf(Info),0);
+    if SHGetFileInfo(PChar(N),Attr,Info,SizeOf(Info),
+       SHGFI_ICON or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES) <> 0 then
+      try Result := ImageList_AddIcon(Images.Handle,Info.hIcon);
+      finally if Info.hIcon <> 0 then DestroyIcon(Info.hIcon); end;
+  end;
   IconCache.AddOrSetValue(K,Result);
 end;
 procedure TFreePDFZipList.SortEntries;

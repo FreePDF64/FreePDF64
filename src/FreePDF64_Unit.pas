@@ -241,6 +241,7 @@ type
     Allemarkieren1: TMenuItem;
     Aktualisieren1: TMenuItem;
     Ansicht1: TMenuItem;
+    Schriftarten1: TMenuItem;
     N2: TMenuItem;
     ShowFolders1: TMenuItem;
     Btn_Rename: TSpeedButton;
@@ -450,6 +451,10 @@ type
     procedure Systemdateienanzeigen1Click(Sender: TObject);
     procedure TatsaechlicheNamen1Click(Sender: TObject);
     procedure Einstellungen1Click(Sender: TObject);
+    procedure SchriftartenClick(Sender: TObject);
+    procedure SchriftVorschauClick(Sender: TObject);
+    procedure SchriftSymbolgroesseChange(Sender: TObject);
+    procedure SchriftZusatzabstandChange(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure PDF_ErstellungClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
@@ -800,6 +805,8 @@ type
       FSizeColumnPath: array[1..2] of string;
       FHeaderTracking: array[1..2] of Boolean;
       FListSubclassHandle1, FListSubclassHandle2: HWND;
+      FListExtraSpacing: Integer;
+      FFileIconSize: Integer;
       FFitColumns: Boolean;
       FColumnGuardActive: Boolean;
       FStatusUpdatePending: Boolean;
@@ -1012,6 +1019,14 @@ type
       procedure LoadZipMeta(AList: TLMDShellList);
       procedure NavigateRootL;
       procedure NavigateRootR;
+      procedure ApplyInterfaceFonts;
+      procedure VisitInterfaceFonts(AGroup: Integer; const AVisit: TProc<TFont>);
+      procedure ApplyInterfaceFont(AGroup: Integer; const AName: string;
+        ASize: Integer; AStyle: TFontStyles);
+      procedure RefreshInterfaceFontLayout;
+      procedure ApplyInterfaceRowSpacing;
+      procedure ApplyFileIconSize(AValue: Integer);
+      procedure RedrawFileListSettings;
       procedure InitDriveBars;
       procedure InitFolderTabs;
       procedure QueueFolderTabLayout(Sender: TObject);
@@ -1264,7 +1279,7 @@ uses
   Seiten_Unit, Favoriten_Unit, Favoriten2_Unit, Auswahl_Unit,
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
-  Dateianlage_Unit, Status_Unit, Anleitung_Unit, uFreePDFSearchProcess,
+  Dateianlage_Unit, Status_Unit, Anleitung_Unit, uFreePDFSearchProcess, Winapi.CommDlg,
   uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher; 
 
 {$R *.DFM}
@@ -4406,7 +4421,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '24.12.2026';
+  Datum := '25.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -11218,6 +11233,458 @@ begin
     NIL, NIL, SW_SHOWNORMAL)
 end;
 
+function InterfaceFontStyleText(AFont: TFont): string;
+begin
+  Result := AFont.Name + ', ' + IntToStr(AFont.Size) + ' pt';
+  if fsBold in AFont.Style then Result := Result + ', Fett';
+  if fsItalic in AFont.Style then Result := Result + ', Kursiv';
+end;
+
+function InterfaceFontStyleToInt(AStyle: TFontStyles): Integer;
+begin
+  Result := 0;
+  if fsBold in AStyle then Result := Result or 1;
+  if fsItalic in AStyle then Result := Result or 2;
+end;
+
+function InterfaceFontStyleFromInt(AValue: Integer): TFontStyles;
+begin
+  Result := [];
+  if (AValue and 1) <> 0 then Include(Result, fsBold);
+  if (AValue and 2) <> 0 then Include(Result, fsItalic);
+end;
+
+function SemiboldFamily(const AName: string): string;
+const
+  Suffixes: array[0..5] of string =
+    (' Semibold', ' Semi Bold', ' DemiBold', ' Demi Bold', ' Halbfett', ' Semi-Bold');
+var I: Integer;
+begin
+  Result := '';
+  for I := Low(Suffixes) to High(Suffixes) do
+  begin
+    if EndsText(Suffixes[I], AName) and (Screen.Fonts.IndexOf(AName) >= 0) then
+      Exit(AName);
+    if Screen.Fonts.IndexOf(AName + Suffixes[I]) >= 0 then
+      Exit(AName + Suffixes[I]);
+  end;
+end;
+
+procedure TFreePDF64_Form.SchriftVorschauClick(Sender: TObject);
+var
+  B: TButton;
+  L, Info: TLabel;
+  CF: TChooseFont;
+  LF: TLogFont;
+  N, Semi: string;
+  S: Integer;
+  Styles: TFontStyles;
+begin
+  B := Sender as TButton;
+  L := TLabel(B.Owner.FindComponent('Preview' + IntToStr(B.Tag)));
+  Info := TLabel(B.Owner.FindComponent('Info' + IntToStr(B.Tag)));
+  // Windows-Schriftdialog direkt verwenden: TFontDialog reduziert
+  // die Gewichtung auf Normal/Fett und verliert echtes Halbfett.
+  LF := Default(TLogFont);
+  if Winapi.Windows.GetObject(L.Font.Handle, SizeOf(LF), @LF) = 0 then Exit;
+  CF := Default(TChooseFont);
+  CF.lStructSize := SizeOf(CF);
+  CF.hwndOwner := TForm(B.Owner).Handle;
+  CF.lpLogFont := @LF;
+  CF.Flags := CF_SCREENFONTS or CF_INITTOLOGFONTSTRUCT or
+    CF_FORCEFONTEXIST or CF_LIMITSIZE;
+  CF.nSizeMin := 8;
+  if B.Tag = 1 then CF.nSizeMax := 24 else CF.nSizeMax := 12;
+  if not Winapi.CommDlg.ChooseFont(CF) then Exit;
+
+  N := string(PChar(@LF.lfFaceName[0]));
+  S := EnsureRange((CF.iPointSize + 5) div 10, CF.nSizeMin, CF.nSizeMax);
+  Styles := [];
+  if LF.lfItalic <> 0 then Include(Styles, fsItalic);
+  if LF.lfWeight = FW_SEMIBOLD then
+  begin
+    Semi := SemiboldFamily(N);
+    if Semi = '' then
+    begin
+      ShowMessage('Halbfett ist für diese Schrift nicht als eigene ' +
+        'Windows-Schriftfamilie verfügbar. Bitte wählen Sie eine ' +
+        'Semibold-Schriftfamilie oder Normal/Fett.');
+      Exit;
+    end;
+    N := Semi;
+  end
+  else if LF.lfWeight >= FW_BOLD then Include(Styles, fsBold);
+
+  L.Font.Name := N;
+  L.Font.Size := S;
+  L.Font.Style := Styles;
+  L.Tag := 1;
+  Info.Caption := InterfaceFontStyleText(L.Font);
+  // Die Datei-Fenster/Hauptansicht sofort aktualisieren, ohne INI-Schreibzugriff.
+  ApplyInterfaceFont(B.Tag, N, S, Styles);
+end;
+
+procedure TFreePDF64_Form.SchriftZusatzabstandChange(Sender: TObject);
+begin
+  if TComboBox(Sender).ItemIndex < 0 then Exit;
+  FListExtraSpacing := EnsureRange(TComboBox(Sender).ItemIndex,0,10);
+  ApplyInterfaceRowSpacing;
+  RedrawFileListSettings;
+end;
+
+procedure TFreePDF64_Form.SchriftSymbolgroesseChange(Sender: TObject);
+begin
+  if TComboBox(Sender).ItemIndex < 0 then Exit;
+  ApplyFileIconSize(FileIconSizeAtIndex(TComboBox(Sender).ItemIndex));
+end;
+
+procedure TFreePDF64_Form.RedrawFileListSettings;
+var Side: Integer; Wnd: HWND;
+begin
+  // Nur sichtbare Dateilisten sofort zeichnen; der modale Dialog
+  // bleibt offen. Kein ProcessMessages und kein Verzeichnis-Refresh.
+  for Side := 1 to 2 do
+  begin
+    Wnd := 0;
+    if Assigned(FZipViews[Side]) then
+    begin
+      if FZipViews[Side].ListView.HandleAllocated then Wnd := FZipViews[Side].ListView.Handle;
+    end
+    else if Side = 1 then
+    begin
+      if LMDShellList1.HandleAllocated then Wnd := LMDShellList1.Handle;
+    end
+    else if LMDShellList2.HandleAllocated then Wnd := LMDShellList2.Handle;
+    if (Wnd <> 0) and IsWindowVisible(Wnd) then
+      RedrawWindow(Wnd,nil,0,RDW_INVALIDATE or RDW_UPDATENOW or RDW_NOERASE);
+  end;
+end;
+
+procedure TFreePDF64_Form.ApplyFileIconSize(AValue: Integer);
+var Side, NewSize: Integer;
+begin
+  NewSize := NormalizeFileIconSize(AValue);
+  // Zusatzhoehe zuerst entfernen, bevor das native Control die neue
+  // Symbolhoehe misst. Erst danach den gewaehlten Abstand addieren.
+  if NewSize <> FFileIconSize then
+  begin
+    if LMDShellList1.HandleAllocated then SetNativeListRowSpacing(LMDShellList1.Handle,0);
+    if LMDShellList2.HandleAllocated then SetNativeListRowSpacing(LMDShellList2.Handle,0);
+    for Side := 1 to 2 do
+      if Assigned(FZipViews[Side]) then FZipViews[Side].SetExtraRowSpacing(0);
+  end;
+  FFileIconSize := NewSize;
+  if LMDShellList1.HandleAllocated then SetNativeShellIconSize(LMDShellList1.Handle,FFileIconSize);
+  if LMDShellList2.HandleAllocated then SetNativeShellIconSize(LMDShellList2.Handle,FFileIconSize);
+  for Side := 1 to 2 do
+    if Assigned(FZipViews[Side]) then FZipViews[Side].SetIconSize(FFileIconSize);
+  ApplyInterfaceRowSpacing;
+  if FormLoaded then RedrawFileListSettings;
+end;
+
+procedure TFreePDF64_Form.SchriftartenClick(Sender: TObject);
+var
+  D: TForm;
+  G: TGroupBox;
+  L, Info: TLabel;
+  B: TButton;
+  Spacing, IconSize: TComboBox;
+  I, J, DialogPPI, FirstListIndex, RestoreIndex: Integer;
+  Ini: TIniFile;
+  OriginalTargets: TList<TFont>;
+  OriginalFonts: TObjectList<TFont>;
+  Accepted: Boolean;
+  OriginalIconSize, OriginalSpacing: Integer;
+  RememberFont: TProc<TFont>;
+  function PX(N: Integer): Integer;
+  begin
+    Result := MulDiv(N, DialogPPI, 96);
+  end;
+begin
+  Spacing := nil;
+  IconSize := nil;
+  OriginalIconSize := NormalizeFileIconSize(FFileIconSize);
+  OriginalSpacing := EnsureRange(FListExtraSpacing,0,10);
+  OriginalTargets := TList<TFont>.Create;
+  OriginalFonts := TObjectList<TFont>.Create(True);
+  Accepted := False;
+  D := TForm.CreateNew(Self);
+  try
+    // Hauptfont zuerst sichern; bei Abbruch in derselben Reihenfolge
+    // restaurieren, damit geerbte Fonts die Einzelwerte nicht ueberdecken.
+    RememberFont :=
+      procedure(AFont: TFont)
+      var CopyFont: TFont;
+      begin
+        if OriginalTargets.IndexOf(AFont) >= 0 then Exit;
+        CopyFont := TFont.Create;
+        CopyFont.PixelsPerInch := AFont.PixelsPerInch;
+        CopyFont.Assign(AFont);
+        OriginalTargets.Add(AFont);
+        OriginalFonts.Add(CopyFont);
+      end;
+    VisitInterfaceFonts(2, RememberFont);
+    FirstListIndex := OriginalTargets.Count;
+    VisitInterfaceFonts(1, RememberFont);
+    RememberFont := nil;
+    D.Scaled := False;
+    D.Position := poOwnerFormCenter;
+    D.BorderStyle := bsDialog;
+    D.Caption := 'Schriftarten';
+    D.HandleNeeded;
+    DialogPPI := Self.CurrentPPI;
+    D.Font.PixelsPerInch := DialogPPI;
+    D.Font.Name := 'Segoe UI';
+    D.Font.Size := 10;
+    for I := 1 to 2 do
+    begin
+      G := TGroupBox.Create(D);
+      G.Parent := D;
+      if I = 1 then G.SetBounds(PX(12), PX(8), PX(486), PX(158))
+      else G.SetBounds(PX(12), PX(172), PX(486), PX(92));
+      if I = 1 then G.Caption := 'Schrift Dateiliste' else G.Caption := 'Schrift Hauptfenster';
+      Info := TLabel.Create(D);
+      Info.Name := 'Info' + IntToStr(I);
+      Info.Parent := G;
+      Info.SetBounds(PX(12), PX(22), PX(286), PX(22));
+      Info.AutoSize := False;
+      Info.Font.PixelsPerInch := DialogPPI;
+      B := TButton.Create(D);
+      B.Parent := G;
+      B.SetBounds(PX(310), PX(16), PX(162), PX(30));
+      B.Caption := 'Schrift ändern';
+      B.Tag := I;
+      B.OnClick := SchriftVorschauClick;
+      L := TLabel.Create(D);
+      L.Name := 'Preview' + IntToStr(I);
+      L.Parent := G;
+      L.AutoSize := False;
+      L.SetBounds(PX(12), PX(47), PX(460), PX(42));
+      L.Caption := 'Aa Bb Cc Dd Ee Ff 0123456789 äöüÄÖÜß';
+      L.ParentFont := False;
+      L.Font.PixelsPerInch := DialogPPI;
+      if I = 1 then
+      begin
+        L.Font.Name := LMDShellList1.Font.Name;
+        L.Font.Size := LMDShellList1.Font.Size;
+        L.Font.Style := LMDShellList1.Font.Style;
+      end
+      else
+      begin
+        L.Font.Name := Btn_View.Font.Name;
+        L.Font.Size := Btn_View.Font.Size;
+        L.Font.Style := Btn_View.Font.Style;
+      end;
+      Info.Caption := InterfaceFontStyleText(L.Font);
+      if I = 1 then
+      begin
+        L := TLabel.Create(D);
+        L.Parent := G;
+        L.AutoSize := False;
+        L.SetBounds(PX(12), PX(97), PX(300), PX(22));
+        L.Caption := 'Vertikaler Zusatzabstand (px):';
+        Spacing := TComboBox.Create(D);
+        Spacing.Parent := G;
+        Spacing.Style := csDropDownList;
+        Spacing.SetBounds(PX(310), PX(92), PX(162), PX(30));
+        for J := 0 to 10 do Spacing.Items.Add(IntToStr(J));
+        Spacing.ItemIndex := EnsureRange(FListExtraSpacing, 0, 10);
+        Spacing.Hint := 'Zusatzabstand in logischen Pixeln (0 = Standard)';
+        Spacing.ShowHint := True;
+        Spacing.OnChange := SchriftZusatzabstandChange;
+        L := TLabel.Create(D);
+        L.Parent := G;
+        L.AutoSize := False;
+        L.SetBounds(PX(12), PX(130), PX(286), PX(22));
+        L.Caption := 'Symbolgröße:';
+        IconSize := TComboBox.Create(D);
+        IconSize.Parent := G;
+        IconSize.Style := csDropDownList;
+        IconSize.SetBounds(PX(310), PX(125), PX(162), PX(30));
+        for J := 0 to 4 do
+          IconSize.Items.Add(IntToStr(FileIconSizeAtIndex(J)) + ' × ' +
+            IntToStr(FileIconSizeAtIndex(J)));
+        IconSize.ItemIndex := FileIconSizeIndex(OriginalIconSize);
+        IconSize.Hint := 'Symbolgröße in logischen Pixeln; 16 = Windows-Standard';
+        IconSize.ShowHint := True;
+        IconSize.OnChange := SchriftSymbolgroesseChange;
+      end;
+    end;
+    B := TButton.Create(D);
+    B.Parent := D;
+    B.SetBounds(PX(270), PX(274), PX(108), PX(30));
+    B.Caption := 'Speichern';
+    B.Default := True;
+    B.ModalResult := mrOk;
+    B := TButton.Create(D);
+    B.Parent := D;
+    B.SetBounds(PX(390), PX(274), PX(108), PX(30));
+    B.Caption := 'Abbrechen';
+    B.Cancel := True;
+    B.ModalResult := mrCancel;
+    D.ClientWidth := PX(510);
+    D.ClientHeight := PX(314);
+    if D.ShowModal <> mrOk then Exit;
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      Ini.WriteInteger('InterfaceFonts', 'ExtraRowSpacing', Spacing.ItemIndex);
+      Ini.WriteInteger('InterfaceFonts', 'IconSize', FileIconSizeAtIndex(IconSize.ItemIndex));
+      for I := 1 to 2 do
+      begin
+        L := TLabel(D.FindComponent('Preview' + IntToStr(I)));
+        if L.Tag = 0 then Continue;
+        Ini.WriteString('InterfaceFonts', 'Name' + IntToStr(I), L.Font.Name);
+        Ini.WriteInteger('InterfaceFonts', 'Size' + IntToStr(I), L.Font.Size);
+        Ini.WriteInteger('InterfaceFonts', 'Style' + IntToStr(I), InterfaceFontStyleToInt(L.Font.Style));
+      end;
+    finally
+      Ini.Free;
+    end;
+    FListExtraSpacing := EnsureRange(Spacing.ItemIndex, 0, 10);
+    ApplyFileIconSize(FileIconSizeAtIndex(IconSize.ItemIndex));
+    Accepted := True;
+  finally
+    if not Accepted then
+    begin
+      // Beide Vorschauwerte zuruecknehmen, ohne die INI anzufassen.
+      if (FFileIconSize <> OriginalIconSize) or (FListExtraSpacing <> OriginalSpacing) then
+      begin
+        FListExtraSpacing := OriginalSpacing;
+        ApplyFileIconSize(OriginalIconSize);
+      end;
+      // Nur bei tatsaechlich gewaehlter Schrift ist eine Ruecknahme noetig.
+      L := TLabel(D.FindComponent('Preview1'));
+      Info := TLabel(D.FindComponent('Preview2'));
+      if (Assigned(L) and (L.Tag <> 0)) or
+         (Assigned(Info) and (Info.Tag <> 0)) then
+      begin
+        DisableAlign;
+        try
+          if Assigned(Info) and (Info.Tag <> 0) then RestoreIndex := 0
+          else RestoreIndex := FirstListIndex;
+          for I := RestoreIndex to OriginalTargets.Count-1 do
+            OriginalTargets[I].Assign(OriginalFonts[I]);
+        finally
+          EnableAlign;
+        end;
+        RefreshInterfaceFontLayout;
+        ApplyInterfaceRowSpacing;
+        RedrawFileListSettings;
+      end;
+    end;
+    D.Free;
+    OriginalFonts.Free;
+    OriginalTargets.Free;
+  end;
+end;
+
+procedure TFreePDF64_Form.VisitInterfaceFonts(AGroup: Integer;
+  const AVisit: TProc<TFont>);
+var I, Side: Integer;
+begin
+  if AGroup = 1 then
+  begin
+    AVisit(LMDShellList1.Font);
+    AVisit(LMDShellList2.Font);
+    for Side := 1 to 2 do
+      if Assigned(FZipViews[Side]) then AVisit(FZipViews[Side].ListView.Font);
+    Exit;
+  end;
+  AVisit(Font);
+  AVisit(LMDShellTree1.Font);
+  AVisit(LMDShellTree2.Font);
+  AVisit(ComboBoxL.Font);
+  AVisit(ComboBoxR.Font);
+  AVisit(FavLbL.Font);
+  AVisit(FavLbR.Font);
+  AVisit(StatusBar_Left.Font);
+  AVisit(StatusBar_Right.Font);
+  for I := 0 to ComponentCount-1 do
+    if Components[I] is TSpeedButton then AVisit(TSpeedButton(Components[I]).Font)
+    else if Components[I] is TButton then AVisit(TButton(Components[I]).Font)
+    else if Components[I] is TBitBtn then AVisit(TBitBtn(Components[I]).Font);
+  for Side := 1 to 2 do
+  begin
+    if Assigned(FDriveBars[Side]) then AVisit(FDriveBars[Side].Font);
+    if Assigned(FFolderTabPanel[Side]) then AVisit(FFolderTabPanel[Side].Font);
+    if Assigned(FFolderTabs[Side]) then AVisit(FFolderTabs[Side].Font);
+  end;
+end;
+
+procedure TFreePDF64_Form.RefreshInterfaceFontLayout;
+var Side: Integer;
+begin
+  for Side := 1 to 2 do
+  begin
+    FSizeColumnDirty[Side] := True;
+    if Assigned(FZipViews[Side]) then FZipViews[Side].UpdateSizeColumn;
+  end;
+  if FormLoaded then
+  begin
+    FitShellListColumns(LMDShellList1);
+    FitShellListColumns(LMDShellList2);
+    UpdateFolderTabLayout(3);
+  end;
+end;
+
+procedure TFreePDF64_Form.ApplyInterfaceFont(AGroup: Integer;
+  const AName: string; ASize: Integer; AStyle: TFontStyles);
+var N: string;
+begin
+  N := AName;
+  if Screen.Fonts.IndexOf(N) < 0 then N := 'Segoe UI';
+  DisableAlign;
+  try
+    VisitInterfaceFonts(AGroup,
+      procedure(F: TFont)
+      begin
+        if F.Name <> N then F.Name := N;
+        if F.Size <> ASize then F.Size := ASize;
+        if F.Style <> AStyle then F.Style := AStyle;
+      end);
+  finally
+    EnableAlign;
+  end;
+  RefreshInterfaceFontLayout;
+end;
+
+procedure TFreePDF64_Form.ApplyInterfaceRowSpacing;
+var Side: Integer;
+begin
+  for Side := 1 to 2 do
+    if Assigned(FZipViews[Side]) then FZipViews[Side].SetExtraRowSpacing(FListExtraSpacing);
+  if LMDShellList1.HandleAllocated then
+    SetNativeListRowSpacing(LMDShellList1.Handle, FListExtraSpacing, True);
+  if LMDShellList2.HandleAllocated then
+    SetNativeListRowSpacing(LMDShellList2.Handle, FListExtraSpacing, True);
+end;
+
+procedure TFreePDF64_Form.ApplyInterfaceFonts;
+var
+  Ini: TIniFile;
+  ListName, MainName: string;
+  ListSize, MainSize: Integer;
+  ListStyle, MainStyle: TFontStyles;
+begin
+  Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+  try
+    FListExtraSpacing := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'ExtraRowSpacing', 0), 0, 10);
+    FFileIconSize := NormalizeFileIconSize(Ini.ReadInteger('InterfaceFonts', 'IconSize', 16));
+    if not Ini.SectionExists('InterfaceFonts') then Exit;
+    ListName := Ini.ReadString('InterfaceFonts', 'Name1', '');
+    ListSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size1', 10), 8, 24);
+    ListStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style1', 0));
+    MainName := Ini.ReadString('InterfaceFonts', 'Name2', '');
+    MainSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size2', 10), 8, 12);
+    MainStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style2', 0));
+  finally
+    Ini.Free;
+  end;
+  if ListName <> '' then ApplyInterfaceFont(1, ListName, ListSize, ListStyle);
+  if MainName <> '' then ApplyInterfaceFont(2, MainName, MainSize, MainStyle);
+  ApplyFileIconSize(FFileIconSize);
+end;
+
 procedure TFreePDF64_Form.Einstellungen1Click(Sender: TObject);
 begin
   // Aufruf der Einstellungen-Form
@@ -13371,6 +13838,8 @@ begin
         OnOpenFile := ZipOpenFile;
         LoadZipColumnWidths(Side);
         OpenArchive(Archive);
+        SetIconSize(FFileIconSize);
+        SetExtraRowSpacing(FListExtraSpacing);
         FPSetWindowSubclass(ListView.Handle, FreePDF64ZipGutterSubclass, $F64003, 0);
         ListView.Invalidate;
         Align := L.Align;
@@ -16058,6 +16527,8 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
+  if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList1.HandleAllocated then
+    MapNativeShellIcon(LMDShellList1.Handle, Msg);
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
   ApplyMarkedItemDraw(LMDShellList1, LMDShellFolder1, 1, Msg);
   DrawSizeCell(LMDShellList1, Msg);
@@ -16276,6 +16747,8 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
+  if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList2.HandleAllocated then
+    MapNativeShellIcon(LMDShellList2.Handle, Msg);
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
   ApplyMarkedItemDraw(LMDShellList2, LMDShellFolder2, 2, Msg);
   DrawSizeCell(LMDShellList2, Msg);
@@ -16300,6 +16773,7 @@ var
   WantMainHotkey: Boolean;
 begin
   WantMainHotkey := True;
+  FFileIconSize := 16;
   FOneDriveRoots := TStringList.Create;
   FOneDriveRoots.CaseSensitive := False;
   ReadOneDriveRoots(FOneDriveRoots);
@@ -16388,6 +16862,12 @@ begin
   FFolderTabsMultiLineMenu.OnClick := FolderTabsMultiLineClick;
   Ansicht1.Insert(TatsaechlicheNamen1.MenuIndex + 1,
     FFolderTabsMultiLineMenu);
+
+  Ansicht1.Remove(Schriftarten1);
+  PDFMenuItem := TMenuItem.Create(MainMenu1);
+  PDFMenuItem.Caption := '-';
+  Ansicht1.Insert(FFolderTabsMultiLineMenu.MenuIndex + 1, PDFMenuItem);
+  Ansicht1.Insert(PDFMenuItem.MenuIndex + 1, Schriftarten1);
 
   // Grundzustände
   PDFPanelH := PDFPanel.Height;
@@ -21299,6 +21779,7 @@ begin
     CheckNormalParentOrder(2);
     InitDriveBars;
     InitFolderTabs;
+    ApplyInterfaceFonts;
     if (ParamCount = 4) and SameText(ParamStr(2), '--restart-state') then
       try
         RestoreRestartState(Self);
@@ -24935,6 +25416,8 @@ begin
   else
     FPSetWindowSubclass(AList.Handle, FreePDF64ListSubclass,
       $F64002, NativeUInt(Self));
+  SetNativeShellIconSize(AList.Handle, FFileIconSize);
+  SetNativeListRowSpacing(AList.Handle, FListExtraSpacing);
   EnsureParentHeaderGuard(Side, AList.Handle);
   if (FParentCoverWnd[Side] <> 0) and IsWindow(FParentCoverWnd[Side]) then
     SetWindowPos(FParentCoverWnd[Side], HWND_TOP, 0, 0, 0, 0,

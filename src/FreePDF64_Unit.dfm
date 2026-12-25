@@ -581,7 +581,6 @@
       BevelOuter = bvNone
       BorderWidth = 3
       Color = 6319059
-      ParentColor = False
       ParentBackground = False
       TabOrder = 4
       Visible = False
@@ -592,9 +591,7 @@
         Height = 58
         Align = alClient
         BevelOuter = bvNone
-        Color = clBtnFace
         ParentBackground = False
-        ParentColor = False
         TabOrder = 0
         object MemoBtn: TSpeedButton
           Left = 0
@@ -2137,6 +2134,10 @@
     end
     object Ansicht1: TMenuItem
       Caption = 'Ansicht'
+      object Schriftarten1: TMenuItem
+        Caption = 'Schriftarten...'
+        OnClick = SchriftartenClick
+      end
       object Gitternetzlinien1: TMenuItem
         Caption = 'Gitternetzlinien'
         Checked = True

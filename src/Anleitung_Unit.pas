@@ -352,6 +352,7 @@ begin
     'Enter / F3|Nächster Treffer; bei Bedarf automatisch ins Sichtfeld scrollen.' + #10 +
     'Umschalt+F3|Vorheriger Treffer.' + #10 +
     'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
+    'Ansicht > Schriftarten|Schriftart und Schriftgröße für Dateilisten und Hauptfenster getrennt einstellen, mit Vorschau und portabler Speicherung.' + #10 +
     'Strg+Mausrad|Schriftgröße im Memo ändern (8 bis 32 pt), auch bei Fokus im Suchfeld. Über Alle Einstellungen speichern dauerhaft übernehmen.' + #10 +
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
