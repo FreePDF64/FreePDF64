@@ -275,6 +275,7 @@ begin
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
     '@Dateiattribute' + #10 +
     'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
+    'Ansicht – Systemdateien anzeigen|Systemdateien in beiden Dateilisten lokaler Laufwerke unabhängig von der Explorer-Einstellung anzeigen. Versteckte Systemdateien erfordern zusätzlich Versteckte Dateien anzeigen. Die Einstellung wird über Alle Einstellungen speichern gesichert. Für Baumansichten gelten weiterhin die Einschränkungen der Windows-Shell.' + #10 +
     '@OneDrive-Status' + #10 +
     'In erkannten OneDrive-Verzeichnissen erscheint in beiden Dateifenstern die Spalte Status.' + #10 +
     'Blaue Wolke: Nur online bzw. nicht vollständig lokal verfügbar.' + #10 +
