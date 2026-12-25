@@ -1,4 +1,4 @@
-24.12.2026 V9.1.0
+25.12.2026 V9.1.0
 Fix -> QPDF auf Version 12.4.4 aktualisiert: Sicherheitslücken geschlossen und Stabilität bei der Verarbeitung fehlerhafter, manipulierter und verschlüsselter PDF-Dateien verbessert.
 Neu -> Startbox integriert: Programme, Dateien, Ordner und Webseiten direkt aus FreePDF64 aufrufen und verwalten.
 Neu -> Globaler Hotkey (Strg+Alt+F) zum Wiederherstellen aus dem Infobereich.
