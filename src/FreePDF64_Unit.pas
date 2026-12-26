@@ -789,6 +789,12 @@ type
       FSystemFilesMenuBusy: Boolean;
       FSystemFilesFailedPath: array[1..2] of string;
       FParentInputBusy: Boolean;
+      // Backspace erst ausserhalb der nativen LMD-Tastenverarbeitung
+      // und nach dem vollstaendigen Abschluss des vorherigen Wechsels.
+      FBackspaceSide, FBackspaceCount, FBackspaceRunningSide: Integer;
+      FBackspaceLayoutDepth: Integer;
+      FBackspacePosted: Boolean;
+      FBackspaceRetryTimer: TTimer;
       FParentNavigationList: TLMDShellList;
       FParentDetachCount: array[1..2] of Boolean;
       FParentVisibleWnd: array[1..2] of HWND;
@@ -1138,6 +1144,11 @@ type
         AAllowVerifiedSkip: Boolean = False);
       function ParentInput(AList: TLMDShellList; var Msg: TMessage): Boolean;
       procedure ParentNavigate(AList: TLMDShellList);
+      procedure QueueBackspace(ASide: Integer; ARepeat: Boolean = False);
+      procedure CancelBackspace;
+      procedure ScheduleBackspace;
+      procedure BackspaceRetryTick(Sender: TObject);
+      procedure WMBackspaceNavigate(var Msg: TMessage); message WM_APP + 204;
       procedure PreserveParentListVisibility(ASide: Integer; Wnd: HWND);
       procedure EnsureParentHeaderGuard(ASide: Integer; ListWnd: HWND);
       procedure BeginParentPaintCover(ASide: Integer; ListWnd: HWND);
@@ -3496,6 +3507,8 @@ var
   I: Integer;
 begin
   FormLoaded := False;
+  CancelBackspace;
+  FreeAndNil(FBackspaceRetryTimer);
   FreeAndNil(FStartupParentTimer);
   if Assigned(FHistoryOldWndProc[1]) then
     ComboBoxL.WindowProc := FHistoryOldWndProc[1];
@@ -4988,6 +5001,7 @@ end;
 // Auch beim Wechsel zu einer anderen Windows-Anwendung schliessen.
 procedure TFreePDF64_Form.FavoriteApplicationDeactivate(Sender: TObject);
 begin
+  CancelBackspace;
   if FormLoaded and (Application.ModalLevel = 0) then FavClose;
 end;
 
@@ -13373,6 +13387,17 @@ var Side, PartialIndex: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     FavBox: TListBox;
     FavIndex: Integer;
 begin
+  // Neue Benutzereingaben haben Vorrang vor noch wartenden Rueckspruengen.
+  // KeyUp von Backspace beendet nur die Wiederholung, nicht die bereits
+  // bewusst eingegebenen Schritte.
+  if (FBackspaceCount > 0) and
+     (((Msg.message = WM_KEYDOWN) and (Msg.wParam <> VK_BACK)) or
+      (Msg.message = WM_SYSKEYDOWN) or
+      (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_RBUTTONDOWN) or
+      (Msg.message = WM_MBUTTONDOWN) or (Msg.message = WM_XBUTTONDOWN) or
+      (Msg.message = WM_MOUSEWHEEL) or (Msg.message = WM_MOUSEHWHEEL) or
+      (Msg.message = WM_NCLBUTTONDOWN) or (Msg.message = WM_NCRBUTTONDOWN)) then
+    CancelBackspace;
   if not Handled then CloseFavoritesOnOutsideClick(Msg);
   if HandleStartBoxMessage(Msg, Handled) then Exit;
   // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
@@ -13390,6 +13415,29 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Vor TranslateMessage abfangen: LMD darf nicht zusaetzlich ein
+  // Backspace-Zeichen oder eine native Elternnavigation ausloesen.
+  // Editor, Schnellsuche, Archivliste und Netzwerkroot bleiben unberuehrt.
+  if (Msg.wParam = VK_BACK) and
+     ((Msg.message = WM_KEYDOWN) or (Msg.message = WM_KEYUP) or
+      (Msg.message = WM_CHAR)) and FormLoaded and
+     (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) then
+  begin
+    Side := 0;
+    if LMDShellList1.HandleAllocated and (Msg.hwnd = LMDShellList1.Handle) and
+       LMDShellList1.Focused and not LMDShellList1.IsEditing and
+       not Assigned(FZipViews[1]) and not FNetworkView[1] then Side := 1
+    else if LMDShellList2.HandleAllocated and (Msg.hwnd = LMDShellList2.Handle) and
+       LMDShellList2.Focused and not LMDShellList2.IsEditing and
+       not Assigned(FZipViews[2]) and not FNetworkView[2] then Side := 2;
+    if Side <> 0 then
+    begin
+      Handled := True;
+      if Msg.message = WM_KEYDOWN then
+        QueueBackspace(Side, (NativeUInt(Msg.lParam) and $40000000) <> 0);
+      Exit;
+    end;
+  end;
   // Den Strg-Linksklick vor der nativen Listbox abfangen, damit OnClick
   // nicht zusätzlich das Verzeichnis der bisherigen Registerkarte ändert.
   if (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_LBUTTONDBLCLK) then
@@ -14402,6 +14450,135 @@ begin
   if (ListWnd <> 0) and IsWindow(ListWnd) and IsWindowVisible(ListWnd) then
     RedrawWindow(ListWnd, nil, 0,
       RDW_INVALIDATE or RDW_ALLCHILDREN or RDW_UPDATENOW);
+end;
+
+// Hoechstens eine gepostete Nachricht; keine Nachrichtenpumpe und keine
+// Wartezeit im normalen Pfad. Der Timer ist nur ein Busy-Fallback.
+procedure TFreePDF64_Form.CancelBackspace;
+begin
+  FBackspaceCount := 0;
+  FBackspaceSide := 0;
+  if Assigned(FBackspaceRetryTimer) then FBackspaceRetryTimer.Enabled := False;
+end;
+
+procedure TFreePDF64_Form.ScheduleBackspace;
+begin
+  if (FBackspaceCount = 0) or FBackspacePosted or
+     (FBackspaceRunningSide <> 0) or (FBackspaceLayoutDepth <> 0) or not FormLoaded or
+     (csDestroying in ComponentState) then Exit;
+  FBackspacePosted := PostMessage(Handle, WM_APP + 204, 0, 0);
+  if FBackspacePosted then
+  begin
+    if Assigned(FBackspaceRetryTimer) then FBackspaceRetryTimer.Enabled := False;
+  end
+  else
+    CancelBackspace;
+end;
+
+procedure TFreePDF64_Form.QueueBackspace(ASide: Integer; ARepeat: Boolean);
+begin
+  if not FormLoaded or not Visible or (csDestroying in ComponentState) or
+     not (ASide in [1, 2]) or TransferUIActive then Exit;
+  if FBackspaceSide <> ASide then CancelBackspace;
+  FBackspaceSide := ASide;
+  // Einzelne Tastendruecke merken; bei gedrueckter Taste maximal einen
+  // Wiederholungsschritt vormerken. Kein langer Nachlauf nach dem Loslassen.
+  if not ARepeat or (FBackspaceCount = 0) then
+    FBackspaceCount := Min(64, FBackspaceCount + 1);
+  // Dieselben Eingabe-Prioritaeten wie im nativen Listen-Subclass.
+  FActiveListSide := ASide;
+  FShiftArrowMode[ASide] := samIdle;
+  FDefaultParentSelectionPath[ASide] := '';
+  FListInputUntil[ASide] := GetTickCount64 + 120;
+  if Assigned(FDeleteSelectionTimer) and FDeleteSelectionTimer.Enabled then
+    FDeleteRestorePending := False;
+  ScheduleBackspace;
+end;
+
+procedure TFreePDF64_Form.BackspaceRetryTick(Sender: TObject);
+begin
+  FBackspaceRetryTimer.Enabled := False;
+  ScheduleBackspace;
+end;
+
+procedure TFreePDF64_Form.WMBackspaceNavigate(var Msg: TMessage);
+var
+  Side: Integer;
+  L: TLMDShellList;
+  D: TLMDShellFolder;
+  OldPath, Drive: string;
+begin
+  FBackspacePosted := False;
+  if FBackspaceCount = 0 then Exit;
+  // Keine rekursive Navigation aus einem internen LMD-Nachrichtenlauf.
+  if FBackspaceRunningSide <> 0 then Exit;
+  Side := FBackspaceSide;
+  if not FormLoaded or not Visible or (csDestroying in ComponentState) or
+     not (Side in [1, 2]) or (Screen.ActiveForm <> Self) or
+     (Application.ModalLevel <> 0) or TransferUIActive or
+     SearchShellGuardActive then
+  begin
+    CancelBackspace;
+    Exit;
+  end;
+  if Side = 1 then begin L := LMDShellList1; D := LMDShellFolder1; end
+  else begin L := LMDShellList2; D := LMDShellFolder2; end;
+  // Auf den kompletten Listenabschluss warten, nicht nur auf LevelUp.
+  // Besonders wichtig: gemeinsame Spaltenbreiten, Cache und Zeichenabdeckung.
+  if Assigned(FParentNavigationList) or FParentInputBusy or FParentBusy or
+     FFolderChangeActive1 or FFolderChangeActive2 or
+     (FBackspaceLayoutDepth <> 0) or FolderPaintLocked(Side) or
+     FNormalSortBusy[1] or FNormalSortBusy[2] or
+     FSystemFilesBusy[1] or FSystemFilesBusy[2] or FSystemFilesMenuBusy or
+     (FRefreshDepth <> 0) or (FNavigationVisualHold <> 0) or
+     FFolderTabBusy or FZipPilotActive or FDriveSelectionBusy then
+  begin
+    if not Assigned(FBackspaceRetryTimer) then
+    begin
+      FBackspaceRetryTimer := TTimer.Create(Self);
+      FBackspaceRetryTimer.Enabled := False;
+      FBackspaceRetryTimer.Interval := 15;
+      FBackspaceRetryTimer.OnTimer := BackspaceRetryTick;
+    end;
+    FBackspaceRetryTimer.Enabled := True;
+    Exit;
+  end;
+  // Auch die folgenden Shell-Abfragen koennen Nachrichten verarbeiten.
+  FBackspaceRunningSide := Side;
+  try
+    try
+      if not L.HandleAllocated or not L.Visible or not L.Focused or L.IsEditing or
+         FNetworkView[Side] or Assigned(FZipViews[Side]) or not Assigned(D.ActiveFolder) then
+      begin
+        CancelBackspace;
+        Exit;
+      end;
+      OldPath := ExcludeTrailingPathDelimiter(D.ActiveFolder.PathName);
+      Drive := ExtractFileDrive(OldPath);
+      // Am Laufwerks-/UNC-Stamm sowie nach einem gescheiterten Wechsel
+      // keine weiteren aufgelaufenen Rueckspruenge ausfuehren.
+      if (Drive <> '') and SameText(OldPath, Drive) then
+      begin
+        CancelBackspace;
+        Exit;
+      end;
+      // Eine zwischenzeitliche Benutzereingabe kann den Auftrag abgebrochen haben.
+      if (FBackspaceSide <> Side) or (FBackspaceCount = 0) then Exit;
+      Dec(FBackspaceCount);
+      ParentNavigate(L);
+      if (FBackspaceSide = Side) and
+         (not Assigned(D.ActiveFolder) or SameText(OldPath,
+          ExcludeTrailingPathDelimiter(D.ActiveFolder.PathName))) then
+        CancelBackspace;
+    except
+      CancelBackspace;
+      raise;
+    end;
+  finally
+    FBackspaceRunningSide := 0;
+    if FBackspaceCount = 0 then CancelBackspace
+    else ScheduleBackspace;
+  end;
 end;
 
 procedure TFreePDF64_Form.ParentNavigate(AList: TLMDShellList);
@@ -23543,7 +23720,6 @@ end;
 
 procedure TFreePDF64_Form.HandleListKeyDown(AList: TLMDShellList; AFolder: TLMDShellFolder; ASide: Integer; var Key: Word; Shift: TShiftState);
 var
-  CurrentPath, Drive: string;
   FocusIndex, TargetIndex, PageCount: Integer;
   ArrowStep: Boolean;
 begin
@@ -23629,11 +23805,7 @@ begin
   if (Key = VK_BACK) and not AList.IsEditing then
   begin
     Key := 0;
-    if not Assigned(AFolder.ActiveFolder) then Exit;
-    CurrentPath := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
-    Drive := ExtractFileDrive(CurrentPath);
-    if (Drive <> '') and SameText(CurrentPath, Drive) then Exit;
-    ParentNavigate(AList);
+    QueueBackspace(ASide);
     Exit;
   end;
 
@@ -25965,6 +26137,8 @@ begin
      not SameText(FStartupParentPath[Side], NewPath) then
     FStartupParentPath[Side] := '';
   OldPath := FSelectionFolder[Side];
+  if (FBackspaceSide = Side) and (FBackspaceRunningSide <> Side) and
+     not SameText(NewPath, OldPath) then CancelBackspace;
   if Suche_ItemAnzeigen then
   begin
     FDefaultParentSelectionPath[Side] := '';
@@ -26174,6 +26348,8 @@ begin
   // meldet den Abschluss nach dem synchronen ChDir/LevelUp erneut.
   if FFolderChangeActive1 or FFolderChangeActive2 or
      Assigned(FParentNavigationList) then Exit;
+  Inc(FBackspaceLayoutDepth);
+  try
   while PeekMessage(Pending, Handle, WM_APP + 173, WM_APP + 173, PM_REMOVE) do
     FColumnLayoutPendingSides := FColumnLayoutPendingSides or LayoutSides(Pending.wParam);
   // Im minimierten Fenster keine normalen Layoutläufe. Bereits gesperrte
@@ -26373,6 +26549,10 @@ begin
         (((FStatusUpdateSides and 2) <> 0) and not FFolderRedrawLocked[2])) then
       FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
     PostNavigationVisuals;
+  end;
+  finally
+    Dec(FBackspaceLayoutDepth);
+    ScheduleBackspace;
   end;
 end;
 
