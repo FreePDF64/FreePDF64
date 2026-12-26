@@ -750,9 +750,12 @@ type
       FDriveLabelJobs: array[0..25] of IDriveLabelJob;
       FDriveLabels: array[0..25] of string;
       FDriveLabelTicks: array[0..25] of UInt64;
-      FDriveSpaceJobs: array[0..25] of IDriveSpaceJob;
-      FDriveSpaceText: array[0..25] of string;
-      FDriveSpaceTicks: array[0..25] of UInt64;
+      // 0..25: Laufwerksbuchstaben; 26..27: direkte UNC-Freigaben je Dateifenster.
+      FDriveSpaceJobs: array[0..27] of IDriveSpaceJob;
+      FDriveSpaceJobRoots: array[0..27] of string;
+      FDriveSpaceCacheRoots: array[0..27] of string;
+      FDriveSpaceText: array[0..27] of string;
+      FDriveSpaceTicks: array[0..27] of UInt64;
       wcActive, wcPrevious: TWinControl;
       FActualNames: Boolean;
       FSortColumn, FSortColumn2: Integer;
@@ -1090,7 +1093,7 @@ type
       function DriveBarMask: DWORD;
       procedure DriveBarTick(Sender: TObject);
       procedure UpdateDriveBarView(Side: Integer; NavigationOnly: Boolean);
-      function DriveSpaceCaption(const Root: string): string;
+      function DriveSpaceCaption(Side: Integer; const Root: string): string;
       procedure ApplyShellListFilter(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
       procedure TrackReturnFolder(Side: Integer; AFolder: TLMDShellFolder);
       procedure RestoreReturnFolder(Side: Integer);
@@ -3549,11 +3552,10 @@ begin
   for I := 1 to 2 do FStatusJobs[I] := nil;
   FreeAndNil(FSystemFilesTimer);
   for I := 1 to 2 do CancelSystemFileSupplement(I);
-  for I := 0 to 25 do
-  begin
+  for I := Low(FDriveLabelJobs) to High(FDriveLabelJobs) do
     FDriveLabelJobs[I] := nil;
+  for I := Low(FDriveSpaceJobs) to High(FDriveSpaceJobs) do
     FDriveSpaceJobs[I] := nil;
-  end;
   FreeAndNil(FFolderTabIconCache);
   FSystemSmallImageList := 0; // Die Windows-Shell-Bildliste ist systemverwaltet.
   for I := 1 to 2 do
@@ -11635,7 +11637,8 @@ var
   L, Info: TLabel;
   B: TButton;
   Spacing, IconSize: TComboBox;
-  I, J, DialogPPI, FirstListIndex, RestoreIndex: Integer;
+  I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex, RestoreIndex: Integer;
+  PreviewY, SpacingY, IconY, ListGroupH, MainGroupY, MainGroupH, FooterY: Integer;
   Ini: TIniFile;
   OriginalTargets: TList<TFont>;
   OriginalFonts: TObjectList<TFont>;
@@ -11679,25 +11682,41 @@ begin
     D.Caption := 'Schriftarten';
     D.HandleNeeded;
     DialogPPI := Self.CurrentPPI;
+    // Schrift und Standard-Buttonmasse des Einstellungsfensters übernehmen,
+    // jedoch in die DPI des aktuellen Dialogs umrechnen.
+    SettingsPPI := Max(1, Einstellungen_Form.CurrentPPI);
+    D.Font.Assign(Einstellungen_Form.Font);
     D.Font.PixelsPerInch := DialogPPI;
-    D.Font.Name := 'Segoe UI';
-    D.Font.Size := 10;
+    D.Font.Height := MulDiv(Einstellungen_Form.Font.Height, DialogPPI,
+      Max(1, Einstellungen_Form.Font.PixelsPerInch));
+    ButtonW := MulDiv(Einstellungen_Form.OKBitBtn1.Width, DialogPPI, SettingsPPI);
+    ButtonH := MulDiv(Einstellungen_Form.OKBitBtn1.Height, DialogPPI, SettingsPPI);
+    // Kompakte Anordnung ohne Verkleinerung der Standardbuttons.
+    // Die Dateilistenvorschau hat weiterhin Platz für bis zu 24 pt.
+    PreviewY := PX(12) + ButtonH + PX(3);
+    SpacingY := PreviewY + PX(42) + PX(2);
+    IconY := SpacingY + PX(28);
+    ListGroupH := IconY + PX(26) + PX(5);
+    MainGroupY := PX(6) + ListGroupH + PX(6);
+    // Der Hauptfensterfont ist auf 12 pt begrenzt.
+    MainGroupH := PreviewY + PX(30) + PX(5);
+    FooterY := MainGroupY + MainGroupH + PX(8);
     for I := 1 to 2 do
     begin
       G := TGroupBox.Create(D);
       G.Parent := D;
-      if I = 1 then G.SetBounds(PX(12), PX(8), PX(486), PX(158))
-      else G.SetBounds(PX(12), PX(172), PX(486), PX(92));
+      if I = 1 then G.SetBounds(PX(8), PX(6), PX(486), ListGroupH)
+      else G.SetBounds(PX(8), MainGroupY, PX(486), MainGroupH);
       if I = 1 then G.Caption := 'Schrift Dateiliste' else G.Caption := 'Schrift Hauptfenster';
       Info := TLabel.Create(D);
       Info.Name := 'Info' + IntToStr(I);
       Info.Parent := G;
-      Info.SetBounds(PX(12), PX(22), PX(286), PX(22));
       Info.AutoSize := False;
+      Info.SetBounds(PX(12), PX(17), PX(286), PX(22));
       Info.Font.PixelsPerInch := DialogPPI;
       B := TButton.Create(D);
       B.Parent := G;
-      B.SetBounds(PX(310), PX(16), PX(162), PX(30));
+      B.SetBounds(PX(472) - ButtonW, PX(12), ButtonW, ButtonH);
       B.Caption := 'Schrift ändern';
       B.Tag := I;
       B.OnClick := SchriftVorschauClick;
@@ -11705,7 +11724,8 @@ begin
       L.Name := 'Preview' + IntToStr(I);
       L.Parent := G;
       L.AutoSize := False;
-      L.SetBounds(PX(12), PX(47), PX(460), PX(42));
+      if I = 1 then L.SetBounds(PX(12), PreviewY, PX(460), PX(42))
+      else L.SetBounds(PX(12), PreviewY, PX(460), PX(30));
       L.Caption := 'Aa Bb Cc Dd Ee Ff 0123456789 äöüÄÖÜß';
       L.ParentFont := False;
       L.Font.PixelsPerInch := DialogPPI;
@@ -11727,12 +11747,12 @@ begin
         L := TLabel.Create(D);
         L.Parent := G;
         L.AutoSize := False;
-        L.SetBounds(PX(12), PX(97), PX(300), PX(22));
+        L.SetBounds(PX(12), SpacingY + PX(3), PX(290), PX(22));
         L.Caption := 'Vertikaler Zusatzabstand (px):';
         Spacing := TComboBox.Create(D);
         Spacing.Parent := G;
         Spacing.Style := csDropDownList;
-        Spacing.SetBounds(PX(310), PX(92), PX(162), PX(30));
+        Spacing.SetBounds(PX(310), SpacingY, PX(162), PX(26));
         for J := 0 to 10 do Spacing.Items.Add(IntToStr(J));
         Spacing.ItemIndex := EnsureRange(FListExtraSpacing, 0, 10);
         Spacing.Hint := 'Zusatzabstand in logischen Pixeln (0 = Standard)';
@@ -11741,12 +11761,12 @@ begin
         L := TLabel.Create(D);
         L.Parent := G;
         L.AutoSize := False;
-        L.SetBounds(PX(12), PX(130), PX(286), PX(22));
+        L.SetBounds(PX(12), IconY + PX(3), PX(286), PX(22));
         L.Caption := 'Symbolgröße:';
         IconSize := TComboBox.Create(D);
         IconSize.Parent := G;
         IconSize.Style := csDropDownList;
-        IconSize.SetBounds(PX(310), PX(125), PX(162), PX(30));
+        IconSize.SetBounds(PX(310), IconY, PX(162), PX(26));
         for J := 0 to 4 do
           IconSize.Items.Add(IntToStr(FileIconSizeAtIndex(J)) + ' × ' +
             IntToStr(FileIconSizeAtIndex(J)));
@@ -11758,18 +11778,18 @@ begin
     end;
     B := TButton.Create(D);
     B.Parent := D;
-    B.SetBounds(PX(270), PX(274), PX(108), PX(30));
+    B.SetBounds(PX(494) - 2 * ButtonW - PX(14), FooterY, ButtonW, ButtonH);
     B.Caption := 'Speichern';
     B.Default := True;
     B.ModalResult := mrOk;
     B := TButton.Create(D);
     B.Parent := D;
-    B.SetBounds(PX(390), PX(274), PX(108), PX(30));
+    B.SetBounds(PX(494) - ButtonW, FooterY, ButtonW, ButtonH);
     B.Caption := 'Abbrechen';
     B.Cancel := True;
     B.ModalResult := mrCancel;
-    D.ClientWidth := PX(510);
-    D.ClientHeight := PX(314);
+    D.ClientWidth := PX(502);
+    D.ClientHeight := FooterY + ButtonH + PX(7);
     if D.ShowModal <> mrOk then Exit;
     Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
     try
@@ -18699,7 +18719,8 @@ end;
 
 procedure TDriveSpaceJob.Execute;
 var Volume: array[0..MAX_PATH] of Char;
-    Serial, MaxLen, Flags, OldMode: DWORD;
+    Serial, MaxLen, Flags, OldMode, DriveKind: DWORD;
+    RootPath: string;
     TotalFree: Int64;
     ModeChanged: Boolean;
 begin
@@ -18707,13 +18728,19 @@ begin
   ModeChanged := FPSetThreadErrorMode(SEM_FAILCRITICALERRORS, @OldMode);
   try
     try
-      if GetDriveType(PChar(FRoot + '\')) = DRIVE_FIXED then
+      RootPath := IncludeTrailingPathDelimiter(FRoot);
+      DriveKind := GetDriveType(PChar(RootPath));
+      if DriveKind in [DRIVE_FIXED, DRIVE_REMOVABLE, DRIVE_REMOTE] then
       begin
-        FillChar(Volume, SizeOf(Volume), 0);
-        if GetVolumeInformation(PChar(FRoot + '\'), Volume, Length(Volume),
-          @Serial, MaxLen, Flags, nil, 0) then
-          FVolumeName := string(PChar(@Volume[0]));
-        FHaveSpace := GetDiskFreeSpaceEx(PChar(FRoot + '\'), FFreeBytes, FTotalBytes, @TotalFree);
+        FHaveSpace := GetDiskFreeSpaceEx(PChar(RootPath), FFreeBytes, FTotalBytes, @TotalFree);
+        // Bei Shares keine zusaetzliche (moeglicherweise langsame) Volumenabfrage.
+        if DriveKind <> DRIVE_REMOTE then
+        begin
+          FillChar(Volume, SizeOf(Volume), 0);
+          if GetVolumeInformation(PChar(RootPath), Volume, Length(Volume),
+            @Serial, MaxLen, Flags, nil, 0) then
+            FVolumeName := string(PChar(@Volume[0]));
+        end;
       end;
     except
       FHaveSpace := False;
@@ -18821,6 +18848,7 @@ end;
 
 procedure TFreePDF64_Form.RefreshDriveLabels(Mask: DWORD; Refresh: Boolean);
 var I: Integer; NowTick: UInt64; Name: string;
+    FreeBytes, TotalBytes: Int64; HaveSpace: Boolean;
 begin
   NowTick := GetTickCount64;
   for I := 0 to 25 do
@@ -18830,7 +18858,13 @@ begin
       FDriveLabelJobs[I] := nil;
       FDriveLabels[I] := '';
       FDriveLabelTicks[I] := 0;
-      FDriveSpaceJobs[I] := nil;
+      // Noch laufende Abfrage nicht erneut starten, wenn der Buchstabe
+      // kurz darauf wieder erscheint. Ihr altes Ergebnis verwerfen.
+      FDriveSpaceJobRoots[I] := '';
+      if Assigned(FDriveSpaceJobs[I]) and
+         FDriveSpaceJobs[I].TryRead(Name, FreeBytes, TotalBytes, HaveSpace) then
+        FDriveSpaceJobs[I] := nil;
+      FDriveSpaceCacheRoots[I] := '';
       FDriveSpaceText[I] := '';
       FDriveSpaceTicks[I] := 0;
       Continue;
@@ -21474,36 +21508,57 @@ begin
   end;
 end;
 
-function TFreePDF64_Form.DriveSpaceCaption(const Root: string): string;
-var I: Integer; NowTick: UInt64; FreeBytes, TotalBytes: Int64;
+function TFreePDF64_Form.DriveSpaceCaption(Side: Integer; const Root: string): string;
+var I, ShareSeparator: Integer; NowTick: UInt64; FreeBytes, TotalBytes: Int64;
     Name, Text: string; HaveSpace: Boolean;
 begin
   Result := Root;
-  if Length(Root) <> 2 then Exit;
-  I := Ord(Root[1]) - Ord('A');
-  if (I < 0) or (I > 25) then Exit;
-  if GetDriveType(PChar(Root + '\')) <> DRIVE_FIXED then Exit;
+  if (Length(Root) = 2) and (Root[2] = ':') and (Root[1] in ['A'..'Z']) then
+    I := Ord(Root[1]) - Ord('A')
+  else if Copy(Root, 1, 2) = '\\' then
+  begin
+    // Nur vollstaendige UNC-Freigaben, keine Rechner-/Netzwerkumgebung.
+    ShareSeparator := Pos('\', Copy(Root, 3, MaxInt));
+    if (Side < 1) or (Side > 2) or (ShareSeparator <= 1) or
+       (ShareSeparator + 2 >= Length(Root)) then Exit;
+    I := 25 + Side;
+  end
+  else Exit;
+
   NowTick := GetTickCount64;
-  // Beide Dateifenster teilen die Abfrage desselben Laufwerks.
+  if not SameText(FDriveSpaceCacheRoots[I], Root) then
+  begin
+    FDriveSpaceCacheRoots[I] := Root;
+    FDriveSpaceText[I] := '';
+    FDriveSpaceTicks[I] := 0;
+  end;
+  // Beide Dateifenster teilen die Abfrage desselben Laufwerksbuchstabens.
+  // Pro UNC-Fenster ebenfalls hoechstens eine laufende Abfrage.
   if Assigned(FDriveSpaceJobs[I]) and
      FDriveSpaceJobs[I].TryRead(Name, FreeBytes, TotalBytes, HaveSpace) then
   begin
     FDriveSpaceJobs[I] := nil;
-    Text := Root;
-    if Name <> '' then Text := '[' + Name + ']';
-    if HaveSpace then
-      Text := Text + Format(' %.2f G frei von %.2f G',
-        [FreeBytes / OneGB, TotalBytes / OneGB]);
-    FDriveSpaceText[I] := Text;
+    if SameText(FDriveSpaceJobRoots[I], Root) then
+    begin
+      Text := Root;
+      if Name <> '' then Text := '[' + Name + ']';
+      if HaveSpace then
+        Text := Text + Format(' %.2f G frei von %.2f G',
+          [FreeBytes / OneGB, TotalBytes / OneGB]);
+      FDriveSpaceText[I] := Text;
+    end;
+    FDriveSpaceJobRoots[I] := '';
   end;
   if not Assigned(FDriveSpaceJobs[I]) and
      ((FDriveSpaceTicks[I] = 0) or (NowTick - FDriveSpaceTicks[I] >= 10000)) then
   begin
     FDriveSpaceTicks[I] := NowTick;
     try
+      FDriveSpaceJobRoots[I] := Root;
       FDriveSpaceJobs[I] := NewDriveSpaceJob(Root);
     except
       // Keinen synchronen Datentraegerzugriff als Rueckfall ausloesen.
+      FDriveSpaceJobRoots[I] := '';
     end;
   end;
   if FDriveSpaceText[I] <> '' then Result := FDriveSpaceText[I];
@@ -21549,7 +21604,7 @@ begin
   end;
   // Ergebnisse im regulaeren Timer abholen; hier nie auf Datentraeger warten.
   FDriveRoots[Side] := Root;
-  CaptionText := DriveSpaceCaption(Root);
+  CaptionText := DriveSpaceCaption(Side, Root);
   if FDriveInfo[Side].Caption <> CaptionText then
   begin
     FDriveInfo[Side].Caption := CaptionText;
