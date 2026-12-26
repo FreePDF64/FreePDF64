@@ -35,6 +35,7 @@ const
   SB_ICON_SIZE = 18;
   SB_ADD_HEIGHT = 22;
   SB_BAR_HEIGHT = 28;
+  SB_ODS_NOFOCUSRECT = $0200; // Windows DRAWITEMSTRUCT.itemState
 
 type
   // Echte VCL-Schaltflaeche (TBitBtn) mit Systemfarben statt Theme-Fuellung.
@@ -111,15 +112,33 @@ var
 
 // Nur die Darstellung aendern: Klick, Tastatur, Drag&Drop und Popup bleiben
 // native TBitBtn-Funktionen. Farben folgen den Windows-Systemeinstellungen.
+function SBBlend(Base, Accent: COLORREF; Amount: Integer): COLORREF;
+begin
+  Result := RGB(
+    (Integer(GetRValue(Base)) * (100 - Amount) + Integer(GetRValue(Accent)) * Amount) div 100,
+    (Integer(GetGValue(Base)) * (100 - Amount) + Integer(GetGValue(Accent)) * Amount) div 100,
+    (Integer(GetBValue(Base)) * (100 - Amount) + Integer(GetBValue(Accent)) * Amount) div 100);
+end;
+
 procedure TStartBoxFaceButton.CNDrawItem(var Message: TWMDrawItem);
+type
+  TContrastInfo = record
+    cbSize: UINT;
+    dwFlags: DWORD;
+    lpszDefaultScheme: PChar;
+  end;
 var
   DC: HDC;
   R, TextR, FocusR: TRect;
   C: TCanvas;
   State, Flags: Cardinal;
-  SavedDC, Pad, Offset, IconY: Integer;
-  Pressed, IsEnabled, Hot: Boolean;
+  SavedDC, Pad, IconY, Radius, PlusSize, PlusX, PlusY: Integer;
+  Pressed, IsEnabled, Hot, HasFocus, HighContrastMode, IsAdd: Boolean;
   MousePos: TPoint;
+  Contrast: TContrastInfo;
+  BaseColor, AccentColor, FillColor, BorderColor, TextColor: COLORREF;
+  FillBrush: HBRUSH;
+  BorderPen, PlusPen: HPEN;
 begin
   if Message.DrawItemStruct = nil then
   begin
@@ -131,34 +150,73 @@ begin
   State := Message.DrawItemStruct^.itemState;
   Pressed := (State and ODS_SELECTED) <> 0;
   IsEnabled := Enabled and ((State and ODS_DISABLED) = 0);
-  // Hit-Test beim Zeichnen statt eines gespeicherten Hover-Zustands:
-  // beim erneuten Oeffnen kann keine alte Markierung stehen bleiben.
+  HasFocus := IsEnabled and ((State and ODS_FOCUS) <> 0);
+  IsAdd := Images = nil;
+  // Hit-Test beim Zeichnen: kein alter Hover-Zustand beim erneuten Oeffnen.
   Hot := False;
   if IsEnabled and GetCursorPos(MousePos) then
     Hot := WindowFromPoint(MousePos) = Handle;
+  FillChar(Contrast, SizeOf(Contrast), 0);
+  Contrast.cbSize := SizeOf(Contrast);
+  HighContrastMode := SystemParametersInfo(SPI_GETHIGHCONTRAST,
+    Contrast.cbSize, @Contrast, 0) and ((Contrast.dwFlags and 1) <> 0);
+
+  BaseColor := GetSysColor(COLOR_BTNFACE);
+  AccentColor := GetSysColor(COLOR_HIGHLIGHT);
+  TextColor := GetSysColor(COLOR_BTNTEXT);
+  FillColor := BaseColor;
+  BorderColor := SBBlend(BaseColor, TextColor, 15);
+  if IsAdd then
+  begin
+    FillColor := SBBlend(BaseColor, AccentColor, 9);
+    BorderColor := SBBlend(BaseColor, AccentColor, 42);
+  end;
+  if Hot or Pressed or HasFocus then
+  begin
+    BorderColor := AccentColor;
+    if Pressed then FillColor := SBBlend(BaseColor, AccentColor, 26)
+    else if Hot then FillColor := SBBlend(BaseColor, AccentColor, 14);
+  end;
+  if HighContrastMode then
+  begin
+    FillColor := BaseColor;
+    BorderColor := TextColor;
+    if Hot or Pressed then
+    begin
+      FillColor := AccentColor;
+      TextColor := GetSysColor(COLOR_HIGHLIGHTTEXT);
+      BorderColor := TextColor;
+    end;
+  end;
+  if not IsEnabled then TextColor := GetSysColor(COLOR_GRAYTEXT);
+
   SavedDC := SaveDC(DC);
+  if SavedDC = 0 then
+  begin
+    inherited;
+    Exit;
+  end;
+  FillBrush := 0;
+  BorderPen := 0;
+  PlusPen := 0;
   try
-    if Hot then
-      FillRect(DC, R, GetSysColorBrush(COLOR_HIGHLIGHT))
-    else
-      FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
-    if Pressed then
-      DrawEdge(DC, R, EDGE_SUNKEN, BF_RECT)
-    else
-      DrawEdge(DC, R, EDGE_RAISED, BF_RECT);
-    Pad := Max(3, MulDiv(5, CurrentPPI, 96));
-    Offset := 0;
-    if Pressed then Offset := Max(1, MulDiv(1, CurrentPPI, 96));
+    FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+    FillBrush := CreateSolidBrush(FillColor);
+    BorderPen := CreatePen(PS_SOLID, Max(1, MulDiv(1, CurrentPPI, 96)), BorderColor);
+    SelectObject(DC, FillBrush);
+    SelectObject(DC, BorderPen);
+    Radius := Max(4, MulDiv(8, CurrentPPI, 96));
+    RoundRect(DC, R.Left, R.Top, R.Right, R.Bottom, Radius, Radius);
+
+    Pad := Max(4, MulDiv(7, CurrentPPI, 96));
     TextR := R;
     InflateRect(TextR, -Pad, -2);
-    OffsetRect(TextR, Offset, Offset);
-    Flags := DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX;
-    if Images <> nil then
+    Flags := DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX or DT_LEFT;
+    if not IsAdd then
     begin
-      Flags := Flags or DT_LEFT;
       if (ImageIndex >= 0) and (ImageIndex < Images.Count) then
       begin
-        IconY := R.Top + (R.Bottom - R.Top - Images.Height) div 2 + Offset;
+        IconY := R.Top + (R.Bottom - R.Top - Images.Height) div 2;
         C := TCanvas.Create;
         try
           C.Handle := DC;
@@ -171,25 +229,37 @@ begin
       end;
     end
     else
-      Flags := Flags or DT_CENTER;
+    begin
+      PlusSize := Max(3, MulDiv(4, CurrentPPI, 96));
+      PlusX := TextR.Left + PlusSize;
+      PlusY := R.Top + (R.Bottom - R.Top) div 2;
+      if TextR.Right > PlusX + PlusSize then
+      begin
+        PlusPen := CreatePen(PS_SOLID, Max(1, MulDiv(1, CurrentPPI, 96)), TextColor);
+        SelectObject(DC, PlusPen);
+        MoveToEx(DC, PlusX - PlusSize, PlusY, nil);
+        LineTo(DC, PlusX + PlusSize + 1, PlusY);
+        MoveToEx(DC, PlusX, PlusY - PlusSize, nil);
+        LineTo(DC, PlusX, PlusY + PlusSize + 1);
+        Inc(TextR.Left, 2 * PlusSize + Pad);
+      end;
+    end;
     SelectObject(DC, Font.Handle);
     SetBkMode(DC, TRANSPARENT);
-    if Hot then
-      SetTextColor(DC, GetSysColor(COLOR_HIGHLIGHTTEXT))
-    else if IsEnabled then
-      SetTextColor(DC, GetSysColor(COLOR_BTNTEXT))
-    else
-      SetTextColor(DC, GetSysColor(COLOR_GRAYTEXT));
+    SetTextColor(DC, TextColor);
     if TextR.Right > TextR.Left then
       DrawText(DC, PChar(Caption), Length(Caption), TextR, Flags);
-    if IsEnabled and ((State and ODS_FOCUS) <> 0) then
+    if HasFocus and ((State and SB_ODS_NOFOCUSRECT) = 0) then
     begin
       FocusR := R;
       InflateRect(FocusR, -Max(2, Pad div 2), -Max(2, Pad div 2));
       if not IsRectEmpty(FocusR) then DrawFocusRect(DC, FocusR);
     end;
   finally
-    if SavedDC <> 0 then RestoreDC(DC, SavedDC);
+    RestoreDC(DC, SavedDC);
+    if PlusPen <> 0 then DeleteObject(PlusPen);
+    if BorderPen <> 0 then DeleteObject(BorderPen);
+    if FillBrush <> 0 then DeleteObject(FillBrush);
   end;
   Message.Result := 1;
 end;
@@ -545,13 +615,13 @@ begin
   // Die tatsaechliche Schrift des jeweiligen Buttons messen, nicht
   // Zeichenanzahl oder einen pauschalen Pixelwert verwenden.
   Canvas.Font.Assign(FAdd.Font);
-  Result := Canvas.TextWidth(FAdd.Caption) + Px(22);
+  Result := Canvas.TextWidth(FAdd.Caption) + Px(37);
   for B in FButtons do
   begin
     Canvas.Font.Assign(B.Font);
     TextW := Canvas.TextWidth(B.Caption);
-    if B.ImageIndex >= 0 then Inc(TextW, FImages.Width + Px(5));
-    Result := Max(Result, TextW + Px(20));
+    if B.ImageIndex >= 0 then Inc(TextW, FImages.Width + Px(7));
+    Result := Max(Result, TextW + Px(24));
   end;
 end;
 
@@ -564,8 +634,10 @@ begin
   Y := EnsureRange(Pt.Y, 0, Max(0, Parent.ClientHeight - 1));
   MaxHeight := Max(1, Parent.ClientHeight - Y);
   ContentH := Gap + FButtons.Count * (EntryHeight + Gap);
-  H := Max(1, Min(MaxHeight, Min(Px(440),
-    Max(Px(65), BarHeight + ContentH + 2 * BorderWidth))));
+  // Die StartBox darf den gesamten Platz bis zum unteren Fensterrand nutzen.
+  // Bei wenigen Eintraegen nur so hoch wie der Inhalt werden.
+  H := Max(1, Min(MaxHeight,
+    Max(Px(65), BarHeight + ContentH + 2 * BorderWidth)));
   ScrollReserve := 0;
   if ContentH > H - BarHeight - 2 * BorderWidth then
     ScrollReserve := Px(20);
@@ -651,7 +723,7 @@ begin
     FBar.Height := BarHeight;
     Canvas.Font.Assign(FAdd.Font);
     FAdd.SetBounds(Gap, Gap, Max(1, Min(FBar.ClientWidth - 2 * Gap,
-      Canvas.TextWidth(FAdd.Caption) + Px(14))), AddButtonHeight);
+      Canvas.TextWidth(FAdd.Caption) + Px(31))), AddButtonHeight);
     ContentH := Gap + FButtons.Count * (H + Gap);
     ScrollReserve := 0;
     if ContentH > FScroll.Height then ScrollReserve := Px(20);

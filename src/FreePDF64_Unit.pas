@@ -774,6 +774,9 @@ type
       FParentDummy: string;
       FStartupParentTimer: TTimer;
       FStartupParentPath: array[1..2] of string;
+      FStartupParentDeadline: UInt64;
+      FStartupParentRefreshAfter: array[1..2] of UInt64;
+      FStartupParentRefreshCount: array[1..2] of Integer;
       FParentBusy: Boolean;
       FSystemFilesPending, FSystemFilesBusy: array[1..2] of Boolean;
       FSystemFilesDue: array[1..2] of UInt64;
@@ -794,8 +797,6 @@ type
       FParentCoverWnd: array[1..2] of HWND;
       FParentCoverBitmap, FParentCoverImage: array[1..2] of HBITMAP;
       FParentVisibilityRepair: array[1..2] of Boolean;
-      FParentNavGroupMs, FParentNavChangeMs, FParentNavFilterMs: array[1..2] of UInt64;
-      FParentNavGroupCalls, FParentNavChangeCalls, FParentNavFilterCalls: array[1..2] of Integer;
       FParentColumnWidths: array[1..4] of Integer;
       FStableWidths: array[1..2, 0..4] of Integer;
       FSizeColumnValues: array[1..2] of TSizeColumnValues;
@@ -828,6 +829,8 @@ type
       FColumnLayoutPendingSides: Integer;
       FListInputUntil: array[1..2] of UInt64;
       FSelectionFolder, FSelectionDisplay, FReturnChild, FReturnDisplay: array[1..2] of string;
+      FDefaultParentSelectionPath: array[1..2] of string;
+      FNetworkOpening, FNetworkView: array[1..2] of Boolean;
       FCenterSearchResult: array[1..2] of Boolean;
       FMarkedPaths: array[1..2] of TDictionary<string, Byte>;
       FShiftArrowMode: array[1..2] of TShiftArrowMarkMode;
@@ -1083,6 +1086,8 @@ type
       procedure ApplyShellListFilter(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
       procedure TrackReturnFolder(Side: Integer; AFolder: TLMDShellFolder);
       procedure RestoreReturnFolder(Side: Integer);
+      procedure SelectDefaultParentAfterNavigation(Side: Integer; Finalize: Boolean);
+      function OpenNetworkInPane(Side: Integer): Boolean;
       procedure ColumnQuietTimerTick(Sender: TObject);
       procedure SetSizeColumnValues(Side: Integer; const Path: string;
         const Values: TSizeColumnValues; APostLayout: Boolean = True);
@@ -1280,7 +1285,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, uFreePDFSearchProcess, Winapi.CommDlg,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher, LMDShUtils; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -1288,6 +1293,170 @@ uses
 var
   GDriveProbeBusy: array[0..25] of Integer;
   GDriveProbeState: array[0..25] of Integer;
+
+const
+  NetworkShellPath = '::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}';
+
+function IsNetworkShellPath(const Path: string): Boolean;
+var P: string;
+begin
+  P := ExcludeTrailingPathDelimiter(Path);
+  Result := SameText(P, NetworkShellPath) or SameText(P, 'sfNetwork') or
+    SameText(P, 'sfNetworkNeighborhood') or SameText(P, 'sfNetworkNeighbourhood') or
+    SameText(P, 'sfNetworkPlaces') or SameText(P, 'sfNetworkFolder') or
+    SameText(P, 'sfNetworkRoot') or SameText(P, 'shell:' + NetworkShellPath);
+end;
+
+function IsNetworkDisplayName(const Name: string): Boolean;
+begin
+  Result := SameText(Name, 'Netzwerk') or SameText(Name, 'Netzwerkumgebung') or
+    SameText(Name, 'Network') or SameText(Name, 'Network Neighborhood') or
+    SameText(Name, 'Network Neighbourhood');
+end;
+
+function IsNetworkShellFolder(Folder: TLMDShellFolder): Boolean;
+var P: string;
+begin
+  Result := False;
+  if not Assigned(Folder.ActiveFolder) then Exit;
+  P := Folder.ActiveFolder.PathName;
+  if IsNetworkShellPath(P) then Exit(True);
+  // Manche LMD-Versionen liefern bei virtuellen Ordnern nur den Anzeigenamen.
+  // Ein physischer Ordner C:\Netzwerk darf nie als Netzwerkroot gelten.
+  if (P = '') or (Copy(P, 1, 2) = '::') or IsNetworkDisplayName(P) or
+     (P = '\') or (P = '\\') then
+    Result := IsNetworkDisplayName(Folder.ActiveFolder.DisplayName);
+end;
+
+// Das LMD FileManager-Demo verwendet ChDir(TLMDSystemFolder) aus LMDShUtils.
+// Abhaengig von der installierten ShellPack-Version sind die Namen der
+// Netzwerk-Konstanten verschieden. Unbekannte Symbole nicht kompilieren.
+type
+  TNetworkTreeAccess = class(TLMDShellTree);
+
+function OpenNetworkShellFolder(Folder: TLMDShellFolder; AParent: TWinControl): Boolean;
+var OldRoot, OldPath: string;
+
+  function TrySpecial(Value: TLMDSystemFolder): Boolean;
+  begin
+    try
+      Folder.ChDir(Value);
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 network system folder: ' + E.Message));
+    end;
+    Result := IsNetworkShellFolder(Folder);
+  end;
+
+  function TryPath(const Value: string): Boolean;
+  begin
+    try
+      Folder.ChDir(Value);
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 network path: ' + E.Message));
+    end;
+    Result := IsNetworkShellFolder(Folder);
+  end;
+
+  // LMD-Shellbaum aus dem Demo-Prinzip als Ausweichweg: der Desktop
+  // enthaelt den nativen Netzwerk-Knoten auch ohne Laufwerkbuchstaben.
+  function TryDesktopTree: Boolean;
+  var Tree: TNetworkTreeAccess; Node, Root: TTreeNode;
+  begin
+    Result := False;
+    Tree := TNetworkTreeAccess.Create(nil);
+    try
+      Tree.Visible := False;
+      Tree.Parent := AParent;
+      Tree.ChangeDelay := 0;
+      Tree.Filtered := False;
+      Tree.ShowNonFolders := False;
+      Tree.ShowRoot := True;
+      Tree.Folder := Folder;
+      if Tree.Handle = 0 then Exit;
+      Root := Tree.Items.GetFirstNode;
+      if Assigned(Root) and SameText(Root.Text, 'Desktop') then
+        Root.Expand(False);
+      Node := Tree.Items.GetFirstNode;
+      while Assigned(Node) do
+      begin
+        if IsNetworkDisplayName(Node.Text) then
+        begin
+          Tree.Selected := Node;
+          Result := IsNetworkShellFolder(Folder);
+          if Result then Exit;
+        end;
+        Node := Node.GetNext;
+      end;
+    finally
+      try
+        Tree.Folder := nil;
+      finally
+        Tree.Free;
+      end;
+    end;
+  end;
+
+  function TryLMD: Boolean;
+  begin
+    // Typisierter ShellPack-Aufruf, wie im mitgelieferten LMD-Demo.
+    {$IF Declared(sfNetwork)}
+    if TrySpecial(sfNetwork) then Exit(True);
+    {$IFEND}
+    {$IF Declared(sfNetworkNeighborhood)}
+    if TrySpecial(sfNetworkNeighborhood) then Exit(True);
+    {$IFEND}
+    {$IF Declared(sfNetworkNeighbourhood)}
+    if TrySpecial(sfNetworkNeighbourhood) then Exit(True);
+    {$IFEND}
+    {$IF Declared(sfNetworkPlaces)}
+    if TrySpecial(sfNetworkPlaces) then Exit(True);
+    {$IFEND}
+    {$IF Declared(sfNetworkFolder)}
+    if TrySpecial(sfNetworkFolder) then Exit(True);
+    {$IFEND}
+    {$IF Declared(sfNetworkRoot)}
+    if TrySpecial(sfNetworkRoot) then Exit(True);
+    {$IFEND}
+    // Die LMD-Demo-DFM benutzt dieselbe sf...-Syntax fuer RootFolder.
+    if TryPath('sfNetwork') then Exit(True);
+    Result := TryPath(NetworkShellPath);
+  end;
+
+begin
+  if IsNetworkShellFolder(Folder) then Exit(True);
+  OldRoot := Folder.RootFolder;
+  OldPath := '';
+  if Assigned(Folder.ActiveFolder) then OldPath := Folder.ActiveFolder.PathName;
+  if TryLMD then Exit(True);
+  // Der Demo-Dateimanager verwendet Systemordner als Wurzel (sfMyComputer/
+  // sfDesktop), waehrend FreePDF64 normalerweise einen physischen Startpfad
+  // setzt. Bei Bedarf den virtuellen Desktop als LMD-Wurzel verwenden.
+  try
+    if not SameText(Folder.RootFolder, 'sfDesktop') then
+      Folder.RootFolder := 'sfDesktop';
+    if TryLMD then Exit(True);
+    try
+      if TryDesktopTree then Exit(True);
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 network tree: ' + E.Message));
+    end;
+    // RootFolder akzeptiert in LMD die Systemordner-Namen als Zeichenfolge.
+    Folder.RootFolder := 'sfNetwork';
+    if IsNetworkShellFolder(Folder) then Exit(True);
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 network root: ' + E.Message));
+  end;
+  // Kein Explorer-Rueckfall. Bei Nichtunterstuetzung das alte Fenster
+  // wiederherstellen, statt den Desktop/anderen Ordner stehen zu lassen.
+  try
+    if not SameText(Folder.RootFolder, OldRoot) then Folder.RootFolder := OldRoot;
+    if (OldPath <> '') and (not Assigned(Folder.ActiveFolder) or
+       not SameText(Folder.ActiveFolder.PathName, OldPath)) then Folder.ChDir(OldPath);
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 network restore: ' + E.Message));
+  end;
+  Result := False;
+end;
 
 function IsZipTempPath(const Path: string): Boolean; forward;
 function StableStartupFolder: string; forward;
@@ -1302,23 +1471,6 @@ begin
      [DRIVE_FIXED, DRIVE_REMOVABLE]);
 end;
 
-// Nur langsame Aktionen protokollieren (kein Log beim Scrollen).
-procedure LogSlowSystemFileAction(const Action, Path: string; StartTick: UInt64;
-  MinDuration: UInt64 = 500);
-var Duration: UInt64;
-begin
-  Duration := GetTickCount64 - StartTick;
-  if Duration < MinDuration then Exit;
-  try
-    TFile.AppendAllText(TPath.Combine(ExtractFilePath(ParamStr(0)),
-      'FreePDF64_Systemdateien_Diagnose.log'),
-      FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now) + '  ' +
-      Action + '  ' + UIntToStr(Duration) + ' ms  ' + Path + sLineBreak,
-      TEncoding.UTF8);
-  except
-    // Portable Programme können aus einem schreibgeschützten Ordner laufen.
-  end;
-end;
 function SafeSavedFolder(Ini: TIniFile; Side: Integer; const Path,
   Fallback: string): string; forward;
 
@@ -1392,7 +1544,6 @@ type
     property OnLayoutChanged: TNotifyEvent read FOnLayoutChanged write FOnLayoutChanged;
   end;
 
-  TDriveTreeAccess = class(TLMDShellTree);
   TShellListDragAccess = class(TLMDShellList);
   TFileDragSource = class(TInterfacedObject, IDropSource)
   public
@@ -1709,6 +1860,11 @@ begin
   case uMsg of
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
       Form.FShiftArrowMode[Side] := samIdle;
+  end;
+  // Ein neuer Benutzereingriff hat Vorrang vor einer alten Nav-Auswahl.
+  case uMsg of
+    WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_KEYDOWN:
+      Form.FDefaultParentSelectionPath[Side] := '';
   end;
   // Nur Nebenarbeiten zurueckstellen, niemals Eingabe oder Neuzeichnung.
   case uMsg of
@@ -4138,6 +4294,13 @@ begin
     Exit;
   end;
   if not Assigned(FreePDF64_Form.LMDShellFolder1.ActiveFolder) then Exit;
+  if IsNetworkShellFolder(FreePDF64_Form.LMDShellFolder1) then
+  begin
+    NewText := 'Netzwerk: ' + IntToStr(FreePDF64_Form.LMDShellList1.Items.Count) + ' Element(e)';
+    if FreePDF64_Form.StatusBar_Left.SimpleText <> NewText then
+      FreePDF64_Form.StatusBar_Left.SimpleText := NewText;
+    Exit;
+  end;
   Path := FreePDF64_Form.LMDShellFolder1.ActiveFolder.PathName;
   if ZipFolder(FreePDF64_Form.LMDShellList1) then
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
@@ -4172,6 +4335,13 @@ begin
     Exit;
   end;
   if not Assigned(FreePDF64_Form.LMDShellFolder2.ActiveFolder) then Exit;
+  if IsNetworkShellFolder(FreePDF64_Form.LMDShellFolder2) then
+  begin
+    NewText := 'Netzwerk: ' + IntToStr(FreePDF64_Form.LMDShellList2.Items.Count) + ' Element(e)';
+    if FreePDF64_Form.StatusBar_Right.SimpleText <> NewText then
+      FreePDF64_Form.StatusBar_Right.SimpleText := NewText;
+    Exit;
+  end;
   Path := FreePDF64_Form.LMDShellFolder2.ActiveFolder.PathName;
   if ZipFolder(FreePDF64_Form.LMDShellList2) then
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
@@ -4324,9 +4494,8 @@ end;
 procedure TFreePDF64_Form.Systemdateienanzeigen1Click(Sender: TObject);
 var
   Side: Integer;
-  Started: UInt64;
   procedure UpdatePane(ASide: Integer; L: TLMDShellList; D: TLMDShellFolder);
-  var Path: string; FilterWanted, FilterChanged: Boolean; Tick: UInt64;
+  var Path: string; FilterWanted, FilterChanged: Boolean;
   begin
     if Assigned(FZipViews[ASide]) or not Assigned(D.ActiveFolder) then Exit;
     Path := D.ActiveFolder.PathName;
@@ -4335,7 +4504,6 @@ var
     // vollständig über die Shell aufbauen. Der bestehende Filter akzeptiert
     // beim nächsten regulären Aufbau Systemdateien anhand des Menüstatus.
     if SystemFilesEnabled and LocalSystemFileFolder(Path) and not ZipFolder(L) then Exit;
-    Tick := GetTickCount64;
     FilterWanted := FActualNames or not ShowNetworkShares.Checked or not SystemFilesEnabled;
     FilterChanged := L.Filtered <> FilterWanted;
     if FilterChanged then
@@ -4347,7 +4515,6 @@ var
     end
     else
       L.RefreshData;
-    LogSlowSystemFileAction('Anzeige: Liste ' + IntToStr(ASide), Path, Tick);
   end;
   procedure UpdateTree(T: TLMDShellTree; D: TLMDShellFolder; PaneVisible: Boolean);
   var FilterWanted: Boolean; Path: string;
@@ -4369,7 +4536,6 @@ var
   end;
 begin
   if FSystemFilesMenuBusy then Exit;
-  Started := GetTickCount64;
   FSystemFilesMenuBusy := True;
   try
     for Side := 1 to 2 do
@@ -4393,7 +4559,6 @@ begin
       FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
     QueueSystemFileSupplement(1);
     QueueSystemFileSupplement(2);
-    LogSlowSystemFileAction('Anzeige umgeschaltet', '', Started);
   end;
 end;
 
@@ -4797,6 +4962,8 @@ var
   function PersistentPath(Side: Integer; const Current, Previous: string): string;
   var J: Integer; Candidate: string;
   begin
+    if ((Side = 1) and IsNetworkShellFolder(LMDShellFolder1)) or
+       ((Side = 2) and IsNetworkShellFolder(LMDShellFolder2)) then Exit(NetworkShellPath);
     if not IsZipTempPath(Current) then Exit(Current);
     if Assigned(FFolderTabPaths[Side]) then
       for J := 0 to FFolderTabPaths[Side].Count-1 do
@@ -5608,9 +5775,6 @@ begin
         end;
         if not ASystemSupplement or CacheChanged then
         begin
-          if ASystemSupplement then
-            LogSlowSystemFileAction('Systemdateien: Sicherheitsrefresh nach Cache-Aenderung',
-              Dest, GetTickCount64, 0);
           AList.RefreshData;
         end;
       end;
@@ -9919,8 +10083,10 @@ begin
     Index := Box.ItemIndex;
     if not Accepted or (Index < 0) or (Index >= Box.Items.Count) then Exit;
     Path := Box.Items[Index];
+    // Die virtuelle Netzwerkumgebung hat keinen Dateisystempfad.
+    if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
     // Den Pfad vor ChDir sichern: das Change-Ereignis kann die History aendern.
-    if not System.SysUtils.DirectoryExists(Path) then
+    if not IsNetworkShellPath(Path) and not System.SysUtils.DirectoryExists(Path) then
     begin
       Box.Items.Delete(Index);
       Exit;
@@ -9928,7 +10094,13 @@ begin
     ZipClosePane(Side, False);
     L.Perform(WM_SETREDRAW, 0, 0);
     try
-      Folder.ChDir(Path);
+      if IsNetworkShellPath(Path) then
+      begin
+        if not OpenNetworkInPane(Side) then
+          MessageDlgCenter('Die Netzwerkumgebung konnte nicht geöffnet werden.',
+            mtInformation, [mbOK]);
+      end
+      else Folder.ChDir(Path);
     finally
       L.Perform(WM_SETREDRAW, 1, 0);
       L.Invalidate;
@@ -9978,7 +10150,9 @@ begin
   else
   begin
     if not Assigned(Folder.ActiveFolder) then Exit;
-    if StartsWithColons(Folder.ActiveFolder.PathName) then
+    if IsNetworkShellFolder(Folder) then
+      s := Folder.ActiveFolder.DisplayName
+    else if StartsWithColons(Folder.ActiveFolder.PathName) then
       s := Folder.ActiveFolder.DisplayName
     else
       s := Folder.ActiveFolder.PathName;
@@ -14183,10 +14357,8 @@ var
 
   WasZip, Detached, LocalFixed: Boolean;
   OldCount, SavedIndex: Integer;
-  SavedSelection, SavedFocus, Details: string;
+  SavedSelection, SavedFocus: string;
   State: TLVItem;
-  Started, Tick, PrepareMs, DetachMs, LmdMs, RecoveryMs, ColumnsMs: UInt64;
-  FastDetachUsed: Boolean;
   ParentScan: ISystemFileScanJob;
   ParentScanHidden, ParentScanAdopted: Boolean;
   function AtOriginalFolder: Boolean;
@@ -14198,7 +14370,6 @@ var
   var
     J: Integer;
   begin
-    Tick := GetTickCount64;
     Inc(FRefreshDepth);
     try
       // Nur bei verweigerter Navigation den bisherigen Ordner wieder aufbauen.
@@ -14229,7 +14400,6 @@ var
       end;
     finally
       Dec(FRefreshDepth);
-      RecoveryMs := RecoveryMs + (GetTickCount64 - Tick);
     end;
   end;
 begin
@@ -14247,22 +14417,9 @@ begin
     Side := 2;
   end;
   if not Assigned(Folder.ActiveFolder) then Exit;
-  Started := GetTickCount64;
-  PrepareMs := 0;
-  DetachMs := 0;
-  LmdMs := 0;
-  RecoveryMs := 0;
-  ColumnsMs := 0;
-  FastDetachUsed := False;
   ParentScan := nil;
   ParentScanAdopted := False;
   ParentScanHidden := False;
-  FParentNavGroupMs[Side] := 0;
-  FParentNavChangeMs[Side] := 0;
-  FParentNavFilterMs[Side] := 0;
-  FParentNavGroupCalls[Side] := 0;
-  FParentNavChangeCalls[Side] := 0;
-  FParentNavFilterCalls[Side] := 0;
 
   CurrentPath := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
   DisplayChild := Folder.ActiveFolder.DisplayName;
@@ -14343,7 +14500,6 @@ begin
           ParentScan := nil;
         end;
       end;
-      PrepareMs := GetTickCount64 - Started;
       // Den früheren schnellen OwnerData-Pfad nur für eindeutig passende
       // große lokale Listen benutzen. Keine Shell-Objekte selbst freigeben.
       // Währenddessen bleiben Sichtbarkeit und native Zeichensperre erhalten.
@@ -14360,8 +14516,6 @@ begin
         if (SavedIndex >= 0) and (SavedIndex < OldCount) then
           SavedFocus := AList.Items[SavedIndex].Caption;
         Detached := True;
-        FastDetachUsed := True;
-        Tick := GetTickCount64;
         Inc(FRefreshDepth);
         FParentBusy := True;
         FParentDetachCount[Side] := True;
@@ -14372,46 +14526,29 @@ begin
           FParentDetachCount[Side] := False;
           FParentBusy := False;
           Dec(FRefreshDepth);
-          DetachMs := GetTickCount64 - Tick;
         end;
       end;
-      Tick := GetTickCount64;
-      try
-        // Bei normalen lokalen Unterordnern den bereits gebundenen
-        // Shell-Elternordner verwenden statt den vollständigen Pfad
-        // erneut über ChDir aufzulösen.
-        if LocalFixed then
-          Folder.LevelUp
-        else
-          Folder.ChDir(ParentPath);
-      finally
-        LmdMs := GetTickCount64 - Tick;
-      end;
+      // Bei normalen lokalen Unterordnern den bereits gebundenen
+      // Shell-Elternordner verwenden statt den vollständigen Pfad
+      // erneut über ChDir aufzulösen.
+      if LocalFixed then
+        Folder.LevelUp
+      else
+        Folder.ChDir(ParentPath);
     end
     else
     begin
       // Virtuelle Shell-Ordner besitzen keinen physischen Elternpfad.
-      PrepareMs := GetTickCount64 - Started;
-      Tick := GetTickCount64;
-      try
-        Folder.LevelUp;
-      finally
-        LmdMs := GetTickCount64 - Tick;
-      end;
+      Folder.LevelUp;
     end;
 
     if Detached and Assigned(Folder.ActiveFolder) and not AtOriginalFolder then
     begin
       if (AList.Items.Count = 0) or not MatchingNavigationCacheCount(AList) then
       begin
-        Tick := GetTickCount64;
-        try
-          // Nur wenn LMD nach dem Wechsel tatsächlich keine passende Liste
-          // aufgebaut hat. Für den normalen Rücksprung kein zweiter Refresh.
-          AList.RefreshData;
-        finally
-          RecoveryMs := RecoveryMs + (GetTickCount64 - Tick);
-        end;
+        // Nur wenn LMD nach dem Wechsel tatsächlich keine passende Liste
+        // aufgebaut hat. Für den normalen Rücksprung kein zweiter Refresh.
+        AList.RefreshData;
       end;
       Detached := False;
     end;
@@ -14458,20 +14595,13 @@ begin
       else if Detached and Assigned(Folder.ActiveFolder) and
               ((AList.Items.Count = 0) or not MatchingNavigationCacheCount(AList)) then
       begin
-        Tick := GetTickCount64;
-        try
-          AList.RefreshData;
-        finally
-          RecoveryMs := RecoveryMs + (GetTickCount64 - Tick);
-        end;
+        AList.RefreshData;
       end;
       // Die Spalten nur im gemeinsamen Layoutabschluss wiederherstellen.
       // Vier synchrone LMD-Spaltenänderungen im Rücksprung selbst vermeiden.
-      Tick := GetTickCount64;
       for I := 1 to 4 do
         if FParentColumnWidths[I] > 0 then
           FStableWidths[Side, I] := FParentColumnWidths[I];
-      ColumnsMs := GetTickCount64 - Tick;
       // Erst nach LevelUp/ggf. Cache-Reparatur ist der LMD-Cache sicher
       // dem Elternpfad zugeordnet. OnChange-Auftraege jetzt zusammenfassen.
       if Assigned(ParentScan) and Assigned(Folder.ActiveFolder) and
@@ -14522,25 +14652,6 @@ begin
       if not ParentScanAdopted then QueueSystemFileSupplement(Side);
       if FormLoaded and (Side = 1) and not FSelectionCaptionPending then
         FSelectionCaptionPending := PostMessage(Handle, WM_APP + 200, 0, 0);
-      if GetTickCount64 - Started >= 500 then
-      begin
-        Details := 'Elternnavigation [Seite=' + IntToStr(Side) +
-          '; Alt=' + IntToStr(OldCount) + '; Neu=' + IntToStr(AList.Items.Count) +
-          '; System=' + IntToStr(Ord(SystemFilesEnabled)) +
-          '; Schnell=' + IntToStr(Ord(FastDetachUsed)) +
-          '; Vorbereitung=' + UIntToStr(PrepareMs) +
-          '; Abkopplung=' + UIntToStr(DetachMs) +
-          '; LMD=' + UIntToStr(LmdMs) +
-          '; OnChange=' + UIntToStr(FParentNavChangeMs[Side]) + '/' +
-            IntToStr(FParentNavChangeCalls[Side]) +
-          '; Gruppierung=' + UIntToStr(FParentNavGroupMs[Side]) + '/' +
-            IntToStr(FParentNavGroupCalls[Side]) +
-          '; Filter=' + UIntToStr(FParentNavFilterMs[Side]) + '/' +
-            IntToStr(FParentNavFilterCalls[Side]) +
-          '; Ersatzrefresh=' + UIntToStr(RecoveryMs) +
-          '; Spalten=' + UIntToStr(ColumnsMs) + ']';
-        LogSlowSystemFileAction(Details, CurrentPath, Started);
-      end;
     end;
   end;
 end;
@@ -14714,7 +14825,7 @@ var S, Warnings: TStringList; W: TWindowPlacement;
         FileExists(ExcludeTrailingPathDelimiter(Path));
       if IsZip then
         Path := ExcludeTrailingPathDelimiter(Path)
-      else if not StartsWithColons(Path) then
+      else if not StartsWithColons(Path) and not IsNetworkShellPath(Path) then
       begin
         if not SameText(ExcludeTrailingPathDelimiter(Path), ExtractFileDrive(Path)) then
           Path := ExcludeTrailingPathDelimiter(Path);
@@ -14726,13 +14837,20 @@ var S, Warnings: TStringList; W: TWindowPlacement;
       end;
       try
         F.ZipClosePane(A, False);
-        if not Assigned(Folder.ActiveFolder) or not SameText(
-          ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
-          ExcludeTrailingPathDelimiter(Path)) then
-          Folder.ChDir(Path);
-        if not Assigned(Folder.ActiveFolder) or not SameText(
-          ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
-          ExcludeTrailingPathDelimiter(Path)) then Exit;
+        if IsNetworkShellPath(Path) then
+        begin
+          if not F.OpenNetworkInPane(A) then Exit;
+        end
+        else
+        begin
+          if not Assigned(Folder.ActiveFolder) or not SameText(
+            ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+            ExcludeTrailingPathDelimiter(Path)) then
+            Folder.ChDir(Path);
+          if not Assigned(Folder.ActiveFolder) or not SameText(
+            ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+            ExcludeTrailingPathDelimiter(Path)) then Exit;
+        end;
         if IsZip then
         begin
           M := Default(TMessage);
@@ -15248,6 +15366,10 @@ begin
      (csDestroying in ComponentState) then Exit;
   if not Assigned(AFolder.ActiveFolder) then Exit;
   Path := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
+  // Netzwerk ist ein virtueller Shell-Ordner. Keine Dateisystemsortierung
+  // oder kuenstlichen Eltern-Eintrag auf dessen Computerobjekte anwenden.
+  if IsNetworkShellPath(Path) or
+     ((FNetworkOpening[Side] or FNetworkView[Side]) and IsNetworkShellFolder(AFolder)) then Exit;
   ParentPath := ExtractFileDir(Path);
   CanAddParent := not ARegroupOnly and (Length(Path) > 3) and DirectoryExists(Path) and
     (ParentPath <> '') and not SameText(Path, ParentPath) and DirectoryExists(ParentPath);
@@ -15709,8 +15831,6 @@ var
   Candidates: TArray<string>;
   Values: TSizeColumnValues;
   Success: Boolean;
-  Started: UInt64;
-  OldCount: Integer;
 begin
   Result := True;
   if not FParentSystemScanPending[ASide] then Exit;
@@ -15738,8 +15858,6 @@ begin
     QueueSystemFileSupplement(ASide);
     Exit;
   end;
-  Started := GetTickCount64;
-  OldCount := L.Items.Count;
   // Auch beim zweiten Versuch aus WMFit bleibt eine reentrante Layout-
   // Nachricht gesperrt. Der native Code darf die Liste nicht freigeben.
   PreviousNav := FParentNavigationList;
@@ -15750,9 +15868,6 @@ begin
   finally
     FParentNavigationList := PreviousNav;
   end;
-  LogSlowSystemFileAction('Systemdateien: vor erster Freigabe [Seite=' +
-    IntToStr(ASide) + '; Kandidaten=' + IntToStr(Length(Candidates)) +
-    '; Alt=' + IntToStr(OldCount) + '; Neu=' + IntToStr(L.Items.Count) + ']', Path, Started, 0);
 end;
 
 procedure TFreePDF64_Form.QueueSystemFileSupplement(ASide: Integer);
@@ -15875,9 +15990,7 @@ var
   Cache, Obj: TObject;
   Raw: TList;
   SI: TLMDCustomShellItem;
-  I, BeforeCount: Integer;
-  Started: UInt64;
-  VisibleUpdate: Boolean;
+  I: Integer;
   procedure RemoveIfPresent(const DisplayAlias: string);
   var Key, Target: string;
   begin
@@ -15894,9 +16007,6 @@ begin
   if not Assigned(D.ActiveFolder) or not SystemFilesEnabled or
      not SameText(ExcludeTrailingPathDelimiter(D.ActiveFolder.PathName),
        ExcludeTrailingPathDelimiter(Path)) then Exit;
-  Started := GetTickCount64;
-  BeforeCount := L.Items.Count;
-  VisibleUpdate := not FolderPaintLocked(Side);
   Missing := nil;
   Targets := nil;
   Ctx := TRttiContext.Create;
@@ -15944,11 +16054,6 @@ begin
     Targets.Free;
     Missing.Free;
     FSystemFilesBusy[Side] := False;
-    if VisibleUpdate and (BeforeCount <> L.Items.Count) then
-      LogSlowSystemFileAction('Systemdateien: nach erster Freigabe [Alt=' +
-        IntToStr(BeforeCount) + '; Neu=' + IntToStr(L.Items.Count) + ']', Path, Started, 0)
-    else
-      LogSlowSystemFileAction('Systemdateien: Cache-Ergänzung', Path, Started);
   end;
 end;
 
@@ -16015,6 +16120,10 @@ end;
 // vorhandenen '..'-Eintrag umsortieren, aber keinen fehlenden ergaenzen.
 // Bei korrekten Listen werden weder Cache noch Dateisystem erneut gelesen.
 procedure TFreePDF64_Form.EnsureStartupParentEntry(ASide: Integer);
+const
+  // Hoechstens vier vollstaendige Refreshs; danach nur bei passendem Cache
+  // den Mengenwechsel ausloesen. Die Wartezeit blockiert nie den UI-Thread.
+  RefreshRetryDelay: array[0..3] of UInt64 = (5000, 10000, 20000, 60000);
 var
   L: TLMDShellList;
   F: TLMDShellFolder;
@@ -16023,7 +16132,7 @@ var
   I, TopIndex, CurrentTop: Integer;
   State: TLVItem;
   R: TRect;
-  RedrawHere: Boolean;
+  RedrawHere, MayRefresh, CountMatches: Boolean;
 
   function SameStartupFolder: Boolean;
   begin
@@ -16056,12 +16165,15 @@ begin
   if ASide = 1 then begin L := LMDShellList1; F := LMDShellFolder1; end
   else begin L := LMDShellList2; F := LMDShellFolder2; end;
   if not L.HandleAllocated or L.IsEditing or not Assigned(F.ActiveFolder) then Exit;
+  if (GetTickCount64 < FListInputUntil[ASide]) or
+     FolderPaintLocked(ASide) or FSystemFilesBusy[ASide] then Exit;
   Path := FStartupParentPath[ASide];
   if (Path = '') or not SameStartupFolder then Exit;
   if (L.Items.Count > 0) and (L.Items[0].Caption = '..') then Exit;
   // Dieselben Voraussetzungen wie ParentBeforeCount. Keine Laufwerkswurzel,
   // kein ZIP und kein Shell-Sonderordner.
-  if (Length(Path) <= 3) or ZipFolder(L) or not DirectoryExists(Path) then Exit;
+  if (Length(Path) <= 3) or StartsWithColons(Path) or
+     ZipFolder(L) or not DirectoryExists(Path) then Exit;
   ParentPath := ExtractFileDir(Path);
   if (ParentPath = '') or SameText(Path, ParentPath) or
      not DirectoryExists(ParentPath) then Exit;
@@ -16072,6 +16184,12 @@ begin
     CheckNormalParentOrder(ASide);
     Exit;
   end;
+
+  CountMatches := MatchingNavigationCacheCount(L);
+  MayRefresh := (FStartupParentRefreshCount[ASide] <= High(RefreshRetryDelay)) and
+    (GetTickCount64 >= FStartupParentRefreshAfter[ASide]);
+  // Waehrend LMD den Cache noch aufbaut, keine inkonsistente Liste bearbeiten.
+  if not CountMatches and not MayRefresh then Exit;
 
   // Nur im Fehlerfall den vorhandenen Einfuegeweg nochmals ausloesen.
   // Der LMD-Cache bleibt in seiner eigenen Besitzverwaltung. Vor dem
@@ -16097,10 +16215,13 @@ begin
       try
         EnsureListSubclass(L);
         ReissueListCount;
-        // Nur wenn die Cache-Reparatur nicht moeglich war: einmaliger
-        // nativer Refresh. Keine pauschale Aktualisierung nach jedem Start.
-        if SameStartupFolder and (ParentRow < 0) then
+        // Nur wenn die Cache-Reparatur nicht moeglich war: zeitlich
+        // gestaffelter nativer Refresh, niemals bei bereits korrekter Liste.
+        if MayRefresh and SameStartupFolder and (ParentRow < 0) then
         begin
+          FStartupParentRefreshAfter[ASide] := GetTickCount64 +
+            RefreshRetryDelay[FStartupParentRefreshCount[ASide]];
+          Inc(FStartupParentRefreshCount[ASide]);
           L.RefreshData;
           // Falls LMD die unveraenderte Anzahl nicht erneut gemeldet hat,
           // nach dem Refresh den jetzt fertigen Cache nochmals pruefen.
@@ -16165,16 +16286,54 @@ begin
 end;
 
 procedure TFreePDF64_Form.StartupParentTimerTick(Sender: TObject);
+var
+  Side: Integer;
+  Folder: TLMDShellFolder;
 begin
-  // Ein einziger Nachlauf fuer spaete Shell-Nachrichten nach Kaltstart.
-  // Nicht in neue Ordner eingreifen und nicht dauerhaft pollen.
+  // Nach dem Windows-Kaltstart kann LMD den Cache mehrmals neu aufbauen.
+  // Auch eine bereits erfolgreiche Einfuegung bis zum Fristende beobachten.
+  // Bei Bedienung/Shell-Aufbau den Auftrag behalten, statt ihn zu verlieren.
   FStartupParentTimer.Enabled := False;
-  try
-    if GetTickCount64 >= FListInputUntil[1] then EnsureStartupParentEntry(1);
-    if GetTickCount64 >= FListInputUntil[2] then EnsureStartupParentEntry(2);
-  finally
+  if not FormLoaded or (csDestroying in ComponentState) then Exit;
+  FStartupParentTimer.Interval := 1000;
+  if GetTickCount64 >= FStartupParentDeadline then
+  begin
     FStartupParentPath[1] := '';
     FStartupParentPath[2] := '';
+    Exit;
+  end;
+  try
+    for Side := 1 to 2 do
+    begin
+      if FStartupParentPath[Side] = '' then Continue;
+      try
+        if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+        if Assigned(FZipViews[Side]) or
+           (Assigned(Folder.ActiveFolder) and not SameText(
+             ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+             FStartupParentPath[Side])) or
+           (Length(FStartupParentPath[Side]) <= 3) or
+           StartsWithColons(FStartupParentPath[Side]) then
+        begin
+          FStartupParentPath[Side] := '';
+          Continue;
+        end;
+        if (GetTickCount64 < FListInputUntil[Side]) or
+           FolderPaintLocked(Side) or (Application.ModalLevel > 0) or
+           (GetAsyncKeyState(VK_LBUTTON) < 0) or
+           (GetAsyncKeyState(VK_RBUTTON) < 0) then Continue;
+        EnsureStartupParentEntry(Side);
+      except
+        on E: Exception do OutputDebugString(PChar('FreePDF64 startup parent retry: ' + E.Message));
+      end;
+    end;
+  finally
+    // Nur Startordner, kein dauerhaftes Polling und kein Sleep/ProcessMessages.
+    if Assigned(FStartupParentTimer) then
+      FStartupParentTimer.Enabled := FormLoaded and
+        not (csDestroying in ComponentState) and
+        (GetTickCount64 < FStartupParentDeadline) and
+        ((FStartupParentPath[1] <> '') or (FStartupParentPath[2] <> ''));
   end;
 end;
 
@@ -16330,8 +16489,6 @@ var
   ColumnMask: PCardinal;
   ColumnWidthPtr: PInteger;
   OriginalColumnWidth: Integer;
-  NavGroupStarted: UInt64;
-  MeasureNavGroup: Boolean;
 begin
   // Auch nach dem Fortschrittsdialog eintreffende LMD-Nachrichten abfangen.
   if DeferSearchShellMessage(Msg.Msg) or IgnoreZipSyncNotification(1, Msg.Msg) then
@@ -16448,17 +16605,9 @@ begin
     // Native ListView-Pufferung auch für OwnerData-Informationsspalten.
     SendMessage(LMDShellList1.Handle, LVM_SETEXTENDEDLISTVIEWSTYLE,
       $000100C8, $00010000); // DOUBLEBUFFER, ohne HotTracking
-    MeasureNavGroup := FParentNavigationList = LMDShellList1;
-    NavGroupStarted := 0;
-    if MeasureNavGroup then NavGroupStarted := GetTickCount64;
     try
       ParentBeforeCount(LMDShellList1, LMDShellFolder1, Msg);
     finally
-      if MeasureNavGroup then
-      begin
-        Inc(FParentNavGroupCalls[1]);
-        FParentNavGroupMs[1] := FParentNavGroupMs[1] + (GetTickCount64 - NavGroupStarted);
-      end;
       // Nur den Cache der laufenden Navigation bis zur Abschlussgruppierung
       // behalten; bei normalen Refreshs die Attribute weiterhin verwerfen.
       if not FormLoaded or not Assigned(LMDShellFolder1.ActiveFolder) or
@@ -16512,6 +16661,8 @@ begin
     else
       FList1OldWndProc(Msg);
   end;
+  if (Msg.Msg = WM_LBUTTONDBLCLK) or (Msg.Msg = WM_LBUTTONUP) then
+    SelectDefaultParentAfterNavigation(1, False);
   if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
   begin
     for I := 0 to 4 do
@@ -16550,8 +16701,6 @@ var
   ColumnMask: PCardinal;
   ColumnWidthPtr: PInteger;
   OriginalColumnWidth: Integer;
-  NavGroupStarted: UInt64;
-  MeasureNavGroup: Boolean;
 begin
   // Auch nach dem Fortschrittsdialog eintreffende LMD-Nachrichten abfangen.
   if DeferSearchShellMessage(Msg.Msg) or IgnoreZipSyncNotification(2, Msg.Msg) then
@@ -16668,17 +16817,9 @@ begin
     // Native ListView-Pufferung auch für OwnerData-Informationsspalten.
     SendMessage(LMDShellList2.Handle, LVM_SETEXTENDEDLISTVIEWSTYLE,
       $000100C8, $00010000); // DOUBLEBUFFER, ohne HotTracking
-    MeasureNavGroup := FParentNavigationList = LMDShellList2;
-    NavGroupStarted := 0;
-    if MeasureNavGroup then NavGroupStarted := GetTickCount64;
     try
       ParentBeforeCount(LMDShellList2, LMDShellFolder2, Msg);
     finally
-      if MeasureNavGroup then
-      begin
-        Inc(FParentNavGroupCalls[2]);
-        FParentNavGroupMs[2] := FParentNavGroupMs[2] + (GetTickCount64 - NavGroupStarted);
-      end;
       // Nur den Cache der laufenden Navigation bis zur Abschlussgruppierung
       // behalten; bei normalen Refreshs die Attribute weiterhin verwerfen.
       if not FormLoaded or not Assigned(LMDShellFolder2.ActiveFolder) or
@@ -16732,6 +16873,8 @@ begin
     else
       FList2OldWndProc(Msg);
   end;
+  if (Msg.Msg = WM_LBUTTONDBLCLK) or (Msg.Msg = WM_LBUTTONUP) then
+    SelectDefaultParentAfterNavigation(2, False);
   if (HeaderCode = HDN_ENDTRACKA) or (HeaderCode = HDN_ENDTRACKW) then
   begin
     for I := 0 to 4 do
@@ -17107,14 +17250,19 @@ begin
         if FZipViews[1].ListView.CanFocus then FZipViews[1].ListView.SetFocus;
         Exit;
       end;
-      if not (DirectoryExists(s) or
+      if not (IsNetworkShellPath(s) or DirectoryExists(s) or
         (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
          FileExists(ExcludeTrailingPathDelimiter(s)))) then Exit;
       ZipClosePane(1, False);
     end;
     LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
     try
-      LMDShellFolder1.ChDir(s);
+      if IsNetworkShellPath(s) then
+      begin
+        if not OpenNetworkInPane(1) then
+          MessageDlgCenter('Die Netzwerkumgebung konnte nicht geöffnet werden.', mtInformation, [mbOK]);
+      end
+      else LMDShellFolder1.ChDir(s);
     finally
       LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
       LMDShellList1.Invalidate;
@@ -17162,14 +17310,19 @@ begin
         if FZipViews[2].ListView.CanFocus then FZipViews[2].ListView.SetFocus;
         Exit;
       end;
-      if not (DirectoryExists(s) or
+      if not (IsNetworkShellPath(s) or DirectoryExists(s) or
         (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
          FileExists(ExcludeTrailingPathDelimiter(s)))) then Exit;
       ZipClosePane(2, False);
     end;
     LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
     try
-      LMDShellFolder2.ChDir(s);
+      if IsNetworkShellPath(s) then
+      begin
+        if not OpenNetworkInPane(2) then
+          MessageDlgCenter('Die Netzwerkumgebung konnte nicht geöffnet werden.', mtInformation, [mbOK]);
+      end
+      else LMDShellFolder2.ChDir(s);
     finally
       LMDShellList2.Perform(WM_SETREDRAW, 1, 0);
       LMDShellList2.Invalidate;
@@ -19437,6 +19590,7 @@ function TFreePDF64_Form.FolderTabDefaultCaption(const Path: string): string;
 var
   Drive, FolderName, NormalizedPath: string;
 begin
+  if IsNetworkShellPath(Path) then Exit('Netzwerk');
   Drive := ExtractFileDrive(Path);
   NormalizedPath := ExcludeTrailingPathDelimiter(Path);
   FolderName := ExtractFileName(NormalizedPath);
@@ -19571,7 +19725,8 @@ begin
   begin
     if Side = 1 then F := LMDShellFolder1 else F := LMDShellFolder2;
     if not Assigned(F.ActiveFolder) then Exit;
-    Path := F.ActiveFolder.PathName;
+    if IsNetworkShellFolder(F) then Path := NetworkShellPath
+    else Path := F.ActiveFolder.PathName;
   end;
   if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
     Path := ExcludeTrailingPathDelimiter(Path);
@@ -19709,7 +19864,8 @@ begin
     OldPath := ExcludeTrailingPathDelimiter(OldPath);
   Fallback := False;
   // Nicht erreichbare Ziele nur beim Wechsel pruefen.
-  if (Index <> Old) and not DirectoryExists(Path) and
+  if (Index <> Old) and not IsNetworkShellPath(Path) and
+     not DirectoryExists(Path) and
      not (IsSupportedArchive(Path) and FileExists(Path)) then
   begin
     // Gesperrte Ziele nicht umschreiben; der bisherige Tab bleibt aktiv.
@@ -19750,17 +19906,25 @@ begin
     try
       if Index <> Old then
       begin
-        if not DirectoryExists(Path) and not ZipTarget then
+        if not IsNetworkShellPath(Path) and not DirectoryExists(Path) and not ZipTarget then
           raise Exception.Create('Das Verzeichnis ist nicht erreichbar: ' + Path);
         CaptureFolderTabState(Side, Old);
         FavClose;
         QuickClose(False);
         ZipClosePane(Side, False);
-        F.ChDir(Path);
-        if not Assigned(F.ActiveFolder) or not SameText(
-          ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
-          ExcludeTrailingPathDelimiter(Path)) then
-          raise Exception.Create('Das Verzeichnis konnte nicht geöffnet werden: ' + Path);
+        if IsNetworkShellPath(Path) then
+        begin
+          if not OpenNetworkInPane(Side) then
+            raise Exception.Create('Die Netzwerkumgebung konnte nicht geöffnet werden.');
+        end
+        else
+        begin
+          F.ChDir(Path);
+          if not Assigned(F.ActiveFolder) or not SameText(
+            ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
+            ExcludeTrailingPathDelimiter(Path)) then
+            raise Exception.Create('Das Verzeichnis konnte nicht geöffnet werden: ' + Path);
+        end;
         if ZipTarget then
         begin
           M := Default(TMessage);
@@ -19787,7 +19951,8 @@ begin
         begin
           ZipClosePane(Side, False);
           try
-            F.ChDir(OldPath);
+            if IsNetworkShellPath(OldPath) then OpenNetworkInPane(Side)
+            else F.ChDir(OldPath);
             if IsSupportedArchive(OldPath) and FileExists(OldPath) then
             begin
               M := Default(TMessage); M.WParam := Side; WMZipPilot(M);
@@ -19799,7 +19964,7 @@ begin
         end;
         FFolderTabIndex[Side] := Old;
         // Bei verschwundenen Zielen keine modale Meldung anzeigen.
-        if not Fallback and (DirectoryExists(Path) or
+        if not Fallback and (IsNetworkShellPath(Path) or DirectoryExists(Path) or
            (ZipTarget and FileExists(Path))) then
           MessageDlgCenter(E.Message, mtWarning, [mbOK]);
       end;
@@ -20437,7 +20602,8 @@ begin
       Path := FFolderTabPaths[Side][I];
       if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) then
         Path := ExcludeTrailingPathDelimiter(Path);
-      if not DirectoryExists(Path) and not (IsSupportedArchive(Path) and FileExists(Path)) then Exit;
+      if not IsNetworkShellPath(Path) and not DirectoryExists(Path) and
+         not (IsSupportedArchive(Path) and FileExists(Path)) then Exit;
       Name := FolderTabDefaultCaption(Path);
       if Name = '' then Name := Path;
       CaptureFolderTabState(Side, I);
@@ -20970,14 +21136,41 @@ begin
   SelectDrive(Side, Index);
 end;
 
+function TFreePDF64_Form.OpenNetworkInPane(Side: Integer): Boolean;
+var Folder: TLMDShellFolder; OldTabBusy: Boolean;
+begin
+  Result := False;
+  if not (Side in [1, 2]) then Exit;
+  if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  OldTabBusy := FFolderTabBusy;
+  FFolderTabBusy := True;
+  FNetworkOpening[Side] := True;
+  Inc(FNavigationVisualHold);
+  try
+    Result := OpenNetworkShellFolder(Folder, Self);
+  finally
+    FNetworkView[Side] := IsNetworkShellFolder(Folder);
+    FNetworkOpening[Side] := False;
+    if not FNetworkView[Side] then
+    try
+      if Side = 1 then LMDShellList1.RefreshData
+      else LMDShellList2.RefreshData;
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 network list restore: ' + E.Message));
+    end;
+    FFolderTabBusy := OldTabBusy;
+    Dec(FNavigationVisualHold);
+    if not OldTabBusy then SyncFolderTab(Side);
+    QueueNavigationVisuals(Side);
+  end;
+end;
+
 procedure TFreePDF64_Form.SelectDrive(Side, Index: Integer);
 var
   Folder: TLMDShellFolder;
   List: TLMDShellList;
   Root, OtherPath, TargetPath: string;
   OtherFolder: TLMDShellFolder;
-  Tree: TLMDShellTree;
-  Node: TTreeNode;
 begin
   if not (Side in [1, 2]) then Exit;
   Inc(FNavigationVisualHold);
@@ -21022,31 +21215,10 @@ begin
       26:
         begin
           FavClose;
-          // Den vorhandenen Shell-Baum verwenden, auch wenn er ausgeblendet ist.
-          if Side = 1 then Tree := LMDShellTree1 else Tree := LMDShellTree2;
-          // Für NETZ den Baum vorübergehend mit dem Dateifenster verbinden.
-          if Tree.Folder <> Folder then Tree.Folder := Folder;
-          try
-          // Handle auch bei ausgeblendetem Baum anlegen.
-          if Tree.Handle = 0 then Exit;
-          Node := TDriveTreeAccess(Tree).Items.GetFirstNode;
-          while Assigned(Node) do
-          begin
-            if ((Node.Level = 0) or ((Node.Level = 1) and
-                Assigned(Node.Parent) and SameText(Node.Parent.Text, 'Desktop'))) and
-               (SameText(Node.Text, 'Netzwerk') or
-                SameText(Node.Text, 'Netzwerkumgebung') or
-                SameText(Node.Text, 'Network')) then Break;
-            Node := Node.GetNext;
-          end;
-          if Assigned(Node) then
-            Tree.Selected := Node
-          else
-            MessageDlg('Die Netzwerkumgebung wurde im Verzeichnisbaum nicht gefunden.',
-              mtInformation, [mbOK], 0);
-          finally
-            UpdateTreeFolderLinks;
-          end;
+          // Ausschliesslich native ShellPack-Navigation im gewaehlten Dateifenster.
+          if not OpenNetworkInPane(Side) then
+            MessageDlgCenter('Die Netzwerkumgebung konnte im Dateifenster nicht geöffnet werden.',
+              mtInformation, [mbOK]);
           if List.CanFocus then List.SetFocus;
         end;
       27: if Assigned(Folder.ActiveFolder) then
@@ -21135,13 +21307,8 @@ begin
     end;
   if Assigned(FDriveButtons[Side,26]) then
   begin
-    if Assigned(Folder.ActiveFolder) then
-      FDriveButtons[Side,26].Down :=
-        SameText(Folder.ActiveFolder.PathName, '::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}') or
-        SameText(Folder.ActiveFolder.DisplayName, 'Netzwerk') or
-        SameText(Folder.ActiveFolder.DisplayName, 'Netzwerkumgebung') or
-        SameText(Folder.ActiveFolder.DisplayName, 'Network')
-    else FDriveButtons[Side,26].Down := False;
+    FDriveButtons[Side,26].Down := not Assigned(FZipViews[Side]) and
+      IsNetworkShellFolder(Folder);
   end;
   // Ergebnisse im regulaeren Timer abholen; hier nie auf Datentraeger warten.
   FDriveRoots[Side] := Root;
@@ -21751,8 +21918,19 @@ begin
 
     LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
     try
-      LMDShellFolder1.ChDir(A_S);
-      LMDShellFolder1.RootFolder := A_S;
+      if IsNetworkShellPath(A_S) then
+      begin
+        if not OpenNetworkInPane(1) then
+        begin
+          LMDShellFolder1.ChDir(DefaultStartDir);
+          LMDShellFolder1.RootFolder := DefaultStartDir;
+        end;
+      end
+      else
+      begin
+        LMDShellFolder1.ChDir(A_S);
+        LMDShellFolder1.RootFolder := A_S;
+      end;
     finally
       LMDShellList1.Perform(WM_SETREDRAW, 1, 0);
       LMDShellList1.Invalidate;
@@ -21760,8 +21938,19 @@ begin
     end;
     LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
     try
-      LMDShellFolder2.ChDir(B_Z);
-      LMDShellFolder2.RootFolder := B_Z;
+      if IsNetworkShellPath(B_Z) then
+      begin
+        if not OpenNetworkInPane(2) then
+        begin
+          LMDShellFolder2.ChDir(DefaultStartDir);
+          LMDShellFolder2.RootFolder := DefaultStartDir;
+        end;
+      end
+      else
+      begin
+        LMDShellFolder2.ChDir(B_Z);
+        LMDShellFolder2.RootFolder := B_Z;
+      end;
     finally
       LMDShellList2.Perform(WM_SETREDRAW, 1, 0);
       LMDShellList2.Invalidate;
@@ -21825,11 +22014,14 @@ begin
     EnsureStartupParentEntry(2);
     QueueSystemFileSupplement(1);
     QueueSystemFileSupplement(2);
-    // Einmalige Abschlusspruefung auch nach spaet eintreffenden
-    // Shell-Meldungen. Kein Warten und keine laufenden Timerpruefungen.
+    // Begrenzte Nachpruefung auch nach spaet eintreffenden Shell-Meldungen.
+    // Korrekte Listen werden nur am ersten Eintrag kontrolliert.
+    FStartupParentDeadline := GetTickCount64 + 60000;
     FStartupParentTimer := TTimer.Create(Self);
     FStartupParentTimer.Enabled := False;
-    FStartupParentTimer.Interval := 1000;
+    // Erste Wiederholung kurz nach der Freigabe des Startlayouts,
+    // anschliessend im Sekundentakt.
+    FStartupParentTimer.Interval := 250;
     FStartupParentTimer.OnTimer := StartupParentTimerTick;
     FStartupParentTimer.Enabled := True;
 
@@ -21890,13 +22082,8 @@ var
   s: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache, OneDriveRepaint, PathChanged, MeasureParentChange: Boolean;
-  ParentChangeStarted: UInt64;
+  RedrawLocked, UseCache, OneDriveRepaint, PathChanged: Boolean;
 begin
-  MeasureParentChange := FParentNavigationList = LMDShellList1;
-  ParentChangeStarted := 0;
-  if MeasureParentChange then ParentChangeStarted := GetTickCount64;
-
   OneDriveRepaint := FOneDriveWidth[1] > 0;
   FFolderChangeActive1 := True;
   PathChanged := False;
@@ -22015,7 +22202,7 @@ begin
     // Aktuellen Pfad ermitteln
     // ------------------------------------------------------------
 
-    if StartsWithColons(LMDShellFolder1.ActiveFolder.PathName) then
+    if FNetworkView[1] or StartsWithColons(LMDShellFolder1.ActiveFolder.PathName) then
       s := LMDShellFolder1.ActiveFolder.DisplayName
     else
       s := LMDShellFolder1.ActiveFolder.PathName;
@@ -22026,7 +22213,7 @@ begin
     Quelllabel.Caption :=
       'Quelle - ' +
       MinimizeName(
-        IncludeTrailingBackslash(s) + '*.*',
+        IfThen(FNetworkView[1], s, IncludeTrailingBackslash(s) + '*.*'),
         Canvas,
         Quelllabel.Width -
           (FavLinks.Width +
@@ -22133,11 +22320,6 @@ begin
       end;
     end;
 
-    if MeasureParentChange then
-    begin
-      Inc(FParentNavChangeCalls[1]);
-      FParentNavChangeMs[1] := FParentNavChangeMs[1] + (GetTickCount64 - ParentChangeStarted);
-    end;
   end;
 end;
 
@@ -22148,13 +22330,8 @@ var
   s, fileName: String;
   PreviousPath, CurrentPath: string;
   HeaderHandle: HWND;
-  RedrawLocked, UseCache, OneDriveRepaint, PathChanged, MeasureParentChange: Boolean;
-  ParentChangeStarted: UInt64;
+  RedrawLocked, UseCache, OneDriveRepaint, PathChanged: Boolean;
 begin
-  MeasureParentChange := FParentNavigationList = LMDShellList2;
-  ParentChangeStarted := 0;
-  if MeasureParentChange then ParentChangeStarted := GetTickCount64;
-
   OneDriveRepaint := FOneDriveWidth[2] > 0;
   FFolderChangeActive2 := True;
   PathChanged := False;
@@ -22272,7 +22449,7 @@ begin
     // Anzeige des aktuellen Pfads
     // ------------------------------------------------------------
 
-    if StartsWithColons(LMDShellFolder2.ActiveFolder.PathName) then
+    if FNetworkView[2] or StartsWithColons(LMDShellFolder2.ActiveFolder.PathName) then
       s := LMDShellFolder2.ActiveFolder.DisplayName
     else
       s := LMDShellFolder2.ActiveFolder.PathName;
@@ -22290,7 +22467,7 @@ begin
     Ziellabel.Caption :=
       'Ziel - ' +
       MinimizeName(
-        IncludeTrailingBackslash(s) + '*.*',
+        IfThen(FNetworkView[2], s, IncludeTrailingBackslash(s) + '*.*'),
         Canvas,
         Ziellabel.Width -
           (FavRechts.Width +
@@ -22392,11 +22569,6 @@ begin
       end;
     end;
 
-    if MeasureParentChange then
-    begin
-      Inc(FParentNavChangeCalls[2]);
-      FParentNavChangeMs[2] := FParentNavChangeMs[2] + (GetTickCount64 - ParentChangeStarted);
-    end;
   end;
 end;
 
@@ -22599,6 +22771,7 @@ var
   FocusedItem: TListItem;
 begin
   FavClose;
+  if FNetworkView[1] then Exit;
 
   if LMDShellList1.Items.Count = 0 then
     Exit;
@@ -22620,6 +22793,11 @@ end;
 // Starte die Erstellung mit Doppelklick auf ein Listenelement, außer es ist ein Verzeichnis...
 procedure TFreePDF64_Form.LMDShellList1DblClick(Sender: TObject);
 begin
+  if FNetworkView[1] then
+  begin
+    LMDShellList1.SuppressDefaultAction := False;
+    Exit;
+  end;
   if LMDShellList1.SelCount = 0 then
     Exit;
 
@@ -22818,27 +22996,22 @@ end;
 // Gemeinsamer Filter für beide Dateilisten.
 procedure TFreePDF64_Form.ApplyShellListFilter(Sender: TObject;
   ShellItem: TLMDCustomShellItem; var Accept: Boolean);
-var Side: Integer; Started: UInt64;
 begin
-  Side := 0;
-  Started := 0;
-  if Assigned(FParentNavigationList) and (Sender = FParentNavigationList) then
+  // Beim ausdruecklichen Aufruf von Netz sollen auch Geraete und Hosts
+  // sichtbar bleiben. Kein teurer Dateisystem-Attributtest fuer diese
+  // virtuellen Objekte; die globalen Einstellungen bleiben unveraendert.
+  if ((Sender = LMDShellList1) and (FNetworkOpening[1] or
+      (FNetworkView[1] and IsNetworkShellFolder(LMDShellFolder1)))) or
+     ((Sender = LMDShellList2) and (FNetworkOpening[2] or
+      (FNetworkView[2] and IsNetworkShellFolder(LMDShellFolder2)))) then
   begin
-    if Sender = LMDShellList1 then Side := 1 else Side := 2;
-    Started := GetTickCount64;
+    Accept := True;
+    Exit;
   end;
-  try
-    Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
-    if Accept and not SystemFilesEnabled then
-      if ShellItemHasSystemAttribute(Sender, ShellItem) then Accept := False;
-    if Accept then ApplyActualName(ShellItem);
-  finally
-    if Side <> 0 then
-    begin
-      Inc(FParentNavFilterCalls[Side]);
-      FParentNavFilterMs[Side] := FParentNavFilterMs[Side] + (GetTickCount64 - Started);
-    end;
-  end;
+  Accept := ShowNetworkShares.Checked or not ShellItem.DisplayName.Contains('\\');
+  if Accept and not SystemFilesEnabled then
+    if ShellItemHasSystemAttribute(Sender, ShellItem) then Accept := False;
+  if Accept then ApplyActualName(ShellItem);
 end;
 
 procedure TFreePDF64_Form.LMDShellList1FilterItem(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
@@ -22907,6 +23080,7 @@ var
   FocusedItem: TListItem;
 begin
   FavClose;
+  if FNetworkView[2] then Exit;
 
   if LMDShellList2.Items.Count = 0 then
     Exit;
@@ -23314,6 +23488,18 @@ var
   ArrowStep: Boolean;
 begin
   FActiveListSide := ASide;
+  if FNetworkView[ASide] then
+  begin
+    // Nur native Shell-Navigation/Objekte im virtuellen Netzwerkroot.
+    if (Key = VK_RETURN) and (Shift = []) then
+    begin
+      AList.Open;
+      Key := 0;
+    end
+    else if Key in [VK_INSERT, VK_DELETE, VK_F5, VK_F6, VK_F8, VK_SPACE] then
+      Key := 0;
+    Exit;
+  end;
   if (Key = VK_RETURN) and (Shift = [ssAlt]) and not AList.IsEditing then
   begin
     Key := 0;
@@ -23553,7 +23739,7 @@ end;
 procedure TFreePDF64_Form.LMDShellList1SelectItem(Sender: TObject;
   Item: TListItem; Selected: Boolean);
 begin
-  if FRefreshDepth <> 0 then Exit;
+  if FNetworkView[1] or (FRefreshDepth <> 0) then Exit;
   if TransferUIActive then Exit;
   // Ohne aktive Vorschau ist keine Shell-Objektabfrage erforderlich.
   if not Image1.Visible and (PDFReportActive or not FBottomPreviewActive) then Exit;
@@ -23585,7 +23771,7 @@ end;
 procedure TFreePDF64_Form.LMDShellList2SelectItem(Sender: TObject;
   Item: TListItem; Selected: Boolean);
 begin
-  if FRefreshDepth <> 0 then Exit;
+  if FNetworkView[2] or (FRefreshDepth <> 0) then Exit;
   if TransferUIActive then Exit;
   // Ohne aktive Vorschau ist keine Shell-Objektabfrage erforderlich.
   if not Image2.Visible and (PDFReportActive or not FBottomPreviewActive) then Exit;
@@ -25611,7 +25797,7 @@ begin
   if not Assigned(F.ActiveFolder) then Exit;
   Path := F.ActiveFolder.PathName;
   // ZIP und virtuelle Shell-Ordner behalten ihren bisherigen Statuspfad.
-  if Assigned(FZipViews[Side]) or ZipFolder(L) or
+  if FNetworkView[Side] or Assigned(FZipViews[Side]) or ZipFolder(L) or
      (Path = '') or StartsWithColons(Path) then
   begin
     if Side = 1 then SB_Left else SB_Right;
@@ -25712,15 +25898,31 @@ var
 begin
   if not Assigned(AFolder.ActiveFolder) then Exit;
   NewPath := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
+  FNetworkView[Side] := IsNetworkShellFolder(AFolder);
+  // Bei einem echten Verzeichniswechsel keine verspätete Startreparatur,
+  // auch dann nicht, wenn der Anwender danach zum Startpfad zurückkehrt.
+  if (FStartupParentPath[Side] <> '') and
+     not SameText(FStartupParentPath[Side], NewPath) then
+    FStartupParentPath[Side] := '';
   OldPath := FSelectionFolder[Side];
   if Suche_ItemAnzeigen then
   begin
+    FDefaultParentSelectionPath[Side] := '';
     FCenterSearchResult[Side] := False;
     FReturnChild[Side] := '';
     FReturnDisplay[Side] := '';
   end
   else if not SameText(NewPath, OldPath) then
   begin
+    FDefaultParentSelectionPath[Side] := '';
+    // Nur ein echter Dateisystem-Ordnerwechsel darf spaeter '..' auswaehlen.
+    // Tab-/ZIP- und Suche-Wiederherstellung haben ihre eigene Auswahl.
+    if FormLoaded and not FFolderTabBusy and not FZipPilotActive and
+       not FNetworkView[Side] and not Assigned(FZipViews[Side]) and
+       (Length(NewPath) > 3) and not StartsWithColons(NewPath) and
+       (LocalNavigationPath(AFolder.ActiveFolder.PathName) or
+        (Copy(NewPath, 1, 2) = '\\')) then
+      FDefaultParentSelectionPath[Side] := NewPath;
     FDriveMulti[Side] := False;
     FCenterSearchResult[Side] := False;
     FReturnChild[Side] := '';
@@ -25734,6 +25936,35 @@ begin
   end;
   FSelectionFolder[Side] := NewPath;
   FSelectionDisplay[Side] := AFolder.ActiveFolder.DisplayName;
+end;
+
+// LMD kann nach OnChange bei einem Mausklick die Markierung wieder loeschen.
+// Erst nach der nativen Eingabeverarbeitung und abschliessenden Gruppierung
+// notfalls die erste Elternzeile waehlen; gewuenschte Auswahl nie ersetzen.
+procedure TFreePDF64_Form.SelectDefaultParentAfterNavigation(Side: Integer;
+  Finalize: Boolean);
+var L: TLMDShellList; F: TLMDShellFolder; Path: string;
+begin
+  if not (Side in [1, 2]) then Exit;
+  Path := FDefaultParentSelectionPath[Side];
+  if Path = '' then Exit;
+  if Finalize then FDefaultParentSelectionPath[Side] := '';
+  if not FormLoaded or FFolderTabBusy or FZipPilotActive or
+     Assigned(FZipViews[Side]) or FNetworkView[Side] or
+     TransferUIActive or SearchShellGuardActive or
+     (FReturnChild[Side] <> '') or FCenterSearchResult[Side] then Exit;
+  if Side = 1 then begin L := LMDShellList1; F := LMDShellFolder1; end
+  else begin L := LMDShellList2; F := LMDShellFolder2; end;
+  if not Assigned(F.ActiveFolder) or
+     not SameText(Path, ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName)) or
+     not L.HandleAllocated or L.IsEditing then Exit;
+  // Nur eine leere Auswahl wird repariert. Keine Dateiliste durchsuchen,
+  // kein Refresh und kein Verzeichniszugriff.
+  if (SendMessage(L.Handle, LVM_GETSELECTEDCOUNT, 0, 0) <> 0) or
+     (L.Items.Count = 0) or (L.Items[0].Caption <> '..') then Exit;
+  ListView_SetItemState(L.Handle, 0, LVIS_SELECTED or LVIS_FOCUSED,
+    LVIS_SELECTED or LVIS_FOCUSED);
+  SendMessage(L.Handle, LVM_ENSUREVISIBLE, 0, 0);
 end;
 
 procedure TFreePDF64_Form.RestoreReturnFolder(Side: Integer);
@@ -25839,7 +26070,6 @@ var
 
   Pending: TMsg;
   I, TargetWidth, Sides, FastPaintSides: Integer;
-  NavLayoutStarted: UInt64;
   AList: TLMDShellList;
   HeaderHandle: HWND;
   OneDriveRepaint: array[1..2] of Boolean;
@@ -25861,8 +26091,6 @@ var
       // Der bereits laufende Thread wird spaeter vom vorhandenen Timer gelesen.
       FParentSystemScanPending[ASide] := False;
       FParentSystemScanDeadline[ASide] := 0;
-      LogSlowSystemFileAction('Systemdateien: Elternscan noch nicht fertig (Nachlieferung)',
-        FSystemFilesJobPath[ASide], NowTick, 0);
       Exit;
     end;
     if not Assigned(FColumnQuietTimer) then
@@ -25894,9 +26122,6 @@ begin
      not FFolderRedrawLocked[2] and not Assigned(FParentNavigationList) then Exit;
   Sides := FColumnLayoutPendingSides;
   FColumnLayoutPendingSides := 0;
-  NavLayoutStarted := 0;
-  if FFolderRedrawLocked[1] or FFolderRedrawLocked[2] then
-    NavLayoutStarted := GetTickCount64;
   FastPaintSides := 0;
   for I := 1 to 2 do
   begin
@@ -25968,7 +26193,11 @@ begin
     end
     else if FParentOrderPending[1] then
       CheckNormalParentOrder(1);
-    if FParentNavigationList = nil then RestoreReturnFolder(1);
+    if FParentNavigationList = nil then
+    begin
+      RestoreReturnFolder(1);
+      SelectDefaultParentAfterNavigation(1, True);
+    end;
   end;
   if ((Sides and 2) <> 0) and (FColumnQuietUntil[2] <> 0) then
     FColumnLayoutPendingSides := FColumnLayoutPendingSides or 2;
@@ -25988,7 +26217,11 @@ begin
     end
     else if FParentOrderPending[2] then
       CheckNormalParentOrder(2);
-    if FParentNavigationList = nil then RestoreReturnFolder(2);
+    if FParentNavigationList = nil then
+    begin
+      RestoreReturnFolder(2);
+      SelectDefaultParentAfterNavigation(2, True);
+    end;
   end;
   finally
     for I := 1 to 2 do
@@ -26080,9 +26313,6 @@ begin
         (((FStatusUpdateSides and 2) <> 0) and not FFolderRedrawLocked[2])) then
       FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
     PostNavigationVisuals;
-    if NavLayoutStarted <> 0 then
-      LogSlowSystemFileAction('Listenabschluss (Seitenmaske ' + IntToStr(Sides) + ')',
-        '', NavLayoutStarted);
   end;
 end;
 
