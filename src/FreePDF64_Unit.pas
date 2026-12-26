@@ -979,6 +979,8 @@ type
       procedure DoneExplorerDrop;
       procedure WMExplorerDrop(var Msg: TMessage); message WM_APP + 177;
       procedure ZipApplicationMessage(var Msg: TMsg; var Handled: Boolean);
+      procedure CloseFavoritesOnOutsideClick(const Msg: TMsg);
+      procedure FavoriteApplicationDeactivate(Sender: TObject);
       procedure RememberZipSync(ASide: Integer; const Path, Stamp: string);
       function ZipSyncCurrent(ASide: Integer): Boolean;
       function IgnoreZipSyncNotification(ASide: Integer; AMessage: Cardinal): Boolean;
@@ -4586,7 +4588,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '25.12.2026';
+  Datum := '26.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -4931,6 +4933,62 @@ procedure TFreePDF64_Form.FavClose;
 begin
   HideFavoritePopup(1);
   HideFavoritePopup(2);
+end;
+
+// Mausklicks im Hauptfenster ausserhalb des gesamten Favoriten-Popups
+// schliessen die Liste, ohne die eigentliche Mausnachricht abzufangen.
+procedure TFreePDF64_Form.CloseFavoritesOnOutsideClick(const Msg: TMsg);
+var
+  Side: Integer;
+  Popup: TPanel;
+  Star: TSpeedButton;
+  P1, P2: TPoint;
+begin
+  case Msg.message of
+    WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN,
+    WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDBLCLK, WM_XBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCRBUTTONDOWN, WM_NCMBUTTONDOWN, WM_NCXBUTTONDOWN,
+    WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDBLCLK, WM_NCMBUTTONDBLCLK,
+    WM_NCXBUTTONDBLCLK:
+      begin
+        if not FormLoaded or (Application.ModalLevel > 0) then Exit;
+        if not FavoritePopupVisible(1) and not FavoritePopupVisible(2) then Exit;
+        if not HandleAllocated then Exit;
+        // Native Kontextmenues der Liste und modale Dialoge nicht stoeren.
+        if (Msg.hwnd <> Handle) and not IsChild(Handle, Msg.hwnd) then Exit;
+
+        for Side := 1 to 2 do
+        begin
+          if not FavoritePopupVisible(Side) then Continue;
+          Popup := FFavoritePopup[Side];
+          if Popup.HandleAllocated and
+             ((Msg.hwnd = Popup.Handle) or IsChild(Popup.Handle, Msg.hwnd)) then
+            Continue;
+
+          // Der Stern ist ein fensterloser SpeedButton. Sein eigener
+          // Click-Handler muss die offene Liste wie bisher umschalten.
+          if (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_LBUTTONDBLCLK) then
+          begin
+            if Side = 1 then Star := FavLinks else Star := FavRechts;
+            if Star.Visible and Star.Enabled and Assigned(Star.Parent) and
+               Star.Parent.HandleAllocated and (Msg.hwnd = Star.Parent.Handle) then
+            begin
+              P1 := Star.ClientToScreen(Point(0, 0));
+              P2 := Star.ClientToScreen(Point(Star.Width, Star.Height));
+              if PtInRect(Rect(P1.X, P1.Y, P2.X, P2.Y), Msg.pt) then Continue;
+            end;
+          end;
+
+          HideFavoritePopup(Side);
+        end;
+      end;
+  end;
+end;
+
+// Auch beim Wechsel zu einer anderen Windows-Anwendung schliessen.
+procedure TFreePDF64_Form.FavoriteApplicationDeactivate(Sender: TObject);
+begin
+  if FormLoaded and (Application.ModalLevel = 0) then FavClose;
 end;
 
 // Alle wichtigen Einstellungen in die FreePDF64.ini abspeichern...
@@ -13315,6 +13373,7 @@ var Side, PartialIndex: Integer; V: TFreePDFZipList; T: TTabControl; P: TPoint;
     FavBox: TListBox;
     FavIndex: Integer;
 begin
+  if not Handled then CloseFavoritesOnOutsideClick(Msg);
   if HandleStartBoxMessage(Msg, Handled) then Exit;
   // Jede neue Pfeiltastenbetätigung toggelt den aktuellen Eintrag,
   // auch wenn Umschalt zwischen zwei Tastendrücken gehalten wird.
@@ -16938,6 +16997,7 @@ begin
   Sendenan1.ShortCut := 0;
   FZipKeyEvents := TApplicationEvents.Create(Self);
   FZipKeyEvents.OnMessage := ZipApplicationMessage;
+  FZipKeyEvents.OnDeactivate := FavoriteApplicationDeactivate;
   FDirectorySizesMenu := TMenuItem.Create(MainMenu1);
   // Die Tastenkombination wird nur in der Dateiliste verarbeitet.
   // Deshalb reine Menueanzeige, kein globaler VCL-Shortcut in Eingabefeldern.
