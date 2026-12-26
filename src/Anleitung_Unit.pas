@@ -268,11 +268,16 @@ begin
     'Eingabetaste oder Klick|Zum ausgewählten Favoritenverzeichnis wechseln.' + #10 +
     'Strg+Linksklick|Favoritenverzeichnis in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten.' + #10 +
     'Hinzufügen zu Favoriten|Das aktuelle Verzeichnis über den Eintrag am unteren Listenende speichern, auch bei leerer Liste.' + #10 +
-    'Rechtsklick|Markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
+    'Rechtsklick|Favoriten umbenennen, den markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
+    'F2|Ausgewählten Favoriten umbenennen. Nur die Bezeichnung ändert sich, das Zielverzeichnis bleibt erhalten.' + #10 +
     'Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
     'Mauszeiger|Favoriten hervorheben, ohne die Listenposition zu verschieben. Bei Bedarf mit dem Mausrad oder der Scrollleiste blättern.' + #10 +
     'Der Eintrag Hinzufügen zu Favoriten ist durch eine Trennlinie abgesetzt und bleibt am unteren Ende auch beim Scrollen sichtbar.' + #10 +
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
+    '@Verzeichnis-History' + #10 +
+    'Linksklick|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
+    'Rechtsklick|Ein Verzeichnis aus der History direkt in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten, auch bei geöffnetem Archiv.' + #10 +
+    'Nicht erreichbare Einträge werden beim Anwählen automatisch aus der History entfernt und die Änderung wird sofort gespeichert.' + #10 +
     '@Dateiattribute' + #10 +
     'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
     'Ansicht – Systemdateien anzeigen|Systemdateien in beiden Dateilisten lokaler Laufwerke unabhängig von der Explorer-Einstellung anzeigen. Versteckte Systemdateien erfordern zusätzlich Versteckte Dateien anzeigen. Die Einstellung wird über Alle Einstellungen speichern gesichert. Für Baumansichten gelten weiterhin die Einschränkungen der Windows-Shell.' + #10 +
