@@ -257,7 +257,7 @@ begin
     'Umschalt+Pfeil hoch/runter|Ausgangseintrag bei jedem neuen Tastendruck umschalten. Beim Halten der Pfeiltaste bleibt der Markier- oder Entmarkiermodus erhalten.' + #10 +
     'Einfacher Klick hebt rote Mehrfachmarkierungen auf.' + #10 +
     '@Verzeichnisgrößen' + #10 +
-    'Leertaste|Größe des ausgewählten Verzeichnisses einschließlich aller Unterverzeichnisse ermitteln.' + #10 +
+    'Leertaste|Datei oder Verzeichnis unter dem Cursor markieren oder entmarkieren. Beim Markieren eines Verzeichnisses zusätzlich seine Größe einschließlich Unterverzeichnissen ermitteln. Die Cursorposition und bereits ermittelte Größen bleiben erhalten.' + #10 +
     'Umschalt+Leertaste|Größen aller angezeigten Verzeichnisse im aktiven Dateifenster ermitteln (alternativ im Menü Dateien). Bei laufender Dateisystemberechnung erneut drücken, um abzubrechen.' + #10 +
     'Die Summe wird bytegenau berechnet und wie bei Dateien in Byte, KB, MB, GB oder TB angezeigt (größere Einheiten mit zwei Nachkommastellen). Im Dateisystem läuft die Berechnung im Hintergrund, … steht für eine laufende Ermittlung. Versteckte Dateien in Unterordnern werden mitgezählt. ≥ kennzeichnet eine unvollständige Summe; – bedeutet nicht ermittelbar oder übersprungen (z. B. Verzeichnisverknüpfungen). Cloud-Dateien werden anhand ihrer Metadaten gezählt, ohne Dateiinhalte zu laden. Die Statuszeile addiert die ermittelten Verzeichnisgrößen zur Dateisumme. ≥ zeigt an, dass noch Verzeichnisse fehlen oder unvollständig ermittelt wurden. In geöffneten ZIP-, TAR- und unterstützten GZIP-Archiven zeigen beide Tastenkombinationen die unkomprimierten Verzeichnisgrößen aus dem bereits eingelesenen Archivindex an, ohne zusätzlich zu entpacken.' + #10 +
     '@Favoriten' + #10 +
@@ -288,6 +288,8 @@ begin
     'Strg+T|Neue Registerkarte.' + #10 +
     'Doppelklick|Auf die freie Fläche hinter den Registerkarten klicken, um eine neue Registerkarte zu öffnen (nicht in ZIP-Ansicht).' + #10 +
     'Strg+Klick|Auf einen Laufwerksbuchstaben klicken, um dessen Stammverzeichnis in einer neuen Registerkarte des betreffenden Dateifensters zu öffnen (nicht in ZIP-Ansicht).' + #10 +
+    'Leere Wechseldatenträger werden automatisch ausgeblendet und nach Einlegen eines Mediums wieder angezeigt. Gespeicherte Netzlaufwerke bleiben sichtbar.' + #10 +
+    'Die Laufwerksleiste zeigt freien und gesamten Speicher in GB bzw. ab 1.024 GB in TB an.' + #10 +
     'Strg+W|Aktive Registerkarte schließen.' + #10 +
     'Doppelklick|Angeklickte Registerkarte schließen (nicht bei gesperrten Tabs oder in ZIP-Ansichten).' + #10 +
     'Strg+Tab|Nächste Registerkarte.' + #10 +
@@ -313,8 +315,8 @@ begin
     'F5|Kopieren.' + #10 +
     'F6|Bewegen.' + #10 +
     'F7|Neuer Ordner.' + #10 +
-    'F8 / Entf|Löschen.' + #10 +
-    'Umschalt+Entf|Endgültig löschen.' + #10 +
+    'F8 / Entf|In den Papierkorb löschen, sofern verfügbar. Andernfalls warnt Windows vor endgültigem Löschen.' + #10 +
+    'Umschalt+F8 / Umschalt+Entf|Nach Sicherheitsabfrage endgültig löschen (ohne Papierkorb).' + #10 +
     '@Weitere Befehle' + #10 +
     'Alt+Eingabetaste|Windows-Eigenschaften der Datei oder des Ordners anzeigen (nicht im ZIP-Archiv).' + #10 +
     'F9|Datei- oder Ordnerinformationen.');
@@ -324,12 +326,12 @@ begin
     'Enter|Archive und Archiveinträge öffnen.' + #10 +
     'F3 / F4|Vorschau bzw. Editor. Archive selbst werden nicht als Text angezeigt.' + #10 +
     'F5 / F6|Dateien aus dem Archiv kopieren; Bewegen nur bei ZIP.' + #10 +
-    'Leertaste|Unkomprimierte Größe des ausgewählten Archivordners anzeigen.' + #10 +
+    'Leertaste|Archiveintrag markieren oder entmarkieren; beim Markieren eines Archivordners zusätzlich seine unkomprimierte Größe anzeigen.' + #10 +
     'Umschalt+Leertaste|Größen aller Archivordner der aktuellen Ebene anzeigen. Die Statuszeile berücksichtigt die ermittelten Größen.' + #10 +
     'Strg+A|Archiveinträge markieren.' + #10 +
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
     'F7|Neuen Ordner erstellen (nur ZIP).' + #10 +
-    'F8 / Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
+    'F8 / Entf / Umschalt+F8 / Umschalt+Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
     'Rücktaste|Eine Ebene nach oben wechseln.' + #10 +
     'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.');
   FChapters.Add('Suche');
@@ -363,7 +365,8 @@ begin
     'F3|Anzeigen: PDF- und unterstützte Bilddateien im Viewer, alle übrigen Dateien außer ZIP-Dateien direkt im Ausgabebereich (auch aus ZIP-Archiven), soweit ihr Inhalt im Memo darstellbar ist. Beim Schließen der Textvorschau erscheint das Suchfenster mit den bisherigen Ergebnissen.' + #10 +
     'F5|Kopieren.' + #10 +
     'F6|Bewegen.' + #10 +
-    'F8 / Entf|Löschen.' + #10 +
+    'F8 / Entf|In den Papierkorb löschen, sofern verfügbar. Andernfalls warnt Windows vor endgültigem Löschen.' + #10 +
+    'Umschalt+F8 / Umschalt+Entf|Nach Sicherheitsabfrage endgültig löschen (ohne Papierkorb).' + #10 +
     'Bei ZIP-Treffern zusätzlich F4 und F9.');
   FChapters.Add('PDF-Erstellung');
   FContent.Add('Aus PS-Dateien PDF, BMP, JPEG, PNG, TIFF und TXT erzeugen. PDF-Dateien auch nach PS oder DOCX konvertieren. BMP, PNG und mehrseitige TIFF-Dateien direkt mit PDFium und dem Windows-Grafikdecoder in PDF umwandeln; JPEG weiterhin mit Ghostscript.' + #10 +

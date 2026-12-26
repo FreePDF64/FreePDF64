@@ -309,7 +309,7 @@ end;
 
 function TSuche_Form.IsShortCut(var Message: TWMKey): Boolean;
 begin
-  if ListBox1.Focused and (Message.CharCode = VK_DELETE) and
+  if ListBox1.Focused and (Message.CharCode in [VK_F8, VK_DELETE]) and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssShift]) then
   begin
     DeleteResults(True);
@@ -756,8 +756,10 @@ begin
     Wnd := Application.Handle;
     wFunc := FO_DELETE;
     pFrom := pchar(AFile + #0);
-    fFlags := FOF_NOCONFIRMATION;
-    if not APermanent then fFlags := fFlags or FOF_ALLOWUNDO;
+    // Nur beim expliziten endgueltigen Loeschen keine zweite Shell-Abfrage.
+    // Normales Loeschen: Papierkorb bevorzugen, andernfalls Windows warnen lassen.
+    if APermanent then fFlags := FOF_NOCONFIRMATION
+    else fFlags := FOF_ALLOWUNDO or $4000; // FOF_WANTNUKEWARNING
   end;
   Result := (SHFileOperation(sh) = 0) and not sh.fAnyOperationsAborted;
 end;
@@ -1675,7 +1677,7 @@ end;
 procedure TSuche_Form.FormKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
-  if ListBox1.Focused and (Key = VK_DELETE) and (Shift = [ssShift]) then
+  if ListBox1.Focused and (Key in [VK_F8, VK_DELETE]) and (Shift = [ssShift]) then
   begin
     Key := 0;
     DeleteResults(True);

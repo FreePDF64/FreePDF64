@@ -92,7 +92,7 @@ type
     function MarkedKey(AIndex: Integer): string;
     function NativeSelectedIndex: Integer;
     function IsTransferSelected(AIndex, ANativeIndex: Integer): Boolean;
-    procedure ToggleMarkedEntry(AIndex: Integer);
+    procedure ToggleMarkedEntry(AIndex: Integer; ANotify: Boolean = True);
     procedure MarkAllEntries;
     procedure ClearMarkedEntries;
     procedure MarkEntryRange(AFromIndex, AToIndex: Integer;
@@ -116,7 +116,8 @@ type
     procedure SetExtraRowSpacing(AValue: Integer);
     procedure SetIconSize(AValue: Integer);
     procedure UpdateSizeColumn;
-    procedure CalculateDirectorySizes(All: Boolean);
+    procedure CalculateDirectorySizes(All: Boolean; ANotify: Boolean = True);
+    procedure ToggleFocusedMarkWithSize;
     procedure OpenArchive(const AFileName: string);
     procedure SaveTabState(S: TStrings);
     procedure LoadTabState(S: TStrings);
@@ -1409,6 +1410,23 @@ begin
   // Fokus des Ausgangseintrags sichern, bevor die native Liste ihn aendert.
   if Message.Msg = WM_LBUTTONDOWN then
     FMouseDownFocusIndex := ListView_GetNextItem(Handle, -1, LVNI_FOCUSED);
+  // Leertaste und Umschalt+Leertaste auch in eigenstaendigen
+  // Archivlisten einmal je Tastendruck ausfuehren.
+  if ((Message.Msg = WM_KEYDOWN) or (Message.Msg = WM_CHAR)) and
+     (Message.WParam = VK_SPACE) and (Owner is TFreePDFZipList) and
+     (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) then
+  begin
+    if (Message.Msg = WM_KEYDOWN) and
+       ((NativeUInt(Message.LParam) and $40000000) = 0) then
+    begin
+      TFreePDFZipList(Owner).ResetShiftArrowMode;
+      if GetKeyState(VK_SHIFT) < 0 then
+        TFreePDFZipList(Owner).CalculateDirectorySizes(True)
+      else TFreePDFZipList(Owner).ToggleFocusedMarkWithSize;
+    end;
+    Message.Result := 0;
+    Exit;
+  end;
   // Strg+A wird im RAM verarbeitet, nie als native Mehrfachauswahl.
   if (Message.Msg = WM_KEYDOWN) and (Message.WParam = Ord('A')) and
      ((GetKeyState(VK_MENU) and $8000) = 0) and
@@ -1936,7 +1954,7 @@ begin
   else Total := Total + Bytes;
 end;
 
-procedure TFreePDFZipList.CalculateDirectorySizes(All: Boolean);
+procedure TFreePDFZipList.CalculateDirectorySizes(All: Boolean; ANotify: Boolean);
 var Targets: TDictionary<string, Integer>; Totals: TArray<UInt64>;
     Partials: TArray<Boolean>; A, E: TEntry; Child: string;
     I, P, FocusIndex, PrefixLength, FirstIndex, LastIndex: Integer; Pair: TPair<string, Integer>;
@@ -2011,7 +2029,7 @@ begin
   FSizeWidthDirty := True;
   UpdateSizeColumn;
   List.Invalidate;
-  NotifyPathChanged;
+  if ANotify then NotifyPathChanged;
 end;
 
 procedure TFreePDFZipList.Rebuild(const FocusName: string; ANotify: Boolean);
@@ -2187,7 +2205,7 @@ begin
     Result := AIndex = ANativeIndex;
 end;
 
-procedure TFreePDFZipList.ToggleMarkedEntry(AIndex: Integer);
+procedure TFreePDFZipList.ToggleMarkedEntry(AIndex: Integer; ANotify: Boolean);
 var K: string;
 begin
   K := MarkedKey(AIndex);
@@ -2196,6 +2214,20 @@ begin
   else FMarkedEntries.Add(K, 0);
   // Nur sichtbare Zeilen werden beim naechsten Paint gezeichnet.
   List.Invalidate;
+  if ANotify then NotifyPathChanged;
+end;
+
+procedure TFreePDFZipList.ToggleFocusedMarkWithSize;
+var FocusIndex: Integer; K: string; WasMarked: Boolean;
+begin
+  ResetShiftArrowMode;
+  FocusIndex := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
+  if FocusIndex < 0 then FocusIndex := NativeSelectedIndex;
+  K := MarkedKey(FocusIndex);
+  if K = '' then Exit;
+  WasMarked := FMarkedEntries.ContainsKey(K);
+  ToggleMarkedEntry(FocusIndex, False);
+  if not WasMarked then CalculateDirectorySizes(False, False);
   NotifyPathChanged;
 end;
 
@@ -2567,7 +2599,7 @@ begin
   if (Key = Ord('A')) and (Shift * [ssShift, ssCtrl, ssAlt] = [ssCtrl]) then
   begin Key := 0; SelectArchiveItems; end
   else if (Key = VK_SPACE) and (Shift = []) then
-  begin Key := 0; CalculateDirectorySizes(False); end
+  begin Key := 0; ToggleFocusedMarkWithSize; end
   else if (Key = VK_SPACE) and (Shift = [ssShift]) then
   begin Key := 0; CalculateDirectorySizes(True); end
   else if (Key = VK_INSERT) and (Shift = []) then

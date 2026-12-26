@@ -173,6 +173,11 @@ type
     function TryRead(out Name: string): Boolean;
   end;
 
+  IDriveMediaJob = interface
+    procedure Execute;
+    function TryRead(out EmptyMedia: Boolean): Boolean;
+  end;
+
   IDriveSpaceJob = interface
     procedure Execute;
     function TryRead(out VolumeName: string; out FreeBytes, TotalBytes: Int64;
@@ -737,6 +742,10 @@ type
       FDriveRoots: array[1..2] of string;
       FDriveMask: DWORD;
       FDriveOfflineMask: DWORD;
+      FDriveRemoteMask: DWORD;
+      FDriveMediaJobs: array[0..25] of IDriveMediaJob;
+      FDriveMediaTicks: array[0..25] of UInt64;
+      FDriveMediaValid, FDriveMediaEmpty: array[0..25] of Boolean;
       FDrivePaintMask: DWORD;
       FDriveMulti: array[1..2] of Boolean;
       FSelectionCaptionPending: Boolean;
@@ -975,6 +984,8 @@ type
         AIndex: Integer): string;
       procedure ToggleMarkedItem(AList: TLMDShellList; AFolder: TLMDShellFolder;
         ASide, AIndex: Integer);
+      procedure ToggleSpaceMark(AList: TLMDShellList; AFolder: TLMDShellFolder;
+        ASide: Integer);
       procedure MarkAllItems(AList: TLMDShellList; AFolder: TLMDShellFolder;
         ASide: Integer);
       procedure ClearMarkedItems(AList: TLMDShellList; ASide: Integer);
@@ -1167,7 +1178,7 @@ type
       function TryNavigationAttributes(Side: Integer; const ItemPath: string;
         Build: Boolean; out Attr: DWORD): Boolean;
       function DirectorySizeKey(AList: TLMDShellList; const Caption: string): string;
-      procedure RequestDirectorySize(AList: TLMDShellList; var Key: Word);
+      procedure RequestDirectorySize(AList: TLMDShellList; AIndex: Integer);
       procedure RequestAllDirectorySizes(AList: TLMDShellList);
       procedure DirectorySizesMenuClick(Sender: TObject);
       procedure StartDirectorySizeJob(Side: Integer; const Tasks: TArray<TDirectorySizeTask>);
@@ -1626,6 +1637,16 @@ type
     procedure Execute;
     function TryRead(out VolumeName: string; out FreeBytes, TotalBytes: Int64;
       out HaveSpace: Boolean): Boolean;
+  end;
+
+  TDriveMediaJob = class(TInterfacedObject, IDriveMediaJob)
+  private
+    FIndex, FDone: Integer;
+    FEmptyMedia: Boolean;
+  public
+    constructor Create(Index: Integer);
+    procedure Execute;
+    function TryRead(out EmptyMedia: Boolean): Boolean;
   end;
 
   TDriveLabelJob = class(TInterfacedObject, IDriveLabelJob)
@@ -3702,8 +3723,10 @@ begin
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
     (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) and
     FZipViews[FActiveListSide].ListView.Focused and
-    (Message.CharCode in [VK_F7, VK_F8, VK_DELETE]) and
-    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
+    (((Message.CharCode in [VK_F7, VK_F8, VK_DELETE]) and
+      (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [])) or
+     ((Message.CharCode in [VK_F8, VK_DELETE]) and
+      (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssShift]))) then
   begin ZipModify(Message.CharCode = VK_F7); Exit(True); end;
   // ZIP-Auswahl vor der Menue-Shortcut-Verarbeitung behandeln.
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
@@ -3771,7 +3794,7 @@ begin
       Exit(True);
     end;
   end;
-  if (Message.CharCode = VK_DELETE) and
+  if (Message.CharCode in [VK_F8, VK_DELETE]) and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = [ssShift]) and
     ((LMDShellList1.Focused and not LMDShellList1.IsEditing) or
      (LMDShellList2.Focused and not LMDShellList2.IsEditing)) then
@@ -4036,8 +4059,10 @@ begin
     begin
       ZipPreviewCommand(Key = VK_F4); Key := 0; Exit;
     end;
-    if not TransferUIActive and (Key in [VK_F7, VK_F8, VK_DELETE]) and
-       (Shift = []) and (FActiveListSide in [1,2]) and
+    if not TransferUIActive and
+       (((Key in [VK_F7, VK_F8, VK_DELETE]) and (Shift = [])) or
+        ((Key in [VK_F8, VK_DELETE]) and (Shift = [ssShift]))) and
+       (FActiveListSide in [1,2]) and
        Assigned(FZipViews[FActiveListSide]) and FZipViews[FActiveListSide].ListView.Focused then
     begin
       ZipModify(Key = VK_F7); Key := 0; Exit;
@@ -11016,6 +11041,7 @@ end;
 
 procedure TFreePDF64_Form.DeleteSelectionPermanent;
 begin
+  if not FormLoaded or TransferUIActive then Exit;
   if LMDShellList1.Focused then DeleteFileSelection(LMDShellList1, True)
   else if LMDShellList2.Focused then DeleteFileSelection(LMDShellList2, True);
 end;
@@ -13117,33 +13143,65 @@ begin
 end;
 
 procedure TFreePDF64_Form.RequestDirectorySize(AList: TLMDShellList;
-  var Key: Word);
+  AIndex: Integer);
 var
   Side: Integer; F: TLMDShellFolder;
   Task: TDirectorySizeTask; Attr: DWORD;
   Tasks: TArray<TDirectorySizeTask>;
+  Rows: TArray<Integer>;
+  Paths: TStringList;
+  ShellItem: TLMDCustomShellItem;
+  FolderHint, SizeText: string;
 begin
-  if AList.IsEditing or not Assigned(AList.Selected) or
-     not Assigned(AList.SelectedItem) then Exit;
-  if AList.Selected.Caption = '..' then Exit;
+  if AList.IsEditing or TransferUIActive or
+     (AIndex < 0) or (AIndex >= AList.Items.Count) then Exit;
+  Task.Caption := AList.Items[AIndex].Caption;
+  if (Task.Caption = '') or (Task.Caption = '..') then Exit;
   if AList = LMDShellList1 then
   begin Side := 1; F := LMDShellFolder1; end
   else
   begin Side := 2; F := LMDShellFolder2; end;
   if Assigned(FZipViews[Side]) or not Assigned(F.ActiveFolder) then Exit;
-  Task.Path := AList.SelectedItem.PathName;
-  Task.Caption := AList.Selected.Caption;
-  Attr := GetFileAttributes(PChar(DirectorySizeLongPath(Task.Path)));
-  if ((Attr <> INVALID_FILE_ATTRIBUTES) and ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0)) or
-     ((Attr = INVALID_FILE_ATTRIBUTES) and not AList.SelectedItem.IsFolder) then
+  FolderHint := F.ActiveFolder.PathName;
+  if (FolderHint = '') or StartsWithColons(FolderHint) then Exit;
+  // Der Fokuseintrag kann von der nativen Auswahl abweichen. Nur einen
+  // eindeutig zugeordneten Shell-Pfad fuer die Groessenberechnung verwenden.
+  ShellItem := nil;
+  if (AList.SelCount = 1) and Assigned(AList.Selected) and
+     (AList.Selected.Index = AIndex) then
+    ShellItem := AList.SelectedItem;
+  if Assigned(ShellItem) and
+     ((ShellItem.DisplayName = Task.Caption) or
+      (ShellItem.ExtDisplayName = Task.Caption)) then
   begin
-    PropertiesBtn.Click;
-    Exit;
+    if not ShellItem.IsFolder then Exit;
+    Task.Path := ShellItem.PathName;
+    Attr := GetFileAttributes(PChar(DirectorySizeLongPath(Task.Path)));
+    if (Attr <> INVALID_FILE_ATTRIBUTES) and
+       ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0) then Exit;
+  end
+  else
+  begin
+    SetLength(Rows, 1);
+    Rows[0] := AIndex;
+    Paths := TStringList.Create;
+    try
+      if not CollectOperationPaths(AList, Rows, Paths) then Exit;
+      Task.Path := Paths[0];
+    finally
+      Paths.Free;
+    end;
+    Attr := GetFileAttributes(PChar(DirectorySizeLongPath(Task.Path)));
+    if (Attr = INVALID_FILE_ATTRIBUTES) or
+       ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0) then Exit;
   end;
-  Key := 0;
-  if (F.ActiveFolder.PathName = '') or StartsWithColons(F.ActiveFolder.PathName) then Exit;
   if Side = 1 then ResetDirectorySizes(AList, F, FDirectorySizePath1, FDirectorySizeGeneration1)
   else ResetDirectorySizes(AList, F, FDirectorySizePath2, FDirectorySizeGeneration2);
+  // Bereits ermittelte oder laufende Groessen beim erneuten Markieren nicht
+  // zuruecksetzen. Abgebrochene/fehlende Ergebnisse koennen neu angefordert werden.
+  if Assigned(FDirectorySizes) and
+     FDirectorySizes.TryGetValue(DirectorySizeKey(AList, Task.Caption), SizeText) and
+     (SizeText <> '') and (SizeText <> '–') then Exit;
   if Assigned(FDirectorySizeJobs[Side]) then
   begin
     if FDirectorySizeJobs[Side].TryAppend(Task) then Exit;
@@ -13639,10 +13697,11 @@ begin
     // Texteingabe und Dialognavigation nicht an ZIP-/Tab-Aktionen weiterleiten.
     if MemoSearchOwnsFocus and (Msg.wParam <> VK_F1) then Exit;
   end;
-  // Umschalt+Leertaste berechnet alle sichtbaren Verzeichnisse im
-  // aktiven Dateifenster. Tastenwiederholungen duerfen nicht abbrechen.
+  // Leertaste schaltet die rote Markierung um, Umschalt+Leertaste
+  // berechnet alle Ordner. Jeweils nur einmal pro physischem Tastendruck,
+  // vor TranslateMessage (keine native zweite Markierung durch WM_CHAR).
   if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_SPACE) and FormLoaded and
-     (Screen.ActiveForm = Self) and (GetKeyState(VK_SHIFT) < 0) and
+     (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
      (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) then
   begin
     if LMDShellList1.Focused and not LMDShellList1.IsEditing and not Assigned(FZipViews[1]) then
@@ -13658,7 +13717,10 @@ begin
       if (NativeUInt(Msg.lParam) and $40000000) = 0 then
       begin
         FActiveListSide := Side;
-        DirectorySizesMenuClick(Self);
+        if GetKeyState(VK_SHIFT) < 0 then DirectorySizesMenuClick(Self)
+        else if Assigned(FZipViews[Side]) then FZipViews[Side].ToggleFocusedMarkWithSize
+        else if Side = 1 then ToggleSpaceMark(LMDShellList1, LMDShellFolder1, 1)
+        else ToggleSpaceMark(LMDShellList2, LMDShellFolder2, 2);
       end;
       Exit;
     end;
@@ -18775,6 +18837,64 @@ begin
   Result := Job;
 end;
 
+constructor TDriveMediaJob.Create(Index: Integer);
+begin
+  inherited Create;
+  FIndex := Index;
+end;
+
+procedure TDriveMediaJob.Execute;
+var Root: string;
+    OldMode, ErrorCode: DWORD;
+    FreeBytes, TotalBytes, TotalFree: Int64;
+begin
+  try
+    try
+      Root := Char(Ord('A') + FIndex) + ':\';
+      OldMode := 0;
+      // Ohne threadlokale Dialogunterdrueckung keine Medienabfrage starten.
+      if not FPSetThreadErrorMode(SEM_FAILCRITICALERRORS, @OldMode) then Exit;
+      try
+        // Laufwerksbuchstabe kann inzwischen neu zugeordnet worden sein.
+        if GetDriveType(PChar(Root)) <> DRIVE_REMOVABLE then Exit;
+        if not GetDiskFreeSpaceEx(PChar(Root), FreeBytes, TotalBytes, @TotalFree) then
+        begin
+          ErrorCode := GetLastError;
+          // Nur eindeutig nicht bereite Medien ausblenden; nicht bei
+          // Zugriff verweigert, unformatiertem Medium oder sonstigen Fehlern.
+          FEmptyMedia := (ErrorCode = ERROR_NOT_READY) or
+            (ErrorCode = ERROR_NO_MEDIA_IN_DRIVE);
+        end;
+      finally
+        FPSetThreadErrorMode(OldMode, nil);
+      end;
+    except
+      FEmptyMedia := False;
+    end;
+  finally
+    InterlockedExchange(FDone, 1);
+  end;
+end;
+
+function TDriveMediaJob.TryRead(out EmptyMedia: Boolean): Boolean;
+begin
+  Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
+  if Result then EmptyMedia := FEmptyMedia;
+end;
+
+function NewDriveMediaJob(Index: Integer): IDriveMediaJob;
+var Job: IDriveMediaJob; Worker: TThread;
+begin
+  Job := TDriveMediaJob.Create(Index);
+  Worker := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      Job.Execute;
+    end);
+  Worker.Start;
+  Result := Job;
+end;
+
 constructor TDriveLabelJob.Create(Index: Integer);
 begin
   inherited Create;
@@ -18933,20 +19053,65 @@ function TFreePDF64_Form.DriveBarMask: DWORD;
 var
   R: TRegistry;
   I: Integer;
-  Logical: DWORD;
+  Logical, Saved, Bit, DriveKind: DWORD;
+  NowTick: UInt64;
+  Removable, EmptyMedia: Boolean;
 begin
   Logical := GetLogicalDrives;
-  Result := Logical;
+  Saved := 0;
   R := TRegistry.Create(KEY_READ);
   try
     R.RootKey := HKEY_CURRENT_USER;
     for I := 0 to 25 do
       if R.KeyExists('Network\' + Char(Ord('A') + I)) then
-        Result := Result or (DWORD(1) shl I);
+        Saved := Saved or (DWORD(1) shl I);
   finally
     R.Free;
   end;
-  FDriveOfflineMask := Result and not Logical;
+  Result := Logical or Saved;
+  FDriveOfflineMask := Saved and not Logical;
+  FDriveRemoteMask := 0;
+  NowTick := GetTickCount64;
+  for I := 0 to 25 do
+  begin
+    Bit := DWORD(1) shl I;
+    DriveKind := DRIVE_UNKNOWN;
+    // Dieselbe Typabfrage wie bisher im DriveBarTick; keine Medienpruefung.
+    if (Result and Bit) <> 0 then
+      DriveKind := GetDriveType(PChar(Char(Ord('A') + I) + ':\'));
+    if DriveKind = DRIVE_REMOTE then
+      FDriveRemoteMask := FDriveRemoteMask or Bit;
+    Removable := ((Logical and Bit) <> 0) and (DriveKind = DRIVE_REMOVABLE);
+    if not Removable then
+    begin
+      FDriveMediaEmpty[I] := False;
+      FDriveMediaValid[I] := False;
+      FDriveMediaTicks[I] := 0;
+    end;
+    if Assigned(FDriveMediaJobs[I]) and FDriveMediaJobs[I].TryRead(EmptyMedia) then
+    begin
+      if Removable and FDriveMediaValid[I] then
+        FDriveMediaEmpty[I] := EmptyMedia;
+      FDriveMediaJobs[I] := nil;
+    end;
+    if not Removable then Continue;
+    // Auch ausgeblendete Buchstaben weiter pruefen (rohe Windows-Maske).
+    // Hoechstens ein laufender Job je Buchstabe, kein Warten im Hauptthread.
+    if not Assigned(FDriveMediaJobs[I]) and
+       ((FDriveMediaTicks[I] = 0) or (NowTick - FDriveMediaTicks[I] >= 2000)) then
+    begin
+      FDriveMediaTicks[I] := NowTick;
+      try
+        FDriveMediaJobs[I] := NewDriveMediaJob(I);
+        FDriveMediaValid[I] := True;
+      except
+        FDriveMediaValid[I] := False;
+      end;
+    end;
+    // Gespeicherte Netzlaufwerke nie aufgrund eines Medienchecks ausblenden.
+    if FDriveMediaEmpty[I] and ((Saved and Bit) = 0) then
+      Result := Result and not Bit;
+  end;
 end;
 
 // Nur die aktive Liste soll eine Auswahl besitzen. Mehrfachauswahl bleibt erlaubt.
@@ -21508,6 +21673,14 @@ begin
   end;
 end;
 
+function DriveCapacityText(Bytes: Int64): string;
+begin
+  if Bytes >= OneTB then
+    Result := Format('%.2f TB', [Bytes / OneTB])
+  else
+    Result := Format('%.2f GB', [Bytes / OneGB]);
+end;
+
 function TFreePDF64_Form.DriveSpaceCaption(Side: Integer; const Root: string): string;
 var I, ShareSeparator: Integer; NowTick: UInt64; FreeBytes, TotalBytes: Int64;
     Name, Text: string; HaveSpace: Boolean;
@@ -21543,8 +21716,8 @@ begin
       Text := Root;
       if Name <> '' then Text := '[' + Name + ']';
       if HaveSpace then
-        Text := Text + Format(' %.2f G frei von %.2f G',
-          [FreeBytes / OneGB, TotalBytes / OneGB]);
+        Text := Text + ' ' + DriveCapacityText(FreeBytes) + ' frei von ' +
+          DriveCapacityText(TotalBytes);
       FDriveSpaceText[I] := Text;
     end;
     FDriveSpaceJobRoots[I] := '';
@@ -21618,7 +21791,6 @@ procedure TFreePDF64_Form.DriveBarTick(Sender: TObject);
 var
   Side, I: Integer;
   Mask: DWORD;
-  Root: string;
 begin
   if csDestroying in ComponentState then Exit;
   if (GetTickCount64 < FListInputUntil[1]) or (GetTickCount64 < FListInputUntil[2]) then Exit;
@@ -21636,8 +21808,7 @@ begin
   for I := 0 to 25 do
     if (Mask and (DWORD(1) shl I)) <> 0 then
     begin
-      Root := Char(Ord('A') + I) + ':\';
-      if GetDriveType(PChar(Root)) = DRIVE_REMOTE then
+      if (FDriveRemoteMask and (DWORD(1) shl I)) <> 0 then
       begin
         if InterlockedCompareExchange(GDriveProbeState[I], 0, 0) = 2 then
           FDriveOfflineMask := FDriveOfflineMask or (DWORD(1) shl I);
@@ -23542,6 +23713,30 @@ begin
   SendMessage(AList.Handle, LVM_REDRAWITEMS, AIndex, AIndex);
 end;
 
+procedure TFreePDF64_Form.ToggleSpaceMark(AList: TLMDShellList;
+  AFolder: TLMDShellFolder; ASide: Integer);
+var
+  FocusIndex: Integer;
+  MarkKey: string;
+  WasMarked: Boolean;
+begin
+  if not (ASide in [1,2]) or TransferUIActive or AList.IsEditing or
+     FNetworkView[ASide] or not Assigned(FMarkedPaths[ASide]) then Exit;
+  FActiveListSide := ASide;
+  FShiftArrowMode[ASide] := samIdle;
+  FDefaultParentSelectionPath[ASide] := '';
+  FListInputUntil[ASide] := GetTickCount64 + 120;
+  if Assigned(FDeleteSelectionTimer) and FDeleteSelectionTimer.Enabled then
+    FDeleteRestorePending := False;
+  FocusIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED);
+  if FocusIndex < 0 then FocusIndex := AList.ItemIndex;
+  MarkKey := MarkedItemKey(AFolder, AList, FocusIndex);
+  if MarkKey = '' then Exit;
+  WasMarked := FMarkedPaths[ASide].ContainsKey(MarkKey);
+  ToggleMarkedItem(AList, AFolder, ASide, FocusIndex);
+  if not WasMarked then RequestDirectorySize(AList, FocusIndex);
+end;
+
 procedure TFreePDF64_Form.MarkAllItems(AList: TLMDShellList;
   AFolder: TLMDShellFolder; ASide: Integer);
 var
@@ -23809,6 +24004,13 @@ begin
     Exit;
   end;
 
+  if not AList.IsEditing and (Shift = []) and (Key = VK_SPACE) then
+  begin
+    Key := 0;
+    ToggleSpaceMark(AList, AFolder, ASide);
+    Exit;
+  end;
+
   if not AList.IsEditing and (Shift = []) and (Key = VK_INSERT) then
   begin
     FocusIndex := Integer(SendMessage(AList.Handle, LVM_GETNEXTITEM,
@@ -23880,7 +24082,7 @@ begin
     Exit;
   end;
 
-  if (Key = VK_DELETE) and (Shift = [ssShift]) and not AList.IsEditing then
+  if (Key in [VK_F8, VK_DELETE]) and (Shift = [ssShift]) and not AList.IsEditing then
   begin
     Key := 0;
     DeleteSelectionPermanent;
@@ -23900,9 +24102,6 @@ begin
           Exit;
         end;
     end;
-
-  if (Key = VK_SPACE) and (Shift = []) then
-    RequestDirectorySize(AList, Key);
 
   if Key = VK_RETURN then
   begin
