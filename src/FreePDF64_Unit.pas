@@ -794,11 +794,11 @@ type
       FDeleteTreeRedrawTimer: TTimer;
       FDeleteTreeRedrawSide: Integer;
       FParentDummy: string;
-      FStartupParentTimer: TTimer;
-      FStartupParentPath: array[1..2] of string;
-      FStartupParentDeadline: UInt64;
-      FStartupParentRefreshAfter: array[1..2] of UInt64;
-      FStartupParentRefreshCount: array[1..2] of Integer;
+      FParentRepairTimer: TTimer;
+      FParentRepairPending: array[1..2] of Boolean;
+      FParentRepairAttempts: array[1..2] of Integer;
+      FParentRepairRunning: Boolean;
+      FParentRepairWasMinimized: Boolean;
       FParentBusy: Boolean;
       FSystemFilesPending, FSystemFilesBusy: array[1..2] of Boolean;
       FSystemFilesDue: array[1..2] of UInt64;
@@ -1163,8 +1163,9 @@ type
         const Candidates: TArray<string>);
       procedure CheckNormalParentOrder(ASide: Integer);
       procedure InitParentDummy;
-      procedure EnsureStartupParentEntry(ASide: Integer);
-      procedure StartupParentTimerTick(Sender: TObject);
+      procedure QueueParentRepair(ASide: Integer);
+      function EnsureNormalParentEntry(ASide: Integer): Boolean;
+      procedure ParentRepairTimerTick(Sender: TObject);
       procedure ParentBeforeCount(AList: TLMDShellList; AFolder: TLMDShellFolder; var Msg: TMessage;
         ARegroupOnly: Boolean = False; AOrderChanged: PBoolean = nil;
         AAllowVerifiedSkip: Boolean = False);
@@ -3631,7 +3632,7 @@ begin
   FormLoaded := False;
   CancelBackspace;
   FreeAndNil(FBackspaceRetryTimer);
-  FreeAndNil(FStartupParentTimer);
+  FreeAndNil(FParentRepairTimer);
   HideHistoryPopup(1);
   HideHistoryPopup(2);
   if HandleAllocated then RemoveProp(Handle, PChar(SearchMainMarker));
@@ -17757,8 +17758,11 @@ end;
 
 procedure TFreePDF64_Form.QueueNormalParentOrder(ASide: Integer);
 begin
-  if not FormLoaded or (csDestroying in ComponentState) then Exit;
+  // Die eigene Cache-Reparatur ist kein neues Shell-Ereignis.
+  if not FormLoaded or (csDestroying in ComponentState) or
+     FParentRepairRunning then Exit;
   if not (ASide in [1, 2]) then Exit;
+  QueueParentRepair(ASide);
   QueueSystemFileSupplement(ASide);
   if not FParentOrderPending[ASide] then
     FParentOrderPending[ASide] := PostMessage(Handle, WM_APP + 203, ASide, 0);
@@ -17814,123 +17818,151 @@ begin
   end;
 end;
 
-// Ausschliesslich beim Start: die bisherige Abschlusspruefung kann einen
-// vorhandenen '..'-Eintrag umsortieren, aber keinen fehlenden ergaenzen.
-// Bei korrekten Listen werden weder Cache noch Dateisystem erneut gelesen.
-procedure TFreePDF64_Form.EnsureStartupParentEntry(ASide: Integer);
-const
-  // Hoechstens vier vollstaendige Refreshs; danach nur bei passendem Cache
-  // den Mengenwechsel ausloesen. Die Wartezeit blockiert nie den UI-Thread.
-  RefreshRetryDelay: array[0..3] of UInt64 = (5000, 10000, 20000, 60000);
+// Nur echte Shell-/Verzeichnisereignisse starten eine kurze Nachpruefung.
+// Keine Dauerueberwachung, kein Timer waehrend eines normalen Leerlaufs.
+procedure TFreePDF64_Form.QueueParentRepair(ASide: Integer);
+begin
+  if not (ASide in [1, 2]) or not FormLoaded or
+     (csDestroying in ComponentState) or Application.Terminated or
+     FParentRepairRunning then Exit;
+  if Assigned(FZipViews[ASide]) or FNetworkView[ASide] then Exit;
+  // Doppelte native und VCL-Mengenmeldungen zusammenfassen.
+  if not FParentRepairPending[ASide] then
+  begin
+    FParentRepairPending[ASide] := True;
+    FParentRepairAttempts[ASide] := 0;
+  end;
+  if not Assigned(FParentRepairTimer) then
+  begin
+    FParentRepairTimer := TTimer.Create(Self);
+    FParentRepairTimer.Enabled := False;
+    FParentRepairTimer.OnTimer := ParentRepairTimerTick;
+  end;
+  if not FParentRepairTimer.Enabled then
+  begin
+    FParentRepairTimer.Interval := 200;
+    FParentRepairTimer.Enabled := True;
+  end;
+end;
+
+// True = fertig/nicht anwendbar; False = kurz auf den laufenden LMD-Aufbau
+// oder die Benutzereingabe warten. Ausschliesslich im vorhandenen Cache
+// reparieren; niemals den Ordner neu einlesen oder den Tastaturfokus setzen.
+function TFreePDF64_Form.EnsureNormalParentEntry(ASide: Integer): Boolean;
 var
   L: TLMDShellList;
   F: TLMDShellFolder;
   Path, ParentPath, FocusName, TopName, Caption: string;
   Names: TDictionary<string, Byte>;
-  I, TopIndex, CurrentTop: Integer;
+  I, OldCount, TopIndex, CurrentTop: Integer;
   State: TLVItem;
+  CountMsg: TMessage;
   R: TRect;
-  RedrawHere, MayRefresh, CountMatches: Boolean;
+  OrderChanged, CountChanged: Boolean;
 
-  function SameStartupFolder: Boolean;
+  function SameRepairFolder: Boolean;
   begin
     Result := Assigned(F.ActiveFolder) and
       SameText(ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName), Path);
   end;
 
-  function ParentRow: Integer;
-  begin
-    Result := FindNavigationRow(L, '..', '', True, True);
-  end;
-
-  procedure ReissueListCount;
-  begin
-    // Nur einen nachweislich passenden OwnerData-Cache erneut melden.
-    // Perform geht durch List1/2WindowProc und ParentBeforeCount.
-    if L.HandleAllocated and
-       ((GetWindowLong(L.Handle, GWL_STYLE) and LVS_OWNERDATA) <> 0) and
-       MatchingNavigationCacheCount(L) then
-      L.Perform(LVM_SETITEMCOUNT, WPARAM(L.Items.Count), 0);
-  end;
-
 begin
+  Result := True;
   if not (ASide in [1, 2]) or not FormLoaded or
-     (csDestroying in ComponentState) or FParentBusy or FParentFailed or
-     (FRefreshDepth <> 0) or FFolderChangeActive1 or FFolderChangeActive2 or
-     FNormalSortBusy[ASide] or FFolderTabBusy or TransferUIActive or
-     SearchShellGuardActive or Assigned(FParentNavigationList) or
-     Assigned(FZipViews[ASide]) then Exit;
+     (csDestroying in ComponentState) or FParentFailed or
+     Assigned(FZipViews[ASide]) or FNetworkView[ASide] then Exit;
   if ASide = 1 then begin L := LMDShellList1; F := LMDShellFolder1; end
   else begin L := LMDShellList2; F := LMDShellFolder2; end;
-  if not L.HandleAllocated or L.IsEditing or not Assigned(F.ActiveFolder) then Exit;
-  if (GetTickCount64 < FListInputUntil[ASide]) or
-     FolderPaintLocked(ASide) or FSystemFilesBusy[ASide] then Exit;
-  Path := FStartupParentPath[ASide];
-  if (Path = '') or not SameStartupFolder then Exit;
-  if (L.Items.Count > 0) and (L.Items[0].Caption = '..') then Exit;
-  // Dieselben Voraussetzungen wie ParentBeforeCount. Keine Laufwerkswurzel,
-  // kein ZIP und kein Shell-Sonderordner.
-  if (Length(Path) <= 3) or StartsWithColons(Path) or
-     ZipFolder(L) or not DirectoryExists(Path) then Exit;
+  if not L.Visible then Exit;
+  if FParentBusy or FParentInputBusy or (FRefreshDepth <> 0) or
+     FFolderChangeActive1 or FFolderChangeActive2 or
+     FNormalSortBusy[ASide] or FFolderTabBusy or TransferUIActive or
+     SearchShellGuardActive or Assigned(FParentNavigationList) or
+     (FNavigationVisualHold <> 0) or (FBackspaceCount > 0) or
+     (FBackspaceRunningSide <> 0) or (Application.ModalLevel > 0) or
+     HistoryPopupVisible(ASide) or FavoritePopupVisible(ASide) or
+     not L.HandleAllocated or L.IsEditing or not Assigned(F.ActiveFolder) or
+     ((GetTickCount64 < FListInputUntil[1]) or
+      (GetTickCount64 < FListInputUntil[2])) or FolderPaintLocked(ASide) or
+     FSystemFilesBusy[ASide] or FParentDetachCount[ASide] then Exit(False);
+
+  // Wurzeln und virtuelle Shell-Ordner ohne Zugriff auf die erste Zeile
+  // oder das Dateisystem ausschliessen.
+  Path := ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName);
+  if (Length(Path) <= 3) or
+     (not LocalNavigationPath(Path) and (Copy(Path, 1, 2) <> '\\')) or
+     SameText(Path, ExcludeTrailingPathDelimiter(ExtractFileDrive(Path))) then Exit;
+  // Gesunde Liste: keinerlei Aenderung an Auswahl, Cache oder Zeichnung.
+  OldCount := L.Items.Count;
+  if (OldCount > 0) and (L.Items[0].Caption = '..') then Exit;
+  if ZipFolder(L) or not DirectoryExists(Path) then Exit;
   ParentPath := ExtractFileDir(Path);
   if (ParentPath = '') or SameText(Path, ParentPath) or
      not DirectoryExists(ParentPath) then Exit;
+  if ((GetWindowLong(L.Handle, GWL_STYLE) and LVS_OWNERDATA) = 0) or
+     not MatchingNavigationCacheCount(L) then Exit(False);
+  // Fremde Pfadmarkierungen nicht durch einen kuenstlichen Mengenwechsel
+  // bereinigen. Der normale Verzeichniswechsel ist dafuer zustaendig.
+  if (FMarkedFolderPath[ASide] <> '') and
+     not SameText(FMarkedFolderPath[ASide], Path) then Exit(False);
   InitParentDummy;
-  if FParentDummy = '' then Exit;
-  if ParentRow >= 0 then
+  if FParentDummy = '' then Exit(False);
+  if FindNavigationRow(L, '..', '', True, True) >= 0 then
   begin
     CheckNormalParentOrder(ASide);
-    Exit;
+    Exit((L.Items.Count > 0) and (L.Items[0].Caption = '..'));
   end;
 
-  CountMatches := MatchingNavigationCacheCount(L);
-  MayRefresh := (FStartupParentRefreshCount[ASide] <= High(RefreshRetryDelay)) and
-    (GetTickCount64 >= FStartupParentRefreshAfter[ASide]);
-  // Waehrend LMD den Cache noch aufbaut, keine inkonsistente Liste bearbeiten.
-  if not CountMatches and not MayRefresh then Exit;
-
-  // Nur im Fehlerfall den vorhandenen Einfuegeweg nochmals ausloesen.
-  // Der LMD-Cache bleibt in seiner eigenen Besitzverwaltung. Vor dem
-  // Mengenwechsel Auswahl, Cursor und ggf. Scrollposition per Namen sichern.
+  // Nur im bestaetigten Fehlerfall die Auswahl und Cursorposition sichern.
+  // Die roten Pfadmarkierungen werden dabei ueberhaupt nicht bearbeitet.
   Names := TDictionary<string, Byte>.Create;
   Inc(FRefreshDepth);
-  RedrawHere := not FFolderRedrawLocked[ASide];
   try
     FocusName := '';
     TopName := '';
     I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_SELECTED));
-    while (I >= 0) and (I < L.Items.Count) do
+    while (I >= 0) and (I < OldCount) do
     begin
       Names.AddOrSetValue(L.Items[I].Caption, 0);
       I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(I), LVNI_SELECTED));
     end;
     I := Integer(SendMessage(L.Handle, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED));
-    if (I >= 0) and (I < L.Items.Count) then FocusName := L.Items[I].Caption;
+    if (I >= 0) and (I < OldCount) then FocusName := L.Items[I].Caption;
     I := Integer(SendMessage(L.Handle, LVM_GETTOPINDEX, 0, 0));
-    if (I > 0) and (I < L.Items.Count) then TopName := L.Items[I].Caption;
-    if RedrawHere then L.Perform(WM_SETREDRAW, 0, 0);
+    if (I > 0) and (I < OldCount) then TopName := L.Items[I].Caption;
+
+    if not SameRepairFolder or not MatchingNavigationCacheCount(L) then Exit(False);
+    // Vor einer nativen Mengenmeldung zuerst die erfolgreiche Einfuegung
+    // im LMD-Cache feststellen. Bei unveraendertem Cache weder Auswahl
+    // zuruecksetzen noch WM_SETREDRAW/Invalidate ausloesen.
+    CountMsg := Default(TMessage);
+    CountMsg.Msg := LVM_SETITEMCOUNT;
+    CountMsg.WParam := WPARAM(OldCount);
+    OrderChanged := False;
+    ParentBeforeCount(L, F, CountMsg, False, @OrderChanged);
+    CountChanged := CountMsg.WParam <> WPARAM(OldCount);
+    if not (CountChanged or OrderChanged) then Exit(False);
+    if not SameRepairFolder or not L.HandleAllocated then Exit(False);
+
+    L.Perform(WM_SETREDRAW, 0, 0);
     try
-      try
-        EnsureListSubclass(L);
-        ReissueListCount;
-        // Nur wenn die Cache-Reparatur nicht moeglich war: zeitlich
-        // gestaffelter nativer Refresh, niemals bei bereits korrekter Liste.
-        if MayRefresh and SameStartupFolder and (ParentRow < 0) then
-        begin
-          FStartupParentRefreshAfter[ASide] := GetTickCount64 +
-            RefreshRetryDelay[FStartupParentRefreshCount[ASide]];
-          Inc(FStartupParentRefreshCount[ASide]);
-          L.RefreshData;
-          // Falls LMD die unveraenderte Anzahl nicht erneut gemeldet hat,
-          // nach dem Refresh den jetzt fertigen Cache nochmals pruefen.
-          if SameStartupFolder and (ParentRow < 0) then ReissueListCount;
-        end;
-        if SameStartupFolder then CheckNormalParentOrder(ASide);
-      except
-        on E: Exception do OutputDebugString(PChar('FreePDF64 startup parent: ' + E.Message));
-      end;
-      if SameStartupFolder and L.HandleAllocated then
+      if CountChanged then
       begin
+        // Cache bereits bearbeitet: den VCL-Hook nicht ein zweites Mal
+        // einfuegen/sortieren lassen. Kein RefreshData und kein ChDir.
+        FParentBusy := True;
+        try
+          L.Perform(LVM_SETITEMCOUNT, CountMsg.WParam, $0003);
+        finally
+          FParentBusy := False;
+        end;
+      end;
+      if SameRepairFolder and L.HandleAllocated then
+      begin
+        ClearOneDriveRows(ASide);
+        // Falls der virtuelle Index umgekehrt abgebildet wird, erst
+        // die Elternzeile nach oben gruppieren, danach Auswahl restaurieren.
+        CheckNormalParentOrder(ASide);
         State := Default(TLVItem);
         State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
         SendMessage(L.Handle, LVM_SETITEMSTATE, High(WPARAM), LPARAM(@State));
@@ -17953,8 +17985,9 @@ begin
             SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(I), LPARAM(@State));
           Inc(I);
         end;
-        // Ein leeres Startverzeichnis besitzt jetzt nur den Elterneintrag.
-        if (L.Items.Count = 1) and (L.Items[0].Caption = '..') then
+        // Nur ein zuvor wirklich leeres Verzeichnis hat keine alte Auswahl.
+        if (OldCount = 0) and (L.Items.Count = 1) and
+           (L.Items[0].Caption = '..') then
           ListView_SetItemState(L.Handle, 0, LVIS_SELECTED or LVIS_FOCUSED,
             LVIS_SELECTED or LVIS_FOCUSED);
         if TopName <> '' then
@@ -17971,9 +18004,7 @@ begin
         end;
       end;
     finally
-      // Nur eine hier selbst gesetzte Zeichensperre aufheben. Eine
-      // laufende LMD-Navigation wird wie bisher durch WMFit freigegeben.
-      if RedrawHere and not FFolderRedrawLocked[ASide] and L.HandleAllocated then
+      if L.HandleAllocated and not FFolderRedrawLocked[ASide] then
         L.Perform(WM_SETREDRAW, 1, 0);
       L.Invalidate;
     end;
@@ -17981,57 +18012,55 @@ begin
     Dec(FRefreshDepth);
     Names.Free;
   end;
+  Result := SameRepairFolder and L.HandleAllocated and
+    (L.Items.Count > 0) and (L.Items[0].Caption = '..');
 end;
 
-procedure TFreePDF64_Form.StartupParentTimerTick(Sender: TObject);
+procedure TFreePDF64_Form.ParentRepairTimerTick(Sender: TObject);
+const
+  MaxAttempts = 6;
 var
   Side: Integer;
-  Folder: TLMDShellFolder;
+  Done, InputBusy: Boolean;
 begin
-  // Nach dem Windows-Kaltstart kann LMD den Cache mehrmals neu aufbauen.
-  // Auch eine bereits erfolgreiche Einfuegung bis zum Fristende beobachten.
-  // Bei Bedienung/Shell-Aufbau den Auftrag behalten, statt ihn zu verlieren.
-  FStartupParentTimer.Enabled := False;
-  if not FormLoaded or (csDestroying in ComponentState) then Exit;
-  FStartupParentTimer.Interval := 1000;
-  if GetTickCount64 >= FStartupParentDeadline then
+  // Einmalige Ereignis-Nachpruefung; bei voruebergehend unfertigem Cache
+  // hoechstens fuenf weitere Versuche. Danach bis zum naechsten Ereignis AUS.
+  FParentRepairTimer.Enabled := False;
+  if not FormLoaded or (csDestroying in ComponentState) or
+     Application.Terminated then Exit;
+  if not Visible or not HandleAllocated or IsIconic(Handle) then
   begin
-    FStartupParentPath[1] := '';
-    FStartupParentPath[2] := '';
+    FParentRepairPending[1] := False;
+    FParentRepairPending[2] := False;
     Exit;
   end;
+  InputBusy := (GetAsyncKeyState(VK_LBUTTON) < 0) or
+    (GetAsyncKeyState(VK_RBUTTON) < 0) or (GetAsyncKeyState(VK_MBUTTON) < 0) or
+    (GetAsyncKeyState(VK_SHIFT) < 0) or (GetAsyncKeyState(VK_CONTROL) < 0);
+  FParentRepairRunning := True;
   try
     for Side := 1 to 2 do
     begin
-      if FStartupParentPath[Side] = '' then Continue;
-      try
-        if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
-        if Assigned(FZipViews[Side]) or
-           (Assigned(Folder.ActiveFolder) and not SameText(
-             ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
-             FStartupParentPath[Side])) or
-           (Length(FStartupParentPath[Side]) <= 3) or
-           StartsWithColons(FStartupParentPath[Side]) then
-        begin
-          FStartupParentPath[Side] := '';
-          Continue;
+      if not FParentRepairPending[Side] then Continue;
+      Inc(FParentRepairAttempts[Side]);
+      Done := False;
+      if not InputBusy then
+        try
+          Done := EnsureNormalParentEntry(Side);
+        except
+          on E: Exception do OutputDebugString(PChar('FreePDF64 parent repair: ' + E.Message));
         end;
-        if (GetTickCount64 < FListInputUntil[Side]) or
-           FolderPaintLocked(Side) or (Application.ModalLevel > 0) or
-           (GetAsyncKeyState(VK_LBUTTON) < 0) or
-           (GetAsyncKeyState(VK_RBUTTON) < 0) then Continue;
-        EnsureStartupParentEntry(Side);
-      except
-        on E: Exception do OutputDebugString(PChar('FreePDF64 startup parent retry: ' + E.Message));
-      end;
+      if Done or (FParentRepairAttempts[Side] >= MaxAttempts) then
+        FParentRepairPending[Side] := False;
     end;
   finally
-    // Nur Startordner, kein dauerhaftes Polling und kein Sleep/ProcessMessages.
-    if Assigned(FStartupParentTimer) then
-      FStartupParentTimer.Enabled := FormLoaded and
-        not (csDestroying in ComponentState) and
-        (GetTickCount64 < FStartupParentDeadline) and
-        ((FStartupParentPath[1] <> '') or (FStartupParentPath[2] <> ''));
+    FParentRepairRunning := False;
+    if (FParentRepairPending[1] or FParentRepairPending[2]) and
+       not Application.Terminated and not (csDestroying in ComponentState) then
+    begin
+      FParentRepairTimer.Interval := 350;
+      FParentRepairTimer.Enabled := True;
+    end;
   end;
 end;
 
@@ -19042,8 +19071,15 @@ begin
   if (WindowState = wsMinimized) or
      (HandleAllocated and IsIconic(Handle)) then
   begin
+    FParentRepairWasMinimized := True;
     HideStartBox;
     Exit;
+  end;
+  if FParentRepairWasMinimized then
+  begin
+    FParentRepairWasMinimized := False;
+    QueueParentRepair(1);
+    QueueParentRepair(2);
   end;
   // Auch bei wsMaximized ausgleichen; nicht nur bei wsNormal.
   if FormLoaded and ResizeEqual.Checked then
@@ -23281,6 +23317,8 @@ begin
   if ShowVomTray then
   begin
     ShowVomTray := False;
+    QueueParentRepair(1);
+    QueueParentRepair(2);
     Exit;
   end;
 
@@ -23844,27 +23882,11 @@ begin
     // Spaetere Resize-Nachrichten bleiben unveraendert.
     Perform(WM_APP + 173, 0, 0);
 
-    // Erst jetzt stehen die tatsaechlichen Startpfade nach Tab- bzw.
-    // Neustartwiederherstellung fest. Fehlende Elterneintraege in beiden
-    // Dateifenstern gezielt ergaenzen; korrekte Listen bleiben unberuehrt.
-    if Assigned(LMDShellFolder1.ActiveFolder) then
-      FStartupParentPath[1] := ExcludeTrailingPathDelimiter(LMDShellFolder1.ActiveFolder.PathName);
-    if Assigned(LMDShellFolder2.ActiveFolder) then
-      FStartupParentPath[2] := ExcludeTrailingPathDelimiter(LMDShellFolder2.ActiveFolder.PathName);
-    EnsureStartupParentEntry(1);
-    EnsureStartupParentEntry(2);
+    // Ein einmaliges Ereignis nach der Tab-/Neustartwiederherstellung.
+    QueueParentRepair(1);
+    QueueParentRepair(2);
     QueueSystemFileSupplement(1);
     QueueSystemFileSupplement(2);
-    // Begrenzte Nachpruefung auch nach spaet eintreffenden Shell-Meldungen.
-    // Korrekte Listen werden nur am ersten Eintrag kontrolliert.
-    FStartupParentDeadline := GetTickCount64 + 60000;
-    FStartupParentTimer := TTimer.Create(Self);
-    FStartupParentTimer.Enabled := False;
-    // Erste Wiederholung kurz nach der Freigabe des Startlayouts,
-    // anschliessend im Sekundentakt.
-    FStartupParentTimer.Interval := 250;
-    FStartupParentTimer.OnTimer := StartupParentTimerTick;
-    FStartupParentTimer.Enabled := True;
 
     // Zuletzt aktive Dateiliste bzw. ZIP-Ansicht wieder aktivieren.
     FActiveListSide := FStartupActiveListSide;
@@ -27553,6 +27575,7 @@ begin
   // laufenden Verzeichniswechsels.
   if FormLoaded and not (FFolderChangeActive1 or FFolderChangeActive2) then
     FitShellListColumns(AList);
+  QueueParentRepair(Side);
 end;
 
 // Nur der Hauptthread aendert den Cache. Ergebnisse werden gebuendelt
@@ -27833,12 +27856,11 @@ begin
   if not Assigned(AFolder.ActiveFolder) then Exit;
   NewPath := ExcludeTrailingPathDelimiter(AFolder.ActiveFolder.PathName);
   FNetworkView[Side] := IsNetworkShellFolder(AFolder);
-  // Bei einem echten Verzeichniswechsel keine verspätete Startreparatur,
-  // auch dann nicht, wenn der Anwender danach zum Startpfad zurückkehrt.
-  if (FStartupParentPath[Side] <> '') and
-     not SameText(FStartupParentPath[Side], NewPath) then
-    FStartupParentPath[Side] := '';
   OldPath := FSelectionFolder[Side];
+  // Ein neuer Pfad bekommt einen eigenen begrenzten Ereignisauftrag.
+  if not SameText(OldPath, NewPath) then
+    FParentRepairPending[Side] := False;
+  QueueParentRepair(Side);
   if (FBackspaceSide = Side) and (FBackspaceRunningSide <> Side) and
      not SameText(NewPath, OldPath) then CancelBackspace;
   if Suche_ItemAnzeigen then
@@ -28168,6 +28190,7 @@ begin
         ParentPaintHeader[I] := ReleaseParentHeaderGuard(I);
         FFolderRedrawLocked[I] := False;
         FParentVisibleWnd[I] := 0;
+        QueueParentRepair(I);
         // Auch wenn LMD den letzten Aufbau ohne schnellen Pfadwechsel
         // abgeschlossen hat, die lokale fertige Liste nicht auf WM_PAINT
         // hinter weiteren geposteten Nachrichten warten lassen.
