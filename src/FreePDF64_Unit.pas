@@ -714,6 +714,7 @@ type
       FHistoryMenuActive, FHistoryReady: Boolean;
       FHistoryPressedSide: Integer;
       FHistoryPressedButton: UINT;
+      FHistoryPressedCtrl: Boolean;
       FHistoryPressedEntry: string;
       FHistoryRejected: array[1..2] of string;
       FHistoryLastPath: array[1..2] of string;
@@ -1265,6 +1266,7 @@ type
         const P: TPoint);
       function HandleHistoryMessage(const Msg: TMsg; var Handled: Boolean): Boolean;
       procedure OpenHistoryCurrentTab(Side: Integer; const Entry: string);
+      procedure OpenHistoryInNewTab(SourceSide, TargetSide: Integer; const Entry: string);
       function OpenDirectoryInNewTab(Side: Integer; const Path: string;
         StrictHistory: Boolean = False): Boolean;
       procedure RenameFavorite(Side: Integer);
@@ -10678,6 +10680,7 @@ begin
   begin
     FHistoryPressedSide := 0;
     FHistoryPressedButton := 0;
+    FHistoryPressedCtrl := False;
     FHistoryPressedEntry := '';
   end;
 end;
@@ -10920,7 +10923,6 @@ procedure TFreePDF64_Form.ShowHistoryContextMenu(Side: Integer; const Entry: str
 var
   Popup: HMENU;
   Cmd, Flags: UINT;
-  Path: string;
   CursorPt: TPoint;
   R: TRect;
   Box: TListBox;
@@ -10995,17 +10997,27 @@ begin
     end;
     Exit;
   end;
-  HideHistoryPopup(Side);
+  OpenHistoryInNewTab(Side, Integer(Cmd), Entry);
+end;
+
+// Kontextmenue und Strg+Linksklick verwenden dieselbe strikte Navigation.
+// SourceSide bestimmt die History, TargetSide die neue Registerkarte.
+procedure TFreePDF64_Form.OpenHistoryInNewTab(SourceSide, TargetSide: Integer;
+  const Entry: string);
+var Path: string;
+begin
+  if not (SourceSide in [1, 2]) or not (TargetSide in [1, 2]) then Exit;
+  HideHistoryPopup(SourceSide);
   if not FormLoaded or FFolderTabBusy or TransferUIActive or
-     (Application.ModalLevel > 0) or not Assigned(FFolderTabs[Cmd]) then Exit;
+     (Application.ModalLevel > 0) or not Assigned(FFolderTabs[TargetSide]) then Exit;
   Path := Entry;
   if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
-  if OpenDirectoryInNewTab(Integer(Cmd), Path, True) then
-    FocusHistoryPane(Integer(Cmd))
+  if OpenDirectoryInNewTab(TargetSide, Path, True) then
+    FocusHistoryPane(TargetSide)
   else
   begin
-    RemoveHistoryEntry(Side, Entry);
-    FocusHistoryPane(Side);
+    RemoveHistoryEntry(SourceSide, Entry);
+    FocusHistoryPane(SourceSide);
   end;
 end;
 
@@ -11084,7 +11096,7 @@ var
   Btn: TSpeedButton;
   P, P1, P2: TPoint;
   Entry: string;
-  IsDown, IsUp: Boolean;
+  IsDown, IsUp, OpenInNewTab: Boolean;
 begin
   Result := False;
   if FHistoryMenuActive or not FormLoaded or (Application.ModalLevel > 0) then Exit;
@@ -11156,6 +11168,7 @@ begin
     ClearHistoryHint(Side);
     FHistoryPressedSide := 0;
     FHistoryPressedButton := 0;
+    FHistoryPressedCtrl := False;
     FHistoryPressedEntry := '';
     Handled := False;
     Exit(True);
@@ -11168,6 +11181,8 @@ begin
   begin
     ClearHistoryHint(Side);
     FHistoryPressedSide := 0;
+    FHistoryPressedButton := 0;
+    FHistoryPressedCtrl := False;
     FHistoryPressedEntry := '';
     if Msg.hwnd = Box.Handle then
     begin
@@ -11180,7 +11195,12 @@ begin
         FHistoryPressedEntry := Box.Items[Index];
         if (Msg.message = WM_RBUTTONDOWN) or (Msg.message = WM_RBUTTONDBLCLK) then
           FHistoryPressedButton := WM_RBUTTONUP
-        else FHistoryPressedButton := WM_LBUTTONUP;
+        else
+        begin
+          FHistoryPressedButton := WM_LBUTTONUP;
+          // Wie bei Favoriten gilt der Strg-Zustand beim Druecken der Maustaste.
+          FHistoryPressedCtrl := (Msg.wParam and MK_CONTROL) <> 0;
+        end;
       end;
       Handled := True;
       Exit(True);
@@ -11196,7 +11216,9 @@ begin
   if IsUp and (FHistoryPressedSide = Side) then
   begin
     Entry := FHistoryPressedEntry;
+    OpenInNewTab := FHistoryPressedCtrl;
     FHistoryPressedSide := 0;
+    FHistoryPressedCtrl := False;
     FHistoryPressedEntry := '';
     if (Msg.message = FHistoryPressedButton) and (Msg.hwnd = Box.Handle) then
     begin
@@ -11207,6 +11229,7 @@ begin
       begin
         Handled := True;
         if Msg.message = WM_RBUTTONUP then ShowHistoryContextMenu(Side, Entry, Msg.pt)
+        else if OpenInNewTab then OpenHistoryInNewTab(Side, Side, Entry)
         else OpenHistoryCurrentTab(Side, Entry);
         Exit(True);
       end;
