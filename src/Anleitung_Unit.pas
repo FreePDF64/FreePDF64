@@ -275,9 +275,13 @@ begin
     'Der Eintrag Hinzufügen zu Favoriten ist durch eine Trennlinie abgesetzt und bleibt am unteren Ende auch beim Scrollen sichtbar.' + #10 +
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
     '@Verzeichnis-History' + #10 +
-    'Linksklick|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
-    'Rechtsklick|Ein Verzeichnis aus der History direkt in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten, auch bei geöffnetem Archiv.' + #10 +
-    'Nicht erreichbare Einträge werden beim Anwählen automatisch aus der History entfernt und die Änderung wird sofort gespeichert.' + #10 +
+    'Pfeil neben Favoriten|Eigene History-Liste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
+    'Linksklick oder Eingabetaste|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
+    'Rechtsklick|Kontextmenü öffnen, die History-Liste bleibt sichtbar. In neuer Registerkarte links öffnen oder In neuer Registerkarte rechts öffnen wählen. Die bisherigen Registerkarten bleiben erhalten, auch bei geöffnetem Archiv. Eintrag entfernen löscht nur den ausgewählten History-Eintrag, nicht das Verzeichnis.' + #10 +
+    'Mauszeiger oder Cursortasten|Einträge blau hervorheben und mit Bild hoch/runter, Pos1 oder Ende durch die History blättern. Das kompakte Menü mit Ordnersymbolen passt sich den Pfaden und der verfügbaren Breite und Höhe des jeweiligen Dateifensters an. Ohne sichtbare Scrollbalken kann mit dem Mausrad oder den Pfeiltasten geblättert werden; bei abgeschnittenen Pfaden zeigt ein Tooltip den vollständigen Verzeichnispfad.' + #10 +
+    'Esc oder Klick außerhalb|Die History-Liste schließen, ohne das aktuelle Verzeichnis zu wechseln.' + #10 +
+    'Nicht erreichbare Einträge werden beim Öffnungsversuch automatisch aus ihrer History entfernt.' + #10 +
+    'Pro Dateifenster werden maximal 200 Verzeichnisse in der History gespeichert. Zuletzt verwendete Verzeichnisse stehen oben. Beim Beenden von FreePDF64 werden beide History-Listen automatisch in FreePDF64.ini gespeichert.' + #10 +
     '@Dateiattribute' + #10 +
     'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
     'Ansicht – Systemdateien anzeigen|Systemdateien in beiden Dateilisten lokaler Laufwerke unabhängig von der Explorer-Einstellung anzeigen. Versteckte Systemdateien erfordern zusätzlich Versteckte Dateien anzeigen. Die Einstellung wird über Alle Einstellungen speichern gesichert. Für Baumansichten gelten weiterhin die Einschränkungen der Windows-Shell.' + #10 +

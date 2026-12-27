@@ -1223,26 +1223,24 @@
           ExplicitTop = 0
           ExplicitHeight = 18
         end
-        object ComboBoxR: TComboBox
+        object HistoryBtnR: TSpeedButton
           Left = 269
           Top = 1
           Width = 24
-          Height = 23
-          Hint = 'Verzeichnis-History (Rechtsklick auf Eintrag: neuer Tab)'
+          Height = 16
+          Hint = 'Verzeichnis-History'
           Align = alRight
-          AutoDropDown = True
-          AutoDropDownWidth = True
-          Style = csDropDownList
-          Color = clBtnFace
-          Ctl3D = False
-          DropDownCount = 25
-          ParentCtl3D = False
+          Caption = #9660
+          Flat = True
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clBtnText
+          Font.Height = -13
+          Font.Name = 'Segoe UI Symbol'
+          Font.Style = []
+          ParentFont = False
           ParentShowHint = False
           ShowHint = True
-          TabOrder = 0
-          TabStop = False
-          OnCloseUp = ComboBoxRCloseUp
-          OnDropDown = ComboBoxRDropDown
+          OnClick = HistoryButtonClick
         end
         object Ziellabel: TPanel
           Left = 21
@@ -1572,27 +1570,24 @@
         ExplicitTop = 0
         ExplicitHeight = 18
       end
-      object ComboBoxL: TComboBox
+      object HistoryBtnL: TSpeedButton
         Left = 257
         Top = 1
         Width = 24
-        Height = 23
-        Hint = 'Verzeichnis-History (Rechtsklick auf Eintrag: neuer Tab)'
+        Height = 16
+        Hint = 'Verzeichnis-History'
         Align = alRight
-        AutoDropDown = True
-        AutoDropDownWidth = True
-        Style = csDropDownList
-        Color = clBtnFace
-        Ctl3D = False
-        DropDownCount = 25
-        ParentCtl3D = False
+        Caption = #9660
+        Flat = True
+        Font.Charset = DEFAULT_CHARSET
+        Font.Color = clBtnText
+        Font.Height = -13
+        Font.Name = 'Segoe UI Symbol'
+        Font.Style = []
+        ParentFont = False
         ParentShowHint = False
         ShowHint = True
-        TabOrder = 0
-        TabStop = False
-        OnCloseUp = ComboBoxLCloseUp
-        OnDropDown = ComboBoxLDropDown
-        ExplicitLeft = 255
+        OnClick = HistoryButtonClick
       end
       object Quelllabel: TPanel
         Left = 21

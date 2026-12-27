@@ -102,6 +102,7 @@ const
   OneMB = OneKB * OneKB;
   OneGB = OneKB * OneMB;
   OneTB = Int64(OneKB) * OneGB;
+  MAX_DIRECTORY_HISTORY = 200;
 
   FOLDERID_UserProfiles: TGUID = '{0762D272-C50A-4BB0-A382-697DCD729B80}';
   FOLDERID_ProgramFiles: TGUID = '{905E63B6-CDF3-4F11-8E03-FFB7CFB0FCB3}';
@@ -394,11 +395,11 @@ type
     StatusBar_Left: TStatusBar;
     Panel1: TPanel;
     QuellBtn: TSpeedButton;
-    ComboBoxL: TComboBox;
+    HistoryBtnL: TSpeedButton;
     Quelllabel: TPanel;
     FavLinks: TSpeedButton;
     Panel4: TPanel;
-    ComboBoxR: TComboBox;
+    HistoryBtnR: TSpeedButton;
     FavRechts: TSpeedButton;
     ZielBtn: TSpeedButton;
     Ziellabel: TPanel;
@@ -523,14 +524,13 @@ type
       Shift: TShiftState);
     procedure AngleichenTBClick(Sender: TObject);
     procedure TauschenTBClick(Sender: TObject);
-    procedure ComboBoxLDropDown(Sender: TObject);
-    procedure ComboBoxRDropDown(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure LMDShellList1Enter(Sender: TObject);
     procedure LMDShellList2Enter(Sender: TObject);
     procedure FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure Logdateilschen1Click(Sender: TObject);
     procedure History1Click(Sender: TObject);
+    procedure HistoryButtonClick(Sender: TObject);
     procedure Positionspeichern1Click(Sender: TObject);
     procedure Exit1Click(Sender: TObject);
     procedure FormatverzClick(Sender: TObject);
@@ -599,8 +599,6 @@ type
     procedure MonitorBtnMouseEnter(Sender: TObject);
     procedure TrayIcon1MouseDown(Sender: TObject; Button: TMouseButton;
       Shift: TShiftState; X, Y: Integer);
-    procedure ComboBoxLCloseUp(Sender: TObject);
-    procedure ComboBoxRCloseUp(Sender: TObject);
     procedure Image1Click(Sender: TObject);
     procedure Image1ContextPopup(Sender: TObject; MousePos: TPoint;
       var Handled: Boolean);
@@ -711,10 +709,16 @@ type
       FFavoritePopup, FFavoriteFooter, FFavoriteSeparator: array[1..2] of TPanel;
       FFavoriteBottomLine: array[1..2] of TPanel;
       FFavoriteAdd: array[1..2] of TSpeedButton;
-      FHistoryOldWndProc: array[1..2] of TWndMethod;
-      FHistoryAccepted, FHistoryOpeningTab: array[1..2] of Boolean;
-      FHistoryRightClickSide, FHistoryRightClickIndex: Integer;
+      FHistoryEntries: array[1..2] of TStringList;
+      FHistoryLists: array[1..2] of TListBox;
+      FHistoryMenuActive, FHistoryReady: Boolean;
+      FHistoryPressedSide: Integer;
+      FHistoryPressedButton: UINT;
+      FHistoryPressedEntry: string;
       FHistoryRejected: array[1..2] of string;
+      FHistoryLastPath: array[1..2] of string;
+      FHistoryHintEntry: array[1..2] of string;
+      FHistoryWheelDelta: Integer;
       FFavoriteAcceptedEnter, FFavoriteRenameKey: Boolean;
       FFavoriteCtrlClickSide, FFavoriteCtrlClickIndex: Integer;
       FDriveBars: array[1..2] of TScrollBox;
@@ -978,6 +982,7 @@ type
       procedure PaintRestoredMainWindow(Cloaked: Boolean);
       procedure EndMainRestore(Wnd: HWND; Cloaked: Boolean);
       procedure WMSize(var Message: TWMSize); message WM_SIZE;
+      procedure WMMove(var Message: TWMMove); message WM_MOVE;
       procedure MemoSearchClear(ReturnFocus: Boolean);
       procedure MemoSearchChanged(Sender: TObject);
       procedure MemoSearchMemoWndProc(var Msg: TMessage);
@@ -1246,20 +1251,23 @@ type
       procedure AllesSpeichern;
       procedure SaveCounter;
       procedure FavClose;
-      procedure HistoryWindowProc(Side: Integer; var Msg: TMessage);
-      function HistoryItemAtPoint(Side: Integer; const P: TPoint;
-        out Index: Integer): Boolean;
-      function HandleHistoryRightClick(const Msg: TMsg): Boolean;
-      procedure OpenHistoryInNewTab(Side, Index: Integer);
+      procedure InitDirectoryHistory;
+      procedure LoadDirectoryHistory;
+      procedure SaveDirectoryHistory;
+      procedure RecordDirectoryHistory(Side: Integer; const Entry: string);
+      procedure RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean = False);
+      procedure ShowHistoryPopup(Side: Integer);
+      procedure HideHistoryPopup(Side: Integer);
+      procedure ClearHistoryHint(Side: Integer);
+      function HistoryPopupVisible(Side: Integer): Boolean;
+      procedure FocusHistoryPane(Side: Integer);
+      procedure ShowHistoryContextMenu(Side: Integer; const Entry: string;
+        const P: TPoint);
+      function HandleHistoryMessage(const Msg: TMsg; var Handled: Boolean): Boolean;
+      procedure OpenHistoryCurrentTab(Side: Integer; const Entry: string);
       function OpenDirectoryInNewTab(Side: Integer; const Path: string;
         StrictHistory: Boolean = False): Boolean;
-      procedure RemoveHistoryEntry(Side: Integer; const Entry: string);
-      procedure SaveDirectoryHistory;
       procedure RenameFavorite(Side: Integer);
-      procedure HistoryLeftWindowProc(var Msg: TMessage);
-      procedure HistoryRightWindowProc(var Msg: TMessage);
-      procedure HistoryCloseUp(Side: Integer);
-      procedure HistoryDropDown(Side: Integer);
       procedure InitFavoritePopups;
       function FavoritePopupVisible(Side: Integer): Boolean;
       procedure HideFavoritePopup(Side: Integer);
@@ -1584,6 +1592,18 @@ type
     function TabDisplayRight: Integer;
     function PartialTabAt(X, Y: Integer): Integer;
     property OnLayoutChanged: TNotifyEvent read FOnLayoutChanged write FOnLayoutChanged;
+  end;
+
+  // Eigenes FreePDF64-Menue: native ListBox-Navigation ohne sichtbare Scrollleisten.
+  THistoryMenuListBox = class(TListBox)
+  private
+    FUpdatingScrollBars: Boolean;
+  protected
+    procedure CreateParams(var Params: TCreateParams); override;
+    procedure WndProc(var Message: TMessage); override;
+    procedure DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState); override;
+  public
+    procedure SuppressScrollBars;
   end;
 
   TShellListDragAccess = class(TLMDShellList);
@@ -3539,22 +3559,69 @@ begin
   IniDat.Free;
 end;
 
+procedure TFreePDF64_Form.LoadDirectoryHistory;
+var
+  Ini: TIniFile;
+  Side, I: Integer;
+  Prefix, Entry: string;
+begin
+  FHistoryReady := False;
+  try
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      for Side := 1 to 2 do
+      begin
+        if Side = 1 then Prefix := 'History Left' else Prefix := 'History Right';
+        for I := 0 to 253 do
+        begin
+          Entry := Ini.ReadString('History', Prefix + IntToStr(I), '');
+          if Entry = '' then Break;
+          if not IsZipTempPath(Entry) and (FHistoryEntries[Side].IndexOf(Entry) < 0) then
+            FHistoryEntries[Side].Add(Entry);
+          if FHistoryEntries[Side].Count >= MAX_DIRECTORY_HISTORY then Break;
+        end;
+      end;
+      FHistoryReady := True;
+    finally
+      Ini.Free;
+    end;
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 History load: ' + E.Message));
+  end;
+end;
+
 procedure TFreePDF64_Form.SaveDirectoryHistory;
 var
-  IniDat: TIniFile;
-  I: Integer;
+  Ini: TIniFile;
+  Keys: TStringList;
+  Side, I, N, OldIndex: Integer;
+  Prefix, Key: string;
 begin
-  if FindCmdLineSwitch('viewer-independent', ['-'], True) or
+  // Bei einem Ladefehler keine intakte alte History ueberschreiben.
+  if not FHistoryReady or FindCmdLineSwitch('viewer-independent', ['-'], True) or
      FindCmdLineSwitch('viewer-empty', ['-'], True) then Exit;
-  IniDat := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+  Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
   try
-    IniDat.EraseSection('History');
-    for I := 0 to ComboBoxL.Items.Count - 1 do
-      IniDat.WriteString('History', 'History Left' + IntToStr(I), ComboBoxL.Items[I]);
-    for I := 0 to ComboBoxR.Items.Count - 1 do
-      IniDat.WriteString('History', 'History Right' + IntToStr(I), ComboBoxR.Items[I]);
+    Keys := TStringList.Create;
+    try
+      Ini.ReadSection('History', Keys);
+      for Side := 1 to 2 do
+      begin
+        if Side = 1 then Prefix := 'History Left' else Prefix := 'History Right';
+        N := Min(FHistoryEntries[Side].Count, MAX_DIRECTORY_HISTORY);
+        for I := 0 to N - 1 do
+          Ini.WriteString('History', Prefix + IntToStr(I), FHistoryEntries[Side][I]);
+        // Erst nach dem Schreiben nur noch veraltete History-Schluessel entfernen.
+        for Key in Keys do
+          if StartsText(Prefix, Key) and
+             TryStrToInt(Copy(Key, Length(Prefix) + 1, MaxInt), OldIndex) and
+             (OldIndex >= N) then Ini.DeleteKey('History', Key);
+      end;
+    finally
+      Keys.Free;
+    end;
   finally
-    IniDat.Free;
+    Ini.Free;
   end;
 end;
 
@@ -3566,10 +3633,8 @@ begin
   CancelBackspace;
   FreeAndNil(FBackspaceRetryTimer);
   FreeAndNil(FStartupParentTimer);
-  if Assigned(FHistoryOldWndProc[1]) then
-    ComboBoxL.WindowProc := FHistoryOldWndProc[1];
-  if Assigned(FHistoryOldWndProc[2]) then
-    ComboBoxR.WindowProc := FHistoryOldWndProc[2];
+  HideHistoryPopup(1);
+  HideHistoryPopup(2);
   if HandleAllocated then RemoveProp(Handle, PChar(SearchMainMarker));
   UnregisterMainHotkey;
   ReleaseStartBox;
@@ -3660,13 +3725,18 @@ begin
      FindCmdLineSwitch('viewer-empty', ['-'], True) then
   begin
     Screen.OnActiveControlChange := nil;
+    for I := 1 to 2 do FreeAndNil(FHistoryEntries[I]);
     Exit;
   end;
   try
-    Favoritenspeichern1Click(Self);
-    SaveDirectoryHistory;
-  except
-    ShowMessage('Fehler festgestellt!');
+    try
+      SaveDirectoryHistory;
+      Favoritenspeichern1Click(Self);
+    except
+      ShowMessage('Fehler festgestellt!');
+    end;
+  finally
+    for I := 1 to 2 do FreeAndNil(FHistoryEntries[I]);
   end;
   Screen.OnActiveControlChange := NIL;
 end;
@@ -4988,6 +5058,11 @@ procedure TFreePDF64_Form.FavClose;
 begin
   HideFavoritePopup(1);
   HideFavoritePopup(2);
+  if not FHistoryMenuActive then
+  begin
+    HideHistoryPopup(1);
+    HideHistoryPopup(2);
+  end;
 end;
 
 // Mausklicks im Hauptfenster ausserhalb des gesamten Favoriten-Popups
@@ -10146,6 +10221,203 @@ begin
   RefreshBt.Click;
 end;
 
+procedure THistoryMenuListBox.CreateParams(var Params: TCreateParams);
+begin
+  inherited;
+  Params.Style := Params.Style and not (WS_VSCROLL or WS_HSCROLL or LBS_DISABLENOSCROLL);
+end;
+
+procedure THistoryMenuListBox.SuppressScrollBars;
+begin
+  if FUpdatingScrollBars or not HandleAllocated or (csDestroying in ComponentState) then Exit;
+  FUpdatingScrollBars := True;
+  try
+    // Windows kann nach Groessenaenderungen die Balken erneut einblenden.
+    if (GetWindowLong(Handle, GWL_STYLE) and (WS_VSCROLL or WS_HSCROLL)) <> 0 then
+      ShowScrollBar(Handle, SB_BOTH, False);
+  finally
+    FUpdatingScrollBars := False;
+  end;
+end;
+
+procedure THistoryMenuListBox.WndProc(var Message: TMessage);
+begin
+  inherited;
+  case Message.Msg of
+    WM_SIZE, WM_WINDOWPOSCHANGED, WM_SHOWWINDOW, WM_STYLECHANGED,
+    LB_ADDSTRING, LB_INSERTSTRING,
+    LB_DELETESTRING, LB_RESETCONTENT, LB_SETTOPINDEX, LB_SETCURSEL,
+    LB_SETITEMHEIGHT, LB_SETHORIZONTALEXTENT, WM_VSCROLL:
+      SuppressScrollBars;
+  end;
+end;
+
+procedure THistoryMenuListBox.DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState);
+var
+  PPI, IconSize, X, Y, TabW, Inset, Stroke, OldBk: Integer;
+  TextRect: TRect;
+  SelectedRow: Boolean;
+  S: string;
+begin
+  PPI := CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  SelectedRow := odSelected in State;
+  Canvas.Font.Assign(Font);
+  Canvas.Brush.Style := bsSolid;
+  if SelectedRow then
+  begin
+    Canvas.Brush.Color := clHighlight;
+    Canvas.Font.Color := clHighlightText;
+  end
+  else
+  begin
+    Canvas.Brush.Color := clBtnFace;
+    Canvas.Font.Color := clBtnText;
+  end;
+  Canvas.FillRect(Rect);
+  if (Index < 0) or (Index >= Items.Count) then Exit;
+
+  // Eigenes dezentes Ordnersymbol; keine Shell-Abfrage fuer Netzpfade
+  // und keine aus einem anderen Dateimanager uebernommenen Grafiken.
+  IconSize := Max(8, MulDiv(16, PPI, 96));
+  Inset := Max(2, MulDiv(6, PPI, 96));
+  Stroke := Max(1, MulDiv(1, PPI, 96));
+  X := Rect.Left + Inset;
+  Y := Rect.Top + Max(0, (Rect.Bottom - Rect.Top - IconSize) div 2);
+  TabW := Max(3, IconSize div 2);
+  Canvas.Pen.Width := Stroke;
+  if SelectedRow then
+  begin
+    Canvas.Pen.Color := clHighlightText;
+    Canvas.Brush.Color := clHighlight;
+  end
+  else
+  begin
+    Canvas.Pen.Color := clGrayText;
+    Canvas.Brush.Color := RGB(240, 218, 154);
+  end;
+  Canvas.Polygon([Point(X, Y + IconSize div 5),
+    Point(X + TabW, Y + IconSize div 5),
+    Point(X + TabW + Stroke, Y + IconSize div 3),
+    Point(X + IconSize - Stroke, Y + IconSize div 3),
+    Point(X + IconSize - Stroke, Y + IconSize - Stroke),
+    Point(X, Y + IconSize - Stroke)]);
+  Canvas.Pen.Width := 1;
+  TextRect := Rect;
+  Inc(TextRect.Left, IconSize + Inset * 2);
+  TextRect.Right := Max(TextRect.Left, TextRect.Right - Inset);
+  S := Items[Index];
+  OldBk := SetBkMode(Canvas.Handle, TRANSPARENT);
+  try
+    Winapi.Windows.DrawText(Canvas.Handle, PChar(S), Length(S), TextRect,
+      DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
+  finally
+    SetBkMode(Canvas.Handle, OldBk);
+  end;
+end;
+
+// Die Datenliste ist die einzige Quelle fuer Speicherung und Navigation.
+// Die sichtbare ListBox ist nur eine Kopie; Rechtsklick und Popup-Lebensdauer
+// koennen die History-Daten nicht loeschen.
+procedure TFreePDF64_Form.InitDirectoryHistory;
+var
+  Side: Integer;
+  Box: TListBox;
+begin
+  for Side := 1 to 2 do
+  begin
+    FHistoryEntries[Side] := TStringList.Create;
+    FHistoryEntries[Side].CaseSensitive := False;
+    Box := THistoryMenuListBox.Create(Self);
+    FHistoryLists[Side] := Box;
+    Box.Visible := False;
+    Box.Parent := Self;
+    Box.Align := alNone;
+    Box.Anchors := [akLeft, akTop];
+    Box.BorderStyle := bsSingle;
+    Box.Style := lbOwnerDrawFixed;
+    Box.IntegralHeight := False;
+    Box.Sorted := False;
+    Box.TabStop := False;
+    Box.ParentShowHint := False;
+    Box.ShowHint := True;
+    Box.ParentFont := False;
+    Box.Color := clBtnFace;
+    Box.Font.Color := clBtnText;
+  end;
+  LoadDirectoryHistory;
+end;
+
+function TFreePDF64_Form.HistoryPopupVisible(Side: Integer): Boolean;
+begin
+  Result := Assigned(FHistoryLists[Side]) and FHistoryLists[Side].Visible;
+end;
+
+procedure TFreePDF64_Form.ClearHistoryHint(Side: Integer);
+begin
+  FHistoryHintEntry[Side] := '';
+  if Assigned(FHistoryLists[Side]) and (FHistoryLists[Side].Hint <> '') then
+  begin
+    Application.CancelHint;
+    FHistoryLists[Side].Hint := '';
+  end;
+end;
+
+procedure TFreePDF64_Form.HideHistoryPopup(Side: Integer);
+begin
+  if HistoryPopupVisible(Side) then
+  begin
+    ClearHistoryHint(Side);
+    FHistoryWheelDelta := 0;
+    FHistoryLists[Side].Visible := False;
+  end;
+  if FHistoryPressedSide = Side then
+  begin
+    FHistoryPressedSide := 0;
+    FHistoryPressedButton := 0;
+    FHistoryPressedEntry := '';
+  end;
+end;
+
+procedure TFreePDF64_Form.FocusHistoryPane(Side: Integer);
+var L: TWinControl;
+begin
+  if not FormLoaded or (csDestroying in ComponentState) then Exit;
+  if Assigned(FZipViews[Side]) then L := FZipViews[Side].ListView
+  else if Side = 1 then L := LMDShellList1 else L := LMDShellList2;
+  if L.CanFocus and not L.Focused then L.SetFocus;
+end;
+
+procedure TFreePDF64_Form.RecordDirectoryHistory(Side: Integer; const Entry: string);
+var
+  Items: TStringList;
+  I: Integer;
+begin
+  Items := FHistoryEntries[Side];
+  if not Assigned(Items) or (Entry = '') or IsZipTempPath(Entry) then Exit;
+  FHistoryLastPath[Side] := Entry;
+  if SameText(Entry, FHistoryRejected[Side]) then Exit;
+  FHistoryRejected[Side] := '';
+  // Bestehende Ordner in der History nach oben holen (zuletzt genutzt zuerst).
+  I := Items.IndexOf(Entry);
+  if I = 0 then Exit;
+  if I > 0 then Items.Delete(I);
+  Items.Insert(0, Entry);
+  while Items.Count > MAX_DIRECTORY_HISTORY do Items.Delete(Items.Count - 1);
+end;
+
+procedure TFreePDF64_Form.RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean);
+var I: Integer;
+begin
+  I := FHistoryEntries[Side].IndexOf(Entry);
+  if I < 0 then Exit;
+  // Manuell entfernte aktuelle Ordner nicht beim erneuten Aufklappen einfuegen.
+  if not Manual or SameText(Entry, FHistoryLastPath[Side]) then
+    FHistoryRejected[Side] := Entry;
+  FHistoryEntries[Side].Delete(I);
+  // Die History wird beim normalen Beenden automatisch gespeichert.
+end;
+
 // Nur das angewaehlte Ziel pruefen, niemals alle History-Netzpfade
 // beim Oeffnen der Liste. Verzeichnisse muessen auch auflistbar sein.
 function HistoryPathAvailable(const Path: string): Boolean;
@@ -10167,274 +10439,556 @@ begin
   Result := True;
 end;
 
-procedure TFreePDF64_Form.RemoveHistoryEntry(Side: Integer; const Entry: string);
+procedure TFreePDF64_Form.ShowHistoryPopup(Side: Integer);
 var
-  Box: TComboBox;
-  I: Integer;
+  Box: TListBox;
+  FileList: TWinControl;
+  Btn: TSpeedButton;
+  Folder: TLMDShellFolder;
+  Entry: string;
+  Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
+  Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
+  PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
+    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH: Integer;
+  OpenAbove: Boolean;
+  DC: HDC;
+  ListFont, OldFont: HGDIOBJ;
+  Extent: TSize;
 begin
-  if Side = 1 then Box := ComboBoxL else Box := ComboBoxR;
-  I := Box.Items.IndexOf(Entry);
-  if I < 0 then Exit;
-  FHistoryRejected[Side] := Entry;
-  Box.Items.Delete(I);
-  // Die Bereinigung sofort sichern, ohne die restlichen Programmeinstellungen
-  // zu speichern. Bei einem INI-Fehler bleibt der Eintrag wenigstens entfernt.
-  try
-    SaveDirectoryHistory;
-  except
-    on E: Exception do OutputDebugString(PChar('FreePDF64 History: ' + E.Message));
-  end;
-end;
-
-// Genaue Zeile des nativen ComboBox-Dropdowns anhand der Bildschirmposition.
-function TFreePDF64_Form.HistoryItemAtPoint(Side: Integer;
-  const P: TPoint; out Index: Integer): Boolean;
-var
-  Box: TComboBox;
-  Info: TComboBoxInfo;
-  Pt: TPoint;
-  R: TRect;
-  Hit: LRESULT;
-begin
-  Result := False;
-  Index := -1;
-  if Side = 1 then Box := ComboBoxL else Box := ComboBoxR;
-  if not Box.HandleAllocated or not Box.DroppedDown then Exit;
-  Info := Default(TComboBoxInfo);
-  Info.cbSize := SizeOf(Info);
-  if not GetComboBoxInfo(Box.Handle, Info) or (Info.hwndList = 0) or
-     not IsWindowVisible(Info.hwndList) then Exit;
-  Pt := P;
-  if not Winapi.Windows.ScreenToClient(Info.hwndList, Pt) then Exit;
-  if not Winapi.Windows.GetClientRect(Info.hwndList, R) or not Winapi.Windows.PtInRect(R, Pt) then Exit;
-  Result := True;
-  Hit := SendMessage(Info.hwndList, LB_ITEMFROMPOINT, 0,
-    MakeLParam(Word(Pt.X), Word(Pt.Y)));
-  if HiWord(Hit) <> 0 then Exit;
-  if LoWord(Hit) >= Box.Items.Count then Exit;
-  if (SendMessage(Info.hwndList, LB_GETITEMRECT, LoWord(Hit),
-      LPARAM(@R)) = LB_ERR) or not Winapi.Windows.PtInRect(R, Pt) then Exit;
-  Index := LoWord(Hit);
-end;
-
-function TFreePDF64_Form.HandleHistoryRightClick(const Msg: TMsg): Boolean;
-var Side, Index: Integer;
-begin
-  Result := False;
-  if (Msg.message = WM_RBUTTONDOWN) or (Msg.message = WM_RBUTTONDBLCLK) then
+  if not FormLoaded or TransferUIActive or FFolderTabBusy or FHistoryMenuActive then Exit;
+  if HistoryPopupVisible(Side) then
   begin
-    FHistoryRightClickSide := 0;
-    if not FormLoaded or FFolderTabBusy or (Application.ModalLevel > 0) then Exit;
-    for Side := 1 to 2 do
-      if HistoryItemAtPoint(Side, Msg.pt, Index) then
-      begin
-        FHistoryRightClickSide := Side;
-        FHistoryRightClickIndex := Index;
-        Exit(True);
-      end;
+    HideHistoryPopup(Side);
+    FocusHistoryPane(Side);
+    Exit;
+  end;
+  FavClose;
+  HideHistoryPopup(3 - Side);
+  Box := FHistoryLists[Side];
+  if Side = 1 then
+  begin
+    Btn := HistoryBtnL;
+    Folder := LMDShellFolder1;
+    FileList := LMDShellList1;
+    Box.Font.Assign(FavLbL.Font);
   end
-  else if (Msg.message = WM_RBUTTONUP) and
-          (FHistoryRightClickSide in [1, 2]) then
+  else
   begin
-    Side := FHistoryRightClickSide;
-    FHistoryRightClickSide := 0;
-    Result := True;
-    if FormLoaded and not FFolderTabBusy and (Application.ModalLevel = 0) and
-       HistoryItemAtPoint(Side, Msg.pt, Index) and (Index >= 0) and
-       (Index = FHistoryRightClickIndex) then
-      OpenHistoryInNewTab(Side, Index);
+    Btn := HistoryBtnR;
+    Folder := LMDShellFolder2;
+    FileList := LMDShellList2;
+    Box.Font.Assign(FavLbR.Font);
   end;
+  if not Btn.Visible or not Btn.Enabled then Exit;
+  // Im Archivmodus die tatsaechliche ZIP-Dateiliste als Begrenzung verwenden.
+  if Assigned(FZipViews[Side]) then FileList := FZipViews[Side].ListView;
+  if not Assigned(FileList) or not Assigned(FileList.Parent) or
+     (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
+  Entry := '';
+  if Assigned(FZipViews[Side]) then
+    Entry := ExtractFileDir(FZipViews[Side].ArchivePath)
+  else if Assigned(Folder.ActiveFolder) then
+  begin
+    if IsNetworkShellFolder(Folder) or StartsWithColons(Folder.ActiveFolder.PathName) then
+      Entry := Folder.ActiveFolder.DisplayName
+    else Entry := Folder.ActiveFolder.PathName;
+  end;
+  if Entry <> '' then
+  begin
+    FHistoryLastPath[Side] := Entry;
+    if FHistoryEntries[Side].IndexOf(Entry) < 0 then
+      RecordDirectoryHistory(Side, Entry);
+  end;
+
+  Box.Items.Assign(FHistoryEntries[Side]);
+  PPI := CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  Box.Canvas.Font.Assign(Box.Font);
+  // Einheitliche Menuezeilen, auf die aktuelle Schrift und DPI abgestimmt.
+  RowH := Max(MulDiv(21, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
+  Box.ItemHeight := RowH;
+  RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
+  THistoryMenuListBox(Box).SuppressScrollBars;
+  // Schnittmenge aus dem jeweiligen Dateifenster, dem FreePDF64-Clientbereich
+  // und dem sichtbaren Monitor-Arbeitsbereich. Die History bleibt innerhalb
+  // der linken bzw. rechten Dateiliste, auch bei asymmetrischem Splitter,
+  // geoeffnetem Memo, Baumansicht oder ZIP-Modus.
+  AnchorScreen := Btn.ClientToScreen(Point(0, Btn.Height));
+  Pt := ScreenToClient(AnchorScreen);
+  AnchorTop := ScreenToClient(Btn.ClientToScreen(Point(0, 0)));
+  Work := Screen.MonitorFromPoint(
+    Btn.ClientToScreen(Point(Btn.Width div 2, Btn.Height div 2))).WorkareaRect;
+  WorkTopLeft := ScreenToClient(Point(Work.Left, Work.Top));
+  WorkBottomRight := ScreenToClient(Point(Work.Right, Work.Bottom));
+  WorkClient := Rect(WorkTopLeft.X, WorkTopLeft.Y, WorkBottomRight.X, WorkBottomRight.Y);
+  if not Winapi.Windows.IntersectRect(WindowAvailable, ClientRect, WorkClient) then Exit;
+  PaneTopLeft := ScreenToClient(FileList.Parent.ClientToScreen(
+    Point(FileList.Left, FileList.Top)));
+  PaneRect := Rect(PaneTopLeft.X, PaneTopLeft.Y,
+    PaneTopLeft.X + FileList.Width, PaneTopLeft.Y + FileList.Height);
+  if not Winapi.Windows.IntersectRect(Available, WindowAvailable, PaneRect) then Exit;
+
+  Border := Max(Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI)),
+    Max(Box.Width - Box.ClientWidth, Box.Height - Box.ClientHeight));
+  BelowY := Max(Available.Top, Min(Pt.Y, Available.Bottom));
+  AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
+  BelowH := Available.Bottom - BelowY;
+  AboveH := AboveY - Available.Top;
+  DesiredH := Max(1, Box.Items.Count) * RowH + Border;
+  // Erst unterhalb oeffnen; bei Platzmangel nach oben ausweichen, wenn
+  // dadurch mehr vollstaendige Zeilen in den sichtbaren Bereich passen.
+  OpenAbove := (DesiredH > BelowH) and (AboveH > BelowH);
+  if OpenAbove then MaxH := AboveH else MaxH := BelowH;
+  if MaxH < RowH + Border then Exit;
+  Rows := Min(Max(1, Box.Items.Count), (MaxH - Border) div RowH);
+  // Mit dem tatsaechlichen Windows-ListBox-Font in physischen Pixeln messen.
+  // Die VCL-Canvas eines noch unsichtbaren Controls kann einen anderen Font
+  // verwenden; das fuehrte insbesondere bei DPI-Skalierung zu abgeschnittenen Pfaden.
+  TextW := 0;
+  // Kein festes Zeichenlimit mehr. Die tatsaechliche freie Breite
+  // des Dateifensters bestimmt die maximal darstellbare Textbreite.
+  MaxTextW := Max(0, Available.Right - Available.Left - Border - MulDiv(34, PPI, 96));
+  DC := GetDC(Box.Handle);
+  OldFont := 0;
+  try
+    if DC <> 0 then
+    begin
+      ListFont := HGDIOBJ(SendMessage(Box.Handle, WM_GETFONT, 0, 0));
+      if ListFont = 0 then ListFont := Box.Font.Handle;
+      OldFont := SelectObject(DC, ListFont);
+    end;
+    for I := 0 to Box.Items.Count - 1 do
+    begin
+      Entry := Box.Items[I];
+      if (DC <> 0) and GetTextExtentPoint32(DC, PChar(Entry), Length(Entry), Extent) then
+        MeasuredW := Extent.cx
+      else
+        MeasuredW := Box.Canvas.TextWidth(Entry);
+      TextW := Max(TextW, MeasuredW);
+      if TextW >= MaxTextW then
+      begin
+        TextW := MaxTextW;
+        Break; // weitere Eintraege koennen die Menuebreite nicht mehr aendern
+      end;
+    end;
+  finally
+    if DC <> 0 then
+    begin
+      if OldFont <> 0 then SelectObject(DC, OldFont);
+      ReleaseDC(Box.Handle, DC);
+    end;
+  end;
+  // Breitenlimit nur fuer die Anzeige; bei Bedarf Ellipse und voller Tooltip.
+  // Ordnersymbol, Abstand und Rand kommen zusaetzlich zur Textbreite hinzu.
+  TextW := Min(TextW, MaxTextW);
+  Inc(TextW, MulDiv(34, PPI, 96));
+  DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border);
+  W := Min(DesiredW, Available.Right - Available.Left);
+  if W <= Border then Exit;
+  H := Min(Rows * RowH + Border, MaxH);
+  X := Max(Available.Left, Min(Pt.X, Available.Right - W));
+  if OpenAbove then Y := AboveY - H else Y := BelowY;
+  Y := Max(Available.Top, Min(Y, Available.Bottom - H));
+  Box.SetBounds(X, Y, W, H);
+  Box.ScrollWidth := 0;
+  Box.BringToFront;
+  Box.Visible := True;
+  THistoryMenuListBox(Box).SuppressScrollBars;
+  FHistoryWheelDelta := 0;
+  if Box.Items.Count > 0 then
+  begin
+    Box.ItemIndex := 0;
+    Box.TopIndex := 0;
+  end;
+  if Box.CanFocus then Box.SetFocus;
 end;
 
-procedure TFreePDF64_Form.OpenHistoryInNewTab(Side, Index: Integer);
-var Box: TComboBox; Entry, Path: string; L: TWinControl;
+procedure TFreePDF64_Form.HistoryButtonClick(Sender: TObject);
 begin
-  if not (Side in [1, 2]) then Exit;
-  if FFolderTabBusy or TransferUIActive or not Assigned(FFolderTabs[Side]) then Exit;
-  if Side = 1 then Box := ComboBoxL else Box := ComboBoxR;
-  if (Index < 0) or (Index >= Box.Items.Count) then Exit;
-  Entry := Box.Items[Index];
+  if Sender = HistoryBtnL then ShowHistoryPopup(1)
+  else if Sender = HistoryBtnR then ShowHistoryPopup(2);
+end;
+
+procedure TFreePDF64_Form.ShowHistoryContextMenu(Side: Integer; const Entry: string;
+  const P: TPoint);
+var
+  Popup: HMENU;
+  Cmd, Flags: UINT;
+  Path: string;
+  CursorPt: TPoint;
+  R: TRect;
+  Box: TListBox;
+  Index, OldTop: Integer;
+begin
+  if not HistoryPopupVisible(Side) or FHistoryMenuActive or
+     TransferUIActive or FFolderTabBusy then Exit;
+  ClearHistoryHint(Side);
+  FHistoryMenuActive := True;
+  Cmd := 0;
+  try
+    // Die richtige ListBox bleibt waehrend des Kontextmenues sichtbar.
+    // Es wird keine Kopie eines Fensterbildes erzeugt.
+    Popup := Winapi.Windows.CreatePopupMenu;
+    if Popup = 0 then Exit;
+    try
+      Flags := MF_STRING;
+      if not Assigned(FFolderTabs[1]) then Flags := Flags or MF_GRAYED;
+      if not Winapi.Windows.AppendMenu(Popup, Flags, 1,
+        PChar('In neuer Registerkarte links öffnen')) then Exit;
+      Flags := MF_STRING;
+      if not Assigned(FFolderTabs[2]) then Flags := Flags or MF_GRAYED;
+      if not Winapi.Windows.AppendMenu(Popup, Flags, 2,
+        PChar('In neuer Registerkarte rechts öffnen')) then Exit;
+      if not Winapi.Windows.AppendMenu(Popup, MF_SEPARATOR, 0, nil) then Exit;
+      if not Winapi.Windows.AppendMenu(Popup, MF_STRING, 3,
+        PChar('Eintrag entfernen')) then Exit;
+      Cmd := UINT(Winapi.Windows.TrackPopupMenu(Popup,
+        TPM_RETURNCMD or TPM_NONOTIFY or TPM_RIGHTBUTTON,
+        P.X, P.Y, 0, Handle, nil));
+    finally
+      Winapi.Windows.DestroyMenu(Popup);
+    end;
+  finally
+    FHistoryMenuActive := False;
+  end;
+
+  if Cmd = 3 then
+  begin
+    // Ausschliesslich den gewaehlten History-Eintrag entfernen, niemals den Ordner.
+    // Die echte Liste bleibt offen, die Listenposition wird erhalten.
+    Box := FHistoryLists[Side];
+    Index := Box.Items.IndexOf(Entry);
+    OldTop := Box.TopIndex;
+    RemoveHistoryEntry(Side, Entry, True);
+    if Index >= 0 then
+    begin
+      Box.Items.Delete(Index);
+      if Box.Items.Count > 0 then
+      begin
+        Box.ItemIndex := Min(Index, Box.Items.Count - 1);
+        Box.TopIndex := Min(OldTop, Box.Items.Count - 1);
+      end;
+    end;
+    if Box.CanFocus then Box.SetFocus;
+    Exit;
+  end;
+
+  if not (Cmd in [1, 2]) then
+  begin
+    // Abbruch im Popup laesst die echte Liste stehen. Ein Klick ausserhalb
+    // oder ein Wechsel zu einer fremden Anwendung schliesst sie.
+    if (GetForegroundWindow <> Handle) or
+       ((GetKeyState(VK_ESCAPE) >= 0) and GetCursorPos(CursorPt) and
+        Winapi.Windows.GetWindowRect(FHistoryLists[Side].Handle, R) and
+        not Winapi.Windows.PtInRect(R, CursorPt)) then
+    begin
+      HideHistoryPopup(Side);
+      if GetForegroundWindow = Handle then FocusHistoryPane(Side);
+    end;
+    Exit;
+  end;
+  HideHistoryPopup(Side);
+  if not FormLoaded or FFolderTabBusy or TransferUIActive or
+     (Application.ModalLevel > 0) or not Assigned(FFolderTabs[Cmd]) then Exit;
   Path := Entry;
   if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
-  // Das Schliessen darf niemals die normale History-Navigation ausloesen.
-  FHistoryOpeningTab[Side] := True;
-  try
-    FHistoryAccepted[Side] := False;
-    SendMessage(Box.Handle, CB_SHOWDROPDOWN, 0, 0);
-  finally
-    FHistoryOpeningTab[Side] := False;
-    FHistoryAccepted[Side] := False;
-  end;
-  if not OpenDirectoryInNewTab(Side, Path, True) then
-    RemoveHistoryEntry(Side, Entry);
-  if Assigned(FZipViews[Side]) then L := FZipViews[Side].ListView
-  else if Side = 1 then L := LMDShellList1 else L := LMDShellList2;
-  if L.CanFocus and not L.Focused then L.SetFocus;
-end;
-
-// Die kompakte ComboBox ist ein reiner History-Button. Das native Dropdown
-// bleibt erhalten; nur die Schaltflaeche bekommt einen gut lesbaren Pfeil.
-procedure PaintHistoryButton(Box: TComboBox; DC: HDC);
-var
-  R: TRect;
-  Origin: TPoint;
-  X, Y, W, H, PPI: Integer;
-  Arrow: array[0..2] of TPoint;
-  OldBrush, OldPen: HGDIOBJ;
-  ColorIndex: Integer;
-begin
-  if DC = 0 then Exit;
-  Winapi.Windows.GetClientRect(Box.Handle, R);
-  Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
-  // Die native ComboBox kann hoeher als die kompakte Elternleiste sein.
-  // Nur die sichtbare Flaeche fuer den Mittelpunkt des Pfeils verwenden.
-  if Assigned(Box.Parent) then
+  if OpenDirectoryInNewTab(Integer(Cmd), Path, True) then
+    FocusHistoryPane(Integer(Cmd))
+  else
   begin
-    Origin := Box.Parent.ScreenToClient(Box.ClientToScreen(Point(0, 0)));
-    R.Left := Max(R.Left, -Origin.X);
-    R.Top := Max(R.Top, -Origin.Y);
-    R.Right := Min(R.Right, Box.Parent.ClientWidth - Origin.X);
-    R.Bottom := Min(R.Bottom, Box.Parent.ClientHeight - Origin.Y);
+    RemoveHistoryEntry(Side, Entry);
+    FocusHistoryPane(Side);
   end;
-  if (R.Right <= R.Left) or (R.Bottom <= R.Top) then Exit;
-  PPI := Box.CurrentPPI;
-  if PPI <= 0 then PPI := 96;
-  W := Min(Max(1, (R.Right - R.Left - 4) div 2), Max(2, MulDiv(5, PPI, 96)));
-  H := Min(Max(1, (R.Bottom - R.Top - 4) div 2), Max(2, MulDiv(3, PPI, 96)));
-  X := (R.Left + R.Right) div 2;
-  Y := (R.Top + R.Bottom) div 2;
-  Arrow[0] := Point(X - W, Y - H);
-  Arrow[1] := Point(X + W, Y - H);
-  Arrow[2] := Point(X, Y + H);
-  if Box.Enabled then ColorIndex := COLOR_BTNTEXT
-  else ColorIndex := COLOR_GRAYTEXT;
-  OldBrush := SelectObject(DC, GetSysColorBrush(ColorIndex));
-  OldPen := SelectObject(DC, GetStockObject(NULL_PEN));
-  Winapi.Windows.Polygon(DC, Arrow, 3);
-  SelectObject(DC, OldPen);
-  SelectObject(DC, OldBrush);
 end;
 
-// Den nativen Rahmen der ComboBox mit der Leistenfarbe ersetzen.
-procedure PaintHistoryButtonBorder(Box: TComboBox);
+// Den tatsaechlichen ListBox-Font fuer die Erkennung abgeschnittener Pfade
+// verwenden. Der Tooltip-Font ist ueblicherweise kleiner als die Listenschrift.
+function HistoryListTextWidth(Box: TListBox; const Value: string): Integer;
 var
   DC: HDC;
-  WindowRect, ClientR, R: TRect;
-  Origin: TPoint;
+  ListFont, OldFont: HGDIOBJ;
+  Extent: TSize;
 begin
-  DC := GetWindowDC(Box.Handle);
+  Result := Box.Canvas.TextWidth(Value);
+  DC := GetDC(Box.Handle);
   if DC = 0 then Exit;
+  OldFont := 0;
   try
-    if not Winapi.Windows.GetWindowRect(Box.Handle, WindowRect) or
-       not Winapi.Windows.GetClientRect(Box.Handle, ClientR) then Exit;
-    Origin := Box.ClientToScreen(Point(0, 0));
-    OffsetRect(ClientR, Origin.X - WindowRect.Left, Origin.Y - WindowRect.Top);
-    ExcludeClipRect(DC, ClientR.Left, ClientR.Top, ClientR.Right, ClientR.Bottom);
-    R := Rect(0, 0, WindowRect.Right - WindowRect.Left,
-      WindowRect.Bottom - WindowRect.Top);
-    Winapi.Windows.FillRect(DC, R, GetSysColorBrush(COLOR_BTNFACE));
+    ListFont := HGDIOBJ(SendMessage(Box.Handle, WM_GETFONT, 0, 0));
+    if ListFont = 0 then ListFont := Box.Font.Handle;
+    OldFont := SelectObject(DC, ListFont);
+    if GetTextExtentPoint32(DC, PChar(Value), Length(Value), Extent) then
+      Result := Extent.cx;
   finally
+    if OldFont <> 0 then SelectObject(DC, OldFont);
     ReleaseDC(Box.Handle, DC);
   end;
 end;
 
-// CBN_CLOSEUP wird auch bei Abbruch gesendet. Nur eine von Windows
-// bestaetigte Auswahl darf die aktuelle ZIP-Ansicht verlassen.
-procedure TFreePDF64_Form.HistoryWindowProc(Side: Integer; var Msg: TMessage);
-var Box: TComboBox; PS: TPaintStruct; DC: HDC;
+function HistoryPathTooltip(Box: TListBox; const Value: string; PPI: Integer): string;
+var
+  MaxWidth, N, Cut, I: Integer;
+  Work: TRect;
+  Rest: string;
 begin
-  if Side = 1 then Box := ComboBoxL else Box := ComboBoxR;
-  if Msg.Msg = WM_NCPAINT then
+  Result := '';
+  if PPI <= 0 then PPI := 96;
+  if HistoryListTextWidth(Box, Value) + MulDiv(34, PPI, 96) <= Box.ClientWidth then Exit;
+  // Sehr lange Pfade in mehrere Zeilen umbrechen, bevorzugt am Ordnertrenner.
+  // Der Inhalt bleibt vollstaendig, auch bei langen Pfadsegmenten ohne Leerzeichen.
+  Work := Screen.MonitorFromPoint(Box.ClientToScreen(Point(0, 0))).WorkareaRect;
+  MaxWidth := Max(100, Min(MulDiv(650, PPI, 96), Work.Right - Work.Left - MulDiv(48, PPI, 96)));
+  Rest := Value;
+  while Rest <> '' do
   begin
-    PaintHistoryButtonBorder(Box);
-    Msg.Result := 0;
-    Exit;
-  end;
-  if Msg.Msg = WM_PAINT then
-  begin
-    DC := HDC(Msg.WParam);
-    if DC <> 0 then PaintHistoryButton(Box, DC)
-    else
+    N := Length(Rest);
+    if (N > 1) and (HistoryListTextWidth(Box, Rest) > MaxWidth) then
     begin
-      DC := BeginPaint(Box.Handle, PS);
-      try
-        PaintHistoryButton(Box, DC);
-      finally
-        EndPaint(Box.Handle, PS);
+      N := Min(N, 100);
+      while (N > 1) and (HistoryListTextWidth(Box, Copy(Rest, 1, N)) > MaxWidth) do Dec(N);
+      Cut := 0;
+      for I := N downto 1 do
+        if Rest[I] = '\' then
+        begin
+          Cut := I;
+          Break;
+        end;
+      if Cut > N div 2 then N := Cut;
+      // UTF-16-Surrogatpaar nicht trennen.
+      if (N < Length(Rest)) and (Ord(Rest[N]) >= $D800) and (Ord(Rest[N]) <= $DBFF) then
+      begin
+        if N > 1 then Dec(N) else Inc(N);
       end;
     end;
-    Msg.Result := 0;
-    Exit;
-  end;
-  if Msg.Msg = WM_PRINTCLIENT then
-  begin
-    PaintHistoryButton(Box, HDC(Msg.WParam));
-    Msg.Result := 0;
-    Exit;
-  end;
-  if Msg.Msg = WM_ERASEBKGND then
-  begin
-    Msg.Result := 1;
-    Exit;
-  end;
-  if Msg.Msg = CN_COMMAND then
-    case HiWord(Msg.WParam) of
-      CBN_DROPDOWN, CBN_SELENDCANCEL: FHistoryAccepted[Side] := False;
-      CBN_SELENDOK: FHistoryAccepted[Side] := not FHistoryOpeningTab[Side];
-    end;
-  FHistoryOldWndProc[Side](Msg);
-  if (Msg.Msg = WM_NCACTIVATE) and Box.HandleAllocated then
-    PaintHistoryButtonBorder(Box);
-  // Windows zeichnet den nativen Knopf auch bei Maus-/Fokuswechseln.
-  case Msg.Msg of
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE, CM_MOUSEENTER, CM_MOUSELEAVE,
-    WM_SETFOCUS, WM_KILLFOCUS, WM_ENABLE, WM_SYSCOLORCHANGE,
-    WM_THEMECHANGED, CB_SHOWDROPDOWN, CN_COMMAND:
-      if Box.HandleAllocated then InvalidateRect(Box.Handle, nil, False);
+    if Result <> '' then Result := Result + #13#10;
+    Result := Result + Copy(Rest, 1, N);
+    Delete(Rest, 1, N);
   end;
 end;
 
-procedure TFreePDF64_Form.HistoryLeftWindowProc(var Msg: TMessage);
-begin
-  HistoryWindowProc(1, Msg);
-end;
-
-procedure TFreePDF64_Form.HistoryRightWindowProc(var Msg: TMessage);
-begin
-  HistoryWindowProc(2, Msg);
-end;
-
-procedure TFreePDF64_Form.HistoryCloseUp(Side: Integer);
+// Die Maus wird vor den Standard-ListBox-Ereignissen behandelt. Rechtsklick
+// selektiert nur einen Eintrag; Navigation erst bei Auswahl eines Befehls.
+function TFreePDF64_Form.HandleHistoryMessage(const Msg: TMsg;
+  var Handled: Boolean): Boolean;
 var
-  Box: TComboBox;
+  Side, Index, OldTop, PageRows, RowH, Steps, Top: Integer;
+  Box: TListBox;
+  Btn: TSpeedButton;
+  P, P1, P2: TPoint;
+  Entry: string;
+  IsDown, IsUp: Boolean;
+begin
+  Result := False;
+  if FHistoryMenuActive or not FormLoaded or (Application.ModalLevel > 0) then Exit;
+  if HistoryPopupVisible(1) then Side := 1
+  else if HistoryPopupVisible(2) then Side := 2
+  else Exit;
+  Box := FHistoryLists[Side];
+  if Side = 1 then Btn := HistoryBtnL else Btn := HistoryBtnR;
+
+  if (Msg.message = WM_MOUSEMOVE) and (Msg.hwnd = Box.Handle) and
+     (FHistoryPressedSide = 0) and ((Msg.wParam and (MK_LBUTTON or MK_RBUTTON)) = 0) then
+  begin
+    P := Box.ScreenToClient(Msg.pt);
+    Index := Box.ItemAtPos(P, True);
+    if (Index >= 0) and (Index < Box.Items.Count) and (Index <> Box.ItemIndex) then
+    begin
+      OldTop := Box.TopIndex;
+      Box.ItemIndex := Index; // native blaue Windows-Auswahl, ohne Navigation
+      if Box.TopIndex <> OldTop then Box.TopIndex := OldTop;
+    end;
+    Entry := '';
+    if (Index >= 0) and (Index < Box.Items.Count) then Entry := Box.Items[Index];
+    if Entry <> FHistoryHintEntry[Side] then
+    begin
+      ClearHistoryHint(Side);
+      FHistoryHintEntry[Side] := Entry;
+      if Entry <> '' then Box.Hint := HistoryPathTooltip(Box, Entry, CurrentPPI);
+      if Box.Hint <> '' then Application.ActivateHint(Msg.pt);
+    end;
+    // Ohne Maustaste darf die VCL den nativen Hint normal auswerten.
+    // Es wird keine Navigation und kein OnClick ausgeloest.
+    Handled := False;
+    Exit(True);
+  end;
+
+  // Auch ohne sichtbare Scrollbalken alle bis zu 200 Eintraege erreichen.
+  if Msg.message = WM_MOUSEWHEEL then
+  begin
+    P := Box.ScreenToClient(Msg.pt);
+    if (Msg.hwnd = Box.Handle) or Winapi.Windows.PtInRect(Box.ClientRect, P) then
+    begin
+      ClearHistoryHint(Side);
+      Inc(FHistoryWheelDelta, SmallInt(HiWord(DWORD(Msg.wParam))));
+      Steps := FHistoryWheelDelta div WHEEL_DELTA;
+      FHistoryWheelDelta := FHistoryWheelDelta mod WHEEL_DELTA;
+      if (Steps <> 0) and (Box.Items.Count > 0) then
+      begin
+        PageRows := Max(1, Box.ClientHeight div Max(1, Box.ItemHeight));
+        Top := Max(0, Min(Box.TopIndex - Steps * 3, Max(0, Box.Items.Count - PageRows)));
+        Box.TopIndex := Top;
+        Index := Box.ItemAtPos(P, True);
+        if (Index >= 0) and (Index < Box.Items.Count) then
+        begin
+          Box.ItemIndex := Index;
+          Box.TopIndex := Top;
+        end;
+        THistoryMenuListBox(Box).SuppressScrollBars;
+      end;
+      Handled := True;
+      Exit(True);
+    end;
+  end;
+  if (Msg.message = WM_KEYDOWN) or (Msg.message = WM_NCLBUTTONDOWN) then ClearHistoryHint(Side);
+
+  IsDown := (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_RBUTTONDOWN) or
+    (Msg.message = WM_LBUTTONDBLCLK) or (Msg.message = WM_RBUTTONDBLCLK);
+  IsUp := (Msg.message = WM_LBUTTONUP) or (Msg.message = WM_RBUTTONUP);
+  if IsDown then
+  begin
+    ClearHistoryHint(Side);
+    FHistoryPressedSide := 0;
+    FHistoryPressedEntry := '';
+    if Msg.hwnd = Box.Handle then
+    begin
+      P := Box.ScreenToClient(Msg.pt);
+      Index := Box.ItemAtPos(P, True);
+      if (Index >= 0) and (Index < Box.Items.Count) then
+      begin
+        Box.ItemIndex := Index;
+        FHistoryPressedSide := Side;
+        FHistoryPressedEntry := Box.Items[Index];
+        if (Msg.message = WM_RBUTTONDOWN) or (Msg.message = WM_RBUTTONDBLCLK) then
+          FHistoryPressedButton := WM_RBUTTONUP
+        else FHistoryPressedButton := WM_LBUTTONUP;
+      end;
+      Handled := True;
+      Exit(True);
+    end;
+    // Scrollbalken sind Nicht-Client-Meldungen desselben ListBox-Handles.
+    // Der Pfeil selbst muss toggeln koennen, ohne vorheriges Schliessen.
+    P1 := Btn.ClientToScreen(Point(0, 0));
+    P2 := Btn.ClientToScreen(Point(Btn.Width, Btn.Height));
+    if Winapi.Windows.PtInRect(Rect(P1.X, P1.Y, P2.X, P2.Y), Msg.pt) then Exit;
+    HideHistoryPopup(Side);
+    Exit;
+  end;
+  if IsUp and (FHistoryPressedSide = Side) then
+  begin
+    Entry := FHistoryPressedEntry;
+    FHistoryPressedSide := 0;
+    FHistoryPressedEntry := '';
+    if (Msg.message = FHistoryPressedButton) and (Msg.hwnd = Box.Handle) then
+    begin
+      P := Box.ScreenToClient(Msg.pt);
+      Index := Box.ItemAtPos(P, True);
+      if (Index >= 0) and (Index < Box.Items.Count) and
+         SameText(Box.Items[Index], Entry) then
+      begin
+        Handled := True;
+        if Msg.message = WM_RBUTTONUP then ShowHistoryContextMenu(Side, Entry, Msg.pt)
+        else OpenHistoryCurrentTab(Side, Entry);
+        Exit(True);
+      end;
+    end;
+    Handled := True;
+    Exit(True);
+  end;
+  // Aussenklicks auf Fensterrand, Menueleiste oder andere Seitenelemente.
+  if ((Msg.message = WM_NCLBUTTONDOWN) or (Msg.message = WM_NCRBUTTONDOWN) or
+      (Msg.message = WM_MBUTTONDOWN) or (Msg.message = WM_XBUTTONDOWN)) and
+     (Msg.hwnd <> Box.Handle) then
+  begin
+    HideHistoryPopup(Side);
+    Exit;
+  end;
+
+  if (Msg.message = WM_KEYDOWN) and (Screen.ActiveForm = Self) then
+  begin
+    // Keine modifizierten Dateimanager-Shortcuts aus dieser Liste heraus.
+    if (GetKeyState(VK_CONTROL) < 0) or (GetKeyState(VK_MENU) < 0) then
+    begin
+      Handled := True;
+      Exit(True);
+    end;
+    case Msg.wParam of
+      VK_ESCAPE, VK_TAB:
+        begin
+          HideHistoryPopup(Side);
+          FocusHistoryPane(Side);
+          Handled := True;
+        end;
+      VK_RETURN:
+        begin
+          Handled := True;
+          if (Box.ItemIndex >= 0) and (Box.ItemIndex < Box.Items.Count) then
+          begin
+            FFavoriteAcceptedEnter := True;
+            Entry := Box.Items[Box.ItemIndex];
+            OpenHistoryCurrentTab(Side, Entry);
+          end;
+        end;
+      VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT:
+        begin
+          // Auch bei Form.KeyPreview ausschliesslich die History steuern.
+          Handled := True;
+          if not Box.Focused and Box.CanFocus then Box.SetFocus;
+          if Box.Items.Count > 0 then
+          begin
+            RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
+            PageRows := Max(1, Box.ClientHeight div RowH);
+            Index := Box.ItemIndex;
+            case Msg.wParam of
+              VK_UP: Dec(Index);
+              VK_DOWN: Inc(Index);
+              VK_HOME: Index := 0;
+              VK_END: Index := Box.Items.Count - 1;
+              VK_PRIOR: Dec(Index, PageRows);
+              VK_NEXT: Inc(Index, PageRows);
+            end;
+            Index := Max(0, Min(Index, Box.Items.Count - 1));
+            Box.ItemIndex := Index;
+            if Index < Box.TopIndex then Box.TopIndex := Index
+            else if Index >= Box.TopIndex + PageRows then
+              Box.TopIndex := Index - PageRows + 1;
+          end;
+        end;
+    else
+      // Keine Dateimanager-Befehle aus der offenen History heraus.
+      Handled := True;
+    end;
+    Exit(True);
+  end;
+  if (Msg.message = WM_SYSKEYDOWN) and Box.Focused then
+  begin
+    HideHistoryPopup(Side);
+    FocusHistoryPane(Side);
+    Exit;
+  end;
+  if (Msg.message = WM_CHAR) and Box.Focused then
+  begin
+    Handled := True;
+    Exit(True);
+  end;
+end;
+
+procedure TFreePDF64_Form.OpenHistoryCurrentTab(Side: Integer; const Entry: string);
+var
   Folder: TLMDShellFolder;
   L: TLMDShellList;
-  Index, OldTab: Integer;
-  Entry, Path, OldPath: string;
-  Accepted, Opened: Boolean;
+  OldTab: Integer;
+  Path, OldPath: string;
+  Opened: Boolean;
   M: TMessage;
 begin
-  Accepted := FHistoryAccepted[Side];
-  FHistoryAccepted[Side] := False;
-  if FHistoryOpeningTab[Side] then Accepted := False;
+  HideHistoryPopup(Side);
   if not FormLoaded or TransferUIActive or FFolderTabBusy or
      (csDestroying in ComponentState) then Exit;
   if Side = 1 then
-  begin
-    Box := ComboBoxL;
-    Folder := LMDShellFolder1;
-    L := LMDShellList1;
-  end
+  begin Folder := LMDShellFolder1; L := LMDShellList1; end
   else
-  begin
-    Box := ComboBoxR;
-    Folder := LMDShellFolder2;
-    L := LMDShellList2;
-  end;
+  begin Folder := LMDShellFolder2; L := LMDShellList2; end;
   try
-    Index := Box.ItemIndex;
-    if not Accepted or (Index < 0) or (Index >= Box.Items.Count) then Exit;
-    Entry := Box.Items[Index];
     Path := Entry;
     // Die virtuelle Netzwerkumgebung hat keinen Dateisystempfad.
     if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
@@ -10508,71 +11062,8 @@ begin
     end;
     if not Opened then RemoveHistoryEntry(Side, Entry);
   finally
-    // Bei Abbruch oder ungueltigem Ziel im bisherigen Archiv bleiben.
-    if Assigned(FZipViews[Side]) then
-    begin
-      if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
-    end
-    else if L.CanFocus then L.SetFocus;
+    FocusHistoryPane(Side);
   end;
-end;
-
-procedure TFreePDF64_Form.ComboBoxLCloseUp(Sender: TObject);
-begin
-  HistoryCloseUp(1);
-end;
-
-procedure TFreePDF64_Form.ComboBoxRCloseUp(Sender: TObject);
-begin
-  HistoryCloseUp(2);
-end;
-
-procedure TFreePDF64_Form.HistoryDropDown(Side: Integer);
-var
-  Box: TComboBox;
-  Folder: TLMDShellFolder;
-  s: string;
-begin
-  FavClose;
-  FHistoryRightClickSide := 0;
-  FHistoryAccepted[Side] := False;
-  if Side = 1 then
-  begin
-    Box := ComboBoxL;
-    Folder := LMDShellFolder1;
-  end
-  else
-  begin
-    Box := ComboBoxR;
-    Folder := LMDShellFolder2;
-  end;
-  // Die History enthaelt Verzeichnisse, keine Archiv-Unterordner.
-  if Assigned(FZipViews[Side]) then
-    s := ExtractFileDir(FZipViews[Side].ArchivePath)
-  else
-  begin
-    if not Assigned(Folder.ActiveFolder) then Exit;
-    if IsNetworkShellFolder(Folder) then
-      s := Folder.ActiveFolder.DisplayName
-    else if StartsWithColons(Folder.ActiveFolder.PathName) then
-      s := Folder.ActiveFolder.DisplayName
-    else
-      s := Folder.ActiveFolder.PathName;
-  end;
-  if SameText(s, FHistoryRejected[Side]) then Exit;
-  FHistoryRejected[Side] := '';
-  if (s <> '') and not IsZipTempPath(s) and (Box.Items.IndexOf(s) = -1) then
-    Box.Items.Insert(0, s);
-end;
-
-procedure TFreePDF64_Form.ComboBoxLDropDown(Sender: TObject);
-begin
-  HistoryDropDown(1);
-end;
-
-procedure TFreePDF64_Form.ComboBoxRDropDown(Sender: TObject);
-begin
-  HistoryDropDown(2);
 end;
 
 procedure TFreePDF64_Form.ConfigBtnClick(Sender: TObject);
@@ -12190,8 +12681,7 @@ begin
   AVisit(Font);
   AVisit(LMDShellTree1.Font);
   AVisit(LMDShellTree2.Font);
-  AVisit(ComboBoxL.Font);
-  AVisit(ComboBoxR.Font);
+
   AVisit(FavLbL.Font);
   AVisit(FavLbR.Font);
   AVisit(StatusBar_Left.Font);
@@ -12211,8 +12701,8 @@ end;
 procedure TFreePDF64_Form.RefreshInterfaceFontLayout;
 var Side: Integer;
 begin
-  ComboBoxL.Font.Assign(FavLbL.Font);
-  ComboBoxR.Font.Assign(FavLbR.Font);
+  if Assigned(FHistoryLists[1]) then FHistoryLists[1].Font.Assign(FavLbL.Font);
+  if Assigned(FHistoryLists[2]) then FHistoryLists[2].Font.Assign(FavLbR.Font);
   if Assigned(FDriveBars[1]) then FDriveBars[1].Font.Assign(FavLbL.Font);
   if Assigned(FDriveBars[2]) then FDriveBars[2].Font.Assign(FavLbR.Font);
   for Side := 1 to 2 do
@@ -12482,7 +12972,7 @@ begin
   Ziel := IncludeTrailingBackslash(Path);
   Ziellabel.Caption := 'Ziel - ' + MinimizeName(IncludeTrailingBackslash(Ziel) +
     '*.*', FreePDF64_Form.Canvas,
-    Ziellabel.Width - (FavRechts.Width + ZielBtn.Width + ComboBoxR.Width));
+    Ziellabel.Width - (FavRechts.Width + ZielBtn.Width + HistoryBtnR.Width));
 end;
 
 procedure TFreePDF64_Form.FavLbRMouseDown(Sender: TObject; Button: TMouseButton;
@@ -13778,11 +14268,7 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
-  if HandleHistoryRightClick(Msg) then
-  begin
-    Handled := True;
-    Exit;
-  end;
+  if HandleHistoryMessage(Msg, Handled) then Exit;
   // Vor TranslateMessage abfangen: LMD darf nicht zusaetzlich ein
   // Backspace-Zeichen oder eine native Elternnavigation ausloesen.
   // Editor, Schnellsuche, Archivliste und Netzwerkroot bleiben unberuehrt.
@@ -14270,7 +14756,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
          (C = MonitorBtn) or (C = StatusBitBtn) then Continue;
       // Back/Fwd haben nur eine LMD-Historie, keine Archiv-Unterordnerhistorie.
       // Favoriten, Verzeichnis-History und direkte Spruenge sind Navigation.
-      if (C = ComboBoxL) or (C = ComboBoxR) then Continue;
+      if (C = HistoryBtnL) or (C = HistoryBtnR) or
+         (C = FHistoryLists[1]) or (C = FHistoryLists[2]) then Continue;
       if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
          (C = FFavoritePopup[2]) then Continue;
@@ -14361,7 +14848,7 @@ begin
     Quelllabel.Hint := P;
     Quelllabel.Caption := 'Quelle - ' + MinimizeName(P + '*.*', Canvas,
       Max(1, Quelllabel.Width - (FavLinks.Width +
-      QuellBtn.Width + ComboBoxL.Width)));
+      QuellBtn.Width + HistoryBtnL.Width)));
   end
   else if V = FZipViews[2] then
   begin
@@ -14369,7 +14856,7 @@ begin
     Ziellabel.Hint := P;
     Ziellabel.Caption := 'Ziel - ' + MinimizeName(P + '*.*', Canvas,
       Max(1, Ziellabel.Width - (FavRechts.Width +
-      ZielBtn.Width + ComboBoxR.Width)));
+      ZielBtn.Width + HistoryBtnR.Width)));
   end;
 end;
 
@@ -17556,10 +18043,7 @@ begin
   FOneDriveRoots.CaseSensitive := False;
   ReadOneDriveRoots(FOneDriveRoots);
   InitFavoritePopups;
-  FHistoryOldWndProc[1] := ComboBoxL.WindowProc;
-  FHistoryOldWndProc[2] := ComboBoxR.WindowProc;
-  ComboBoxL.WindowProc := HistoryLeftWindowProc;
-  ComboBoxR.WindowProc := HistoryRightWindowProc;
+  InitDirectoryHistory;
   Anleitung1.Caption := 'Funktionsübersicht';
   FreePDFHowTo1.ShortCut := 0;
   Anleitung1.ShortCut := Vcl.Menus.ShortCut(VK_F1, []);
@@ -17730,22 +18214,6 @@ begin
       if not Ini.ValueExists('Start', 'Splashscreen') then
         Ini.WriteBool('Start', 'Splashscreen', True);
       Splash1.Checked := Ini.ReadBool('Start', 'Splashscreen', Splash1.Checked);
-
-      // History Links
-      for I := 0 to 253 do
-      begin
-        Entry := Ini.ReadString('History', 'History Left' + IntToStr(I), '');
-        if Entry = '' then Break;
-        if not IsZipTempPath(Entry) then ComboBoxL.Items.Add(Entry);
-      end;
-
-      // History Rechts
-      for I := 0 to 253 do
-      begin
-        Entry := Ini.ReadString('History', 'History Right' + IntToStr(I), '');
-        if Entry = '' then Break;
-        if not IsZipTempPath(Entry) then ComboBoxR.Items.Add(Entry);
-      end;
 
       // Favoriten Links
       for I := 0 to 253 do
@@ -17989,6 +18457,11 @@ procedure TFreePDF64_Form.FormResize(Sender: TObject);
 var
   Laenge: Integer;
 begin
+  // Bei echter Groessenaenderung auch ein offenes History-Kontextmenue
+  // beenden; keine Anzeige mit veralteten Fenstergrenzen stehen lassen.
+  if FHistoryMenuActive then Winapi.Windows.EndMenu;
+  HideHistoryPopup(1);
+  HideHistoryPopup(2);
   // Die minimierte Fenstergröße nicht für Spalten, Panels und Buttons verwenden.
   if (WindowState = wsMinimized) or
      (HandleAllocated and IsIconic(Handle)) then
@@ -18060,8 +18533,10 @@ begin
   Msg := 'Soll die linke und rechte Verzeichnis-History wirklich gelöscht werden?';
   if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
   begin
-    ComboBoxL.Items.Clear;
-    ComboBoxR.Items.Clear
+    HideHistoryPopup(1);
+    HideHistoryPopup(2);
+    FHistoryEntries[1].Clear;
+    FHistoryEntries[2].Clear;
   end;
 end;
 
@@ -19003,7 +19478,26 @@ end;
 // Druckerwechsel werden ereignisgesteuert verarbeitet, nicht beim Fokuswechsel.
 procedure TFreePDF64_Form.WMSettingChange(var Message: TMessage);
 begin
+  if FormLoaded then
+  begin
+    if FHistoryMenuActive then Winapi.Windows.EndMenu;
+    HideHistoryPopup(1);
+    HideHistoryPopup(2);
+  end;
   UpdatePrinterStatus(True);
+end;
+
+// Beim Verschieben (auch auf einen zweiten Monitor) das alte Popup
+// schliessen, damit seine Begrenzung beim naechsten Oeffnen neu berechnet wird.
+procedure TFreePDF64_Form.WMMove(var Message: TWMMove);
+begin
+  inherited;
+  if FormLoaded then
+  begin
+    if FHistoryMenuActive then Winapi.Windows.EndMenu;
+    HideHistoryPopup(1);
+    HideHistoryPopup(2);
+  end;
 end;
 
 // Nicht jeder Windows-Aufruf zum Wiederherstellen sendet SC_RESTORE.
@@ -22243,10 +22737,8 @@ begin
   FavLbR.Font.Color := clBtnText;
 
   // Verzeichnis-History und Favoriten verwenden exakt dieselbe Schrift.
-  ComboBoxL.ParentFont := False;
-  ComboBoxR.ParentFont := False;
-  ComboBoxL.Font.Assign(FavLbL.Font);
-  ComboBoxR.Font.Assign(FavLbR.Font);
+  FHistoryLists[1].Font.Assign(FavLbL.Font);
+  FHistoryLists[2].Font.Assign(FavLbR.Font);
 
   // Einheitliche Schrift fuer die Statuszeilen (auch im ZIP-Modus).
   StatusBar_Left.UseSystemFont := False;
@@ -22537,7 +23029,7 @@ begin
     Quelllabel.Caption := 'Quelle - ' +
       MinimizeName(IncludeTrailingBackslash(s2) + '*.*', Canvas,
         Quelllabel.Width - (FavLinks.Width +
-        QuellBtn.Width + ComboBoxL.Width));
+        QuellBtn.Width + HistoryBtnL.Width));
 
     // Ziel-Label
     if StartsWithColons(LMDShellFolder2.ActiveFolder.PathName) then
@@ -22547,7 +23039,7 @@ begin
     Ziellabel.Caption := 'Ziel - ' +
       MinimizeName(IncludeTrailingBackslash(s2) + '*.*', Canvas,
         Ziellabel.Width - (FavRechts.Width +
-        ZielBtn.Width + ComboBoxR.Width));
+        ZielBtn.Width + HistoryBtnR.Width));
 
     Gitternetzlinien1.Checked := LMDShellList1.GridLines;
 
@@ -22577,13 +23069,7 @@ begin
     DokuInfo_Form.Clear.Click;
     DokuInfo_Form.MetadatenCB.Checked := False;
 
-    // RootFolder-Einträge aus Comboboxen entfernen
-    for I := ComboBoxL.Items.Count - 1 downto 0 do
-      if ComboBoxL.Items[I] = LMDShellFolder1.RootFolder then
-        ComboBoxL.Items.Delete(I);
-    for I := ComboBoxR.Items.Count - 1 downto 0 do
-      if ComboBoxR.Items[I] = LMDShellFolder2.RootFolder then
-        ComboBoxR.Items.Delete(I);
+    // Laufwerkswurzeln bleiben gueltige Eintraege der Verzeichnis-History.
 
     SB_Left;
     SB_Right;
@@ -22997,7 +23483,7 @@ begin
         Quelllabel.Width -
           (FavLinks.Width +
            QuellBtn.Width +
-           ComboBoxL.Width)
+           HistoryBtnL.Width)
       );
 
     // ------------------------------------------------------------
@@ -23005,12 +23491,9 @@ begin
     // ------------------------------------------------------------
     if Assigned(FZipViews[1]) then ZipPathChanged(FZipViews[1]);
 
-    if not SameText(s, FHistoryRejected[1]) then FHistoryRejected[1] := '';
-    if (ComboBoxL.Items.IndexOf(s) = -1) and
-       not SameText(s, FHistoryRejected[1]) and
-       not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+    if not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
          FileExists(ExcludeTrailingPathDelimiter(s))) then
-      ComboBoxL.Items.Insert(0, s);
+      RecordDirectoryHistory(1, s);
 
     // ------------------------------------------------------------
     // Normale Navigation:
@@ -23253,7 +23736,7 @@ begin
         Ziellabel.Width -
           (FavRechts.Width +
            ZielBtn.Width +
-           ComboBoxR.Width)
+           HistoryBtnR.Width)
       );
 
     // ------------------------------------------------------------
@@ -23261,12 +23744,9 @@ begin
     // ------------------------------------------------------------
     if Assigned(FZipViews[2]) then ZipPathChanged(FZipViews[2]);
 
-    if not SameText(s, FHistoryRejected[2]) then FHistoryRejected[2] := '';
-    if (ComboBoxR.Items.IndexOf(s) = -1) and
-       not SameText(s, FHistoryRejected[2]) and
-       not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
+    if not (IsSupportedArchive(ExcludeTrailingPathDelimiter(s)) and
          FileExists(ExcludeTrailingPathDelimiter(s))) then
-      ComboBoxR.Items.Insert(0, s);
+      RecordDirectoryHistory(2, s);
 
     // ------------------------------------------------------------
     // Nur bei normaler Navigation ausführen
