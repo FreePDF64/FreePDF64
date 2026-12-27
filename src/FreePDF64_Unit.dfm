@@ -784,7 +784,6 @@
       OnContextPopup = Memo1ContextPopup
       OnKeyDown = Memo1KeyDown
       OnMouseDown = Memo1MouseDown
-      ExplicitWidth = 1024
     end
     object BottomPanel: TPanel
       Left = 0
@@ -1142,7 +1141,6 @@
         OnClick = FavLbRClick
         OnMouseDown = FavLbRMouseDown
         OnMouseMove = FavLbRMouseMove
-        ExplicitTop = 794
       end
       object StatusBar_Right: TStatusBar
         Left = 1
@@ -1228,7 +1226,7 @@
           Top = 1
           Width = 24
           Height = 16
-          Hint = 'Verzeichnis-History'
+          Hint = 'Verzeichnis-History (Alt+Pfeil runter)'
           Align = alRight
           Caption = #9660
           Flat = True
@@ -1258,7 +1256,7 @@
           Font.Style = [fsBold]
           ParentBackground = False
           ParentFont = False
-          TabOrder = 1
+          TabOrder = 0
           OnClick = ZiellabelClick
           OnMouseEnter = ZiellabelMouseEnter
         end
@@ -1486,8 +1484,6 @@
       OnClick = FavLbLClick
       OnMouseDown = FavLbLMouseDown
       OnMouseMove = FavLbLMouseMove
-      ExplicitLeft = 1128
-      ExplicitTop = 798
     end
     object StatusBar_Left: TStatusBar
       Left = 1
@@ -1575,7 +1571,7 @@
         Top = 1
         Width = 24
         Height = 16
-        Hint = 'Verzeichnis-History'
+        Hint = 'Verzeichnis-History (Alt+Pfeil runter)'
         Align = alRight
         Caption = #9660
         Flat = True
@@ -1606,7 +1602,7 @@
         Font.Style = [fsBold]
         ParentBackground = False
         ParentFont = False
-        TabOrder = 1
+        TabOrder = 0
         OnClick = QuelllabelClick
         OnMouseEnter = QuelllabelMouseEnter
         ExplicitWidth = 212

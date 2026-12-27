@@ -1594,16 +1594,12 @@ type
     property OnLayoutChanged: TNotifyEvent read FOnLayoutChanged write FOnLayoutChanged;
   end;
 
-  // Eigenes FreePDF64-Menue: native ListBox-Navigation ohne sichtbare Scrollleisten.
+  // Eigenes FreePDF64-Menue: native ListBox-Navigation mit vertikalem
+  // Scrollbalken bei Platzmangel, ohne horizontale Scrollleiste.
   THistoryMenuListBox = class(TListBox)
-  private
-    FUpdatingScrollBars: Boolean;
   protected
     procedure CreateParams(var Params: TCreateParams); override;
-    procedure WndProc(var Message: TMessage); override;
     procedure DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState); override;
-  public
-    procedure SuppressScrollBars;
   end;
 
   TShellListDragAccess = class(TLMDShellList);
@@ -4713,7 +4709,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '26.12.2026';
+  Datum := '27.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -10147,6 +10143,7 @@ var
   I: Integer;
   P, A, E: string;
 begin
+  if TransferUIActive then Exit;
   if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
   begin ZipModify(False); Exit; end;
   if (Assigned(FZipViews[1]) or Assigned(FZipViews[2])) and
@@ -10224,32 +10221,10 @@ end;
 procedure THistoryMenuListBox.CreateParams(var Params: TCreateParams);
 begin
   inherited;
-  Params.Style := Params.Style and not (WS_VSCROLL or WS_HSCROLL or LBS_DISABLENOSCROLL);
-end;
-
-procedure THistoryMenuListBox.SuppressScrollBars;
-begin
-  if FUpdatingScrollBars or not HandleAllocated or (csDestroying in ComponentState) then Exit;
-  FUpdatingScrollBars := True;
-  try
-    // Windows kann nach Groessenaenderungen die Balken erneut einblenden.
-    if (GetWindowLong(Handle, GWL_STYLE) and (WS_VSCROLL or WS_HSCROLL)) <> 0 then
-      ShowScrollBar(Handle, SB_BOTH, False);
-  finally
-    FUpdatingScrollBars := False;
-  end;
-end;
-
-procedure THistoryMenuListBox.WndProc(var Message: TMessage);
-begin
-  inherited;
-  case Message.Msg of
-    WM_SIZE, WM_WINDOWPOSCHANGED, WM_SHOWWINDOW, WM_STYLECHANGED,
-    LB_ADDSTRING, LB_INSERTSTRING,
-    LB_DELETESTRING, LB_RESETCONTENT, LB_SETTOPINDEX, LB_SETCURSEL,
-    LB_SETITEMHEIGHT, LB_SETHORIZONTALEXTENT, WM_VSCROLL:
-      SuppressScrollBars;
-  end;
+  // Windows zeigt den vertikalen Balken nur bei mehr Eintraegen als
+  // sichtbaren Zeilen und aktualisiert ihn bei Groessen-/Listenaenderungen.
+  Params.Style := (Params.Style or WS_VSCROLL) and not
+    (WS_HSCROLL or LBS_DISABLENOSCROLL);
 end;
 
 procedure THistoryMenuListBox.DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState);
@@ -10449,7 +10424,7 @@ var
   Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
   Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
   PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
-    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH: Integer;
+    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW: Integer;
   OpenAbove: Boolean;
   DC: HDC;
   ListFont, OldFont: HGDIOBJ;
@@ -10508,7 +10483,6 @@ begin
   RowH := Max(MulDiv(21, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
   Box.ItemHeight := RowH;
   RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
-  THistoryMenuListBox(Box).SuppressScrollBars;
   // Schnittmenge aus dem jeweiligen Dateifenster, dem FreePDF64-Clientbereich
   // und dem sichtbaren Monitor-Arbeitsbereich. Die History bleibt innerhalb
   // der linken bzw. rechten Dateiliste, auch bei asymmetrischem Splitter,
@@ -10528,8 +10502,9 @@ begin
     PaneTopLeft.X + FileList.Width, PaneTopLeft.Y + FileList.Height);
   if not Winapi.Windows.IntersectRect(Available, WindowAvailable, PaneRect) then Exit;
 
+  // Die vertikale Scrollleiste darf nicht als Rahmenhoehe eingehen.
   Border := Max(Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI)),
-    Max(Box.Width - Box.ClientWidth, Box.Height - Box.ClientHeight));
+    Box.Height - Box.ClientHeight);
   BelowY := Max(Available.Top, Min(Pt.Y, Available.Bottom));
   AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
   BelowH := Available.Bottom - BelowY;
@@ -10541,13 +10516,17 @@ begin
   if OpenAbove then MaxH := AboveH else MaxH := BelowH;
   if MaxH < RowH + Border then Exit;
   Rows := Min(Max(1, Box.Items.Count), (MaxH - Border) div RowH);
+  ScrollW := 0;
+  if Box.Items.Count > Rows then
+    ScrollW := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
   // Mit dem tatsaechlichen Windows-ListBox-Font in physischen Pixeln messen.
   // Die VCL-Canvas eines noch unsichtbaren Controls kann einen anderen Font
   // verwenden; das fuehrte insbesondere bei DPI-Skalierung zu abgeschnittenen Pfaden.
   TextW := 0;
   // Kein festes Zeichenlimit mehr. Die tatsaechliche freie Breite
   // des Dateifensters bestimmt die maximal darstellbare Textbreite.
-  MaxTextW := Max(0, Available.Right - Available.Left - Border - MulDiv(34, PPI, 96));
+  MaxTextW := Max(0, Available.Right - Available.Left - Border - ScrollW -
+    MulDiv(34, PPI, 96));
   DC := GetDC(Box.Handle);
   OldFont := 0;
   try
@@ -10582,7 +10561,7 @@ begin
   // Ordnersymbol, Abstand und Rand kommen zusaetzlich zur Textbreite hinzu.
   TextW := Min(TextW, MaxTextW);
   Inc(TextW, MulDiv(34, PPI, 96));
-  DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border);
+  DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border + ScrollW);
   W := Min(DesiredW, Available.Right - Available.Left);
   if W <= Border then Exit;
   H := Min(Rows * RowH + Border, MaxH);
@@ -10593,7 +10572,6 @@ begin
   Box.ScrollWidth := 0;
   Box.BringToFront;
   Box.Visible := True;
-  THistoryMenuListBox(Box).SuppressScrollBars;
   FHistoryWheelDelta := 0;
   if Box.Items.Count > 0 then
   begin
@@ -10618,7 +10596,7 @@ var
   CursorPt: TPoint;
   R: TRect;
   Box: TListBox;
-  Index, OldTop: Integer;
+  Index, OldTop, PageRows: Integer;
 begin
   if not HistoryPopupVisible(Side) or FHistoryMenuActive or
      TransferUIActive or FFolderTabBusy then Exit;
@@ -10666,7 +10644,9 @@ begin
       if Box.Items.Count > 0 then
       begin
         Box.ItemIndex := Min(Index, Box.Items.Count - 1);
-        Box.TopIndex := Min(OldTop, Box.Items.Count - 1);
+        PageRows := Max(1, Box.ClientHeight div Max(1,
+          Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0))));
+        Box.TopIndex := Min(OldTop, Max(0, Box.Items.Count - PageRows));
       end;
     end;
     if Box.CanFocus then Box.SetFocus;
@@ -10812,7 +10792,7 @@ begin
     Exit(True);
   end;
 
-  // Auch ohne sichtbare Scrollbalken alle bis zu 200 Eintraege erreichen.
+  // Mausrad weiterhin fuer alle bis zu 200 Eintraege nutzen.
   if Msg.message = WM_MOUSEWHEEL then
   begin
     P := Box.ScreenToClient(Msg.pt);
@@ -10833,13 +10813,25 @@ begin
           Box.ItemIndex := Index;
           Box.TopIndex := Top;
         end;
-        THistoryMenuListBox(Box).SuppressScrollBars;
       end;
       Handled := True;
       Exit(True);
     end;
   end;
   if (Msg.message = WM_KEYDOWN) or (Msg.message = WM_NCLBUTTONDOWN) then ClearHistoryHint(Side);
+
+  // Klicks auf den nativen Scrollbalken (Pfeile, Spur, Schieber) direkt
+  // der ListBox ueberlassen. Sie sind keine Auswahl eines History-Eintrags.
+  if (Msg.hwnd = Box.Handle) and (Msg.wParam = HTVSCROLL) and
+     ((Msg.message = WM_NCLBUTTONDOWN) or (Msg.message = WM_NCLBUTTONDBLCLK)) then
+  begin
+    ClearHistoryHint(Side);
+    FHistoryPressedSide := 0;
+    FHistoryPressedButton := 0;
+    FHistoryPressedEntry := '';
+    Handled := False;
+    Exit(True);
+  end;
 
   IsDown := (Msg.message = WM_LBUTTONDOWN) or (Msg.message = WM_RBUTTONDOWN) or
     (Msg.message = WM_LBUTTONDBLCLK) or (Msg.message = WM_RBUTTONDBLCLK);
@@ -10957,6 +10949,15 @@ begin
       // Keine Dateimanager-Befehle aus der offenen History heraus.
       Handled := True;
     end;
+    Exit(True);
+  end;
+  // Alt alleine soll die History bei Alt+Pfeil runter nicht vorzeitig
+  // schliessen. Beim Loslassen auch keine Hauptmenue-Aktivierung ausloesen.
+  if (Msg.wParam = VK_MENU) and Box.Focused and
+     ((Msg.message = WM_SYSKEYDOWN) or (Msg.message = WM_SYSKEYUP) or
+      (Msg.message = WM_KEYUP)) then
+  begin
+    Handled := True;
     Exit(True);
   end;
   if (Msg.message = WM_SYSKEYDOWN) and Box.Focused then
@@ -11714,25 +11715,125 @@ begin
   end;
 end;
 
+// Normale UNC-Pfade und gemappte Laufwerksbuchstaben erkennen.
+// Keine virtuelle Netzwerkumgebung als Dateisystem behandeln.
+function NetworkDeleteFolder(const Path: string): Boolean;
+var Drive, Tail: string; Sep: Integer;
+begin
+  Result := False;
+  if Copy(Path, 1, 2) = '\\' then
+  begin
+    if (Copy(Path, 1, 4) = '\\.\') or (Copy(Path, 1, 4) = '\\?\') then Exit;
+    Tail := Copy(Path, 3, MaxInt);
+    Sep := Pos('\', Tail);
+    // Ein Serverknoten ohne Freigabename ist kein Dateisystemordner.
+    if (Sep <= 1) or (Sep >= Length(Tail)) then Exit;
+    Exit(Tail[Sep + 1] <> '\');
+  end;
+  Drive := ExtractFileDrive(Path);
+  if (Length(Drive) = 2) and (Drive[2] = ':') then
+    Result := GetDriveType(PChar(Drive + '\')) = DRIVE_REMOTE;
+end;
+
+// Wenn die beiden Dateifenster dieselbe Freigabe einmal per UNC und
+// einmal per Laufwerksbuchstabe zeigen, trotzdem beide aktualisieren.
+function FPDeleteWNetGetConnection(LocalName, RemoteName: PWideChar;
+  var LengthInChars: DWORD): DWORD; stdcall; external 'mpr.dll' name 'WNetGetConnectionW';
+
+function NetworkDeleteFolderKey(const Path: string): string;
+var Drive, Remote: string; BufferLength: DWORD;
+begin
+  Result := ExcludeTrailingPathDelimiter(Path);
+  Drive := ExtractFileDrive(Result);
+  if (Length(Drive) <> 2) or (Drive[2] <> ':') or
+     (GetDriveType(PChar(Drive + '\')) <> DRIVE_REMOTE) then Exit;
+  BufferLength := 32768;
+  SetLength(Remote, BufferLength);
+  if FPDeleteWNetGetConnection(PWideChar(Drive), PWideChar(Remote), BufferLength) = NO_ERROR then
+  begin
+    SetLength(Remote, StrLen(PWideChar(Remote)));
+    Result := ExcludeTrailingPathDelimiter(Remote) + Copy(Result, 3, MaxInt);
+    Result := ExcludeTrailingPathDelimiter(Result);
+  end;
+end;
+
+procedure ClearTransferredSelection(AList: TLMDShellList; Paths: TStrings;
+  const Completed: TArray<Boolean>; const MarkKeys: TArray<string>); forward;
+
 procedure TFreePDF64_Form.DeleteFileSelection(AList: TLMDShellList; Permanent: Boolean);
 const WarnPermanent = $4000; // FOF_WANTNUKEWARNING
 var
   Folder: TLMDShellFolder;
-  Side, Count, CursorIndex, ErrorCode: Integer;
+  Side, Count, CursorIndex, ErrorCode, I: Integer;
   Paths: TStringList;
   Rows: TArray<Integer>;
-  P, Multi, FolderPath: string;
+  Captions, MarkKeys: TArray<string>;
+  Removed: TArray<Boolean>;
+  P, Multi, FolderPath, FolderKey, Failure, RefreshFailure: string;
+  PanePaths: array[1..2] of string;
+  PaneDirty: array[1..2] of Boolean;
   Op: TSHFileOpStruct;
-  NeedRefresh, FileSystemFolder: Boolean;
+  NeedRefresh, FileSystemFolder, NetworkFolder, Cancelled: Boolean;
+
+  procedure CapturePane(ASide: Integer; AFolder: TLMDShellFolder);
+  begin
+    PanePaths[ASide] := '';
+    PaneDirty[ASide] := False;
+    if Assigned(FZipViews[ASide]) or not Assigned(AFolder.ActiveFolder) then Exit;
+    PanePaths[ASide] := AFolder.ActiveFolder.PathName;
+    PaneDirty[ASide] := (ASide = Side) or
+      ((PanePaths[ASide] <> '') and SameText(NetworkDeleteFolderKey(PanePaths[ASide]), FolderKey));
+  end;
+
+  procedure RefreshDeletedPane(ASide: Integer; L: TLMDShellList; D: TLMDShellFolder);
+  begin
+    if not PaneDirty[ASide] or Assigned(FZipViews[ASide]) or
+       not Assigned(D.ActiveFolder) or
+       not SameText(D.ActiveFolder.PathName, PanePaths[ASide]) then Exit;
+    try
+      // SHCNE_UPDATEDIR/ObserveChanges sind auf SMB nicht verlaesslich.
+      // Einmal wie bei manueller Aktualisierung direkt neu einlesen.
+      // Kein rekursives Einlesen und keine Vollaktualisierung fremder Tabs.
+      Inc(FRefreshDepth);
+      try
+        FZipSyncUntil[ASide] := 0;
+        if ASide = 1 then
+          ResetDirectorySizes(L, D, FDirectorySizePath1, FDirectorySizeGeneration1, True)
+        else
+          ResetDirectorySizes(L, D, FDirectorySizePath2, FDirectorySizeGeneration2, True);
+        L.RefreshData;
+        FMarkedDrawKnown[ASide] := False;
+      finally
+        Dec(FRefreshDepth);
+      end;
+      PruneMissingMarkedItems(L);
+      L.Invalidate;
+      FStatusUpdateSides := FStatusUpdateSides or ASide;
+      if not FStatusUpdatePending then
+        FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
+      if ASide = 1 then
+        PDF_Erstellung.Caption := 'Markiert: ' +
+          IntToStr(PDFCreationSelectionCount(L)) + ' => Erstellung starten!';
+    except
+      on E: Exception do
+      begin
+        if RefreshFailure <> '' then RefreshFailure := RefreshFailure + sLineBreak;
+        RefreshFailure := RefreshFailure + PanePaths[ASide] + ': ' + E.Message;
+      end;
+    end;
+  end;
+
 begin
-  if (AList = nil) or AList.IsEditing or ZipFolder(AList) then Exit;
+  if TransferUIActive or (AList = nil) or AList.IsEditing or ZipFolder(AList) then Exit;
   if AList = LMDShellList1 then begin Side := 1; Folder := LMDShellFolder1; end
   else if AList = LMDShellList2 then begin Side := 2; Folder := LMDShellFolder2; end
   else Exit;
-  if not Assigned(Folder.ActiveFolder) then Exit;
+  if FNetworkView[Side] or not Assigned(Folder.ActiveFolder) then Exit;
   FolderPath := ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName);
-  FileSystemFolder := (FolderPath <> '') and (ExtractFileDrive(FolderPath) <> '');
-  if FileSystemFolder and not DirectoryExists(FolderPath + '\') then Exit;
+  NetworkFolder := NetworkDeleteFolder(FolderPath);
+  if (Copy(FolderPath, 1, 2) = '\\') and not NetworkFolder then Exit;
+  FileSystemFolder := NetworkFolder or ((FolderPath <> '') and (ExtractFileDrive(FolderPath) <> ''));
+  if FileSystemFolder and not NetworkFolder and not DirectoryExists(FolderPath + '\') then Exit;
   if not FileSystemFolder and Permanent then Exit;
   if Assigned(FDeleteSelectionTimer) then FDeleteSelectionTimer.Enabled := False;
   CursorIndex := ListView_GetNextItem(AList.Handle, -1, LVNI_FOCUSED);
@@ -11769,14 +11870,77 @@ begin
          (Pos('*', P) > 0) or (Pos('?', P) > 0) or
          not SameText(ExcludeTrailingPathDelimiter(ExtractFileDir(
            ExcludeTrailingPathDelimiter(P))), FolderPath) or
-         (GetFileAttributes(PChar(P)) = INVALID_FILE_ATTRIBUTES) then
+         (not NetworkFolder and (GetFileAttributes(PChar(P)) = INVALID_FILE_ATTRIBUTES)) then
       begin
         MessageDlg('Die ausgewählten Einträge konnten nicht eindeutig ermittelt werden.',
           mtWarning, [mbOK], 0);
         Exit;
       end;
-      Multi := Multi + P + #0;
+      if not NetworkFolder then Multi := Multi + P + #0;
     end;
+    if Paths.Count = 0 then Exit;
+
+    if NetworkFolder then
+    begin
+      // Namen/Cursor gemeinsam mit den Pfaden sichern, bevor der
+      // modale Bestaetigungsdialog Shell-Aktualisierungen zulassen kann.
+      SetLength(Captions, Count);
+      SetLength(MarkKeys, Count);
+      for I := 0 to Count - 1 do
+      begin
+        Captions[I] := AList.Items[Rows[I]].Caption;
+        MarkKeys[I] := MarkedItemKey(Folder, AList, Rows[I]);
+      end;
+      BeginDeleteSelection(AList, Rows, CursorIndex);
+      // Windows-Papierkorb ist fuer Freigaben nicht verfuegbar. Auch F8
+      // darf hier erst nach ausdruecklicher Warnung endgueltig loeschen.
+      if (MessageDlg('Die ausgewählten Dateien und Verzeichnisse auf dem Netzlaufwerk endgültig löschen?' +
+        sLineBreak + 'Sie werden nicht in den Windows-Papierkorb verschoben.',
+        mtWarning, [mbYes, mbNo], 0, mbNo) <> mrYes) or
+        not Assigned(Folder.ActiveFolder) or
+        not SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FolderPath) then
+      begin
+        FDeleteRestorePending := False;
+        Exit;
+      end;
+
+      FolderKey := NetworkDeleteFolderKey(FolderPath);
+      CapturePane(1, LMDShellFolder1);
+      CapturePane(2, LMDShellFolder2);
+      Failure := '';
+      RefreshFailure := '';
+      Cancelled := False;
+      BeginSearchShellGuard;
+      try
+        try
+          RunNetworkDeleteBatch(Self, Paths, Removed, Cancelled, Failure);
+        except
+          on E: Exception do Failure := E.Message;
+        end;
+      finally
+        EndSearchShellGuard;
+        // Auch bei Abbruch/Fehler koennen Eintraege bereits geloescht sein.
+        // Shell-Nachrichten erst freigeben, dann den sichtbaren Stand laden.
+        try
+          ClearTransferredSelection(AList, Paths, Removed, MarkKeys);
+        finally
+          RefreshDeletedPane(1, LMDShellList1, LMDShellFolder1);
+          RefreshDeletedPane(2, LMDShellList2, LMDShellFolder2);
+          FinishTransferCursor(AList, Rows, Captions, Removed, True, True);
+        end;
+      end;
+      if Cancelled then
+        MessageDlg('Löschvorgang abgebrochen. Bereits gelöschte Einträge bleiben gelöscht.',
+          mtInformation, [mbOK], 0);
+      if Failure <> '' then
+        MessageDlg(Failure + sLineBreak + 'Bereits gelöschte Einträge bleiben gelöscht.',
+          mtWarning, [mbOK], 0);
+      if RefreshFailure <> '' then
+        MessageDlg('Dateiansicht konnte nicht vollständig aktualisiert werden:' +
+          sLineBreak + RefreshFailure, mtWarning, [mbOK], 0);
+      Exit;
+    end;
+
     if Multi = '' then Exit;
     BeginDeleteSelection(AList, Rows, CursorIndex);
     if Permanent and
@@ -14268,6 +14432,35 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Alt+Pfeil runter oeffnet die History der aktiven Seite. Vor der
+  // History-, LMD- und VCL-Tastenverarbeitung abfangen (auch in Archiven).
+  if (Msg.message = WM_SYSKEYDOWN) and (Msg.wParam = VK_DOWN) and
+     FormLoaded and (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
+     (KeyDataToShiftState(LongInt(Msg.lParam)) * [ssShift, ssCtrl, ssAlt] = [ssAlt]) and
+     not FFolderTabBusy and not FHistoryMenuActive and not FDriveMenuActive and
+     not LMDShellList1.IsEditing and not LMDShellList2.IsEditing and
+     not StartBoxHasFocus and not Memo1.Focused and not MemoSearchOwnsFocus and
+     not (ActiveControl is TCustomEdit) and not (ActiveControl is TCustomComboBox) then
+  begin
+    Side := FActiveListSide;
+    if HistoryPopupVisible(1) or FavoritePopupVisible(1) then Side := 1
+    else if HistoryPopupVisible(2) or FavoritePopupVisible(2) then Side := 2
+    else if LMDShellList1.Focused then Side := 1
+    else if LMDShellList2.Focused then Side := 2
+    else if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then Side := 1
+    else if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then Side := 2;
+    if ((Side = 1) and HistoryBtnL.Enabled and HistoryBtnL.Visible) or
+       ((Side = 2) and HistoryBtnR.Enabled and HistoryBtnR.Visible) then
+    begin
+      Handled := True;
+      // Gedrueckthalten wiederholt den Befehl nicht; eine offene Liste
+      // bleibt offen, wie beim Tastenkürzel fuer die Favoriten.
+      if ((NativeUInt(Msg.lParam) and $40000000) = 0) and
+         not HistoryPopupVisible(Side) then
+        ShowHistoryPopup(Side);
+      Exit;
+    end;
+  end;
   if HandleHistoryMessage(Msg, Handled) then Exit;
   // Vor TranslateMessage abfangen: LMD darf nicht zusaetzlich ein
   // Backspace-Zeichen oder eine native Elternnavigation ausloesen.

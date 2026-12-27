@@ -25,6 +25,8 @@ type TTransferPrepare = reference to function(const Source: string): string;
     constructor Create;
     destructor Destroy; override;
   end;
+procedure RunNetworkDeleteBatch(AOwner: TForm; Paths: TStrings;
+  out Removed: TArray<Boolean>; out Cancelled: Boolean; out Failure: string);
 procedure RunArchiveProgress(AOwner: TForm; const Action: string; const Work: TProc);
 procedure ReportArchiveProgress(const Name: string; Index, Total: Integer);
 procedure ReportArchiveFileProgress(const Name: string; BytesRead, FileSize: Int64);
@@ -60,7 +62,7 @@ type
     CompleteUI: TProc;
     CompletingUI: Boolean;
     Total: Integer;
-    ArchiveMode: Boolean;
+    ArchiveMode, DeleteMode: Boolean;
     PreviousOnMessage: TMessageEvent;
     ShellWnd1, ShellWnd2: HWND;
     CurrentFile: string;
@@ -132,7 +134,12 @@ procedure TTransferProgress.StopClick(Sender: TObject);
 begin
   if CompletingUI or (InterlockedCompareExchange(CleanupFlag, 0, 0) <> 0) then Exit;
   InterlockedExchange(StopFlag, 1);
-  Info.Caption := 'Abbruch wird durchgeführt ...';
+  if DeleteMode then
+  begin
+    StopButton.Enabled := False;
+    Info.Caption := 'Abbruch angefordert – warte auf Netzlaufwerk ...';
+  end
+  else Info.Caption := 'Abbruch wird durchgeführt ...';
 end;
 
 procedure TTransferProgress.CheckClose(Sender: TObject; var CanClose: Boolean);
@@ -242,6 +249,18 @@ begin
     Bytes := CompletedBytes + CurrentBytes;
     Exact := CountsExact;
   finally System.TMonitor.Exit(Self); end;
+  if DeleteMode then
+  begin
+    // Keine rekursive Vorabzaehlung auf dem Netzwerk. Der obere Balken
+    // zeigt Aktivitaet, der untere nur nachweislich entfernte Hauptobjekte.
+    NewPosition := EnsureRange(InterlockedCompareExchange(ItemIndex, 0, 0), 0, Total);
+    TotalInfo.Caption := Format('Auswahl: %d von %d abgeschlossen', [NewPosition, Total]);
+    if Total > 0 then TotalBar.Position := Trunc(Int64(NewPosition) * 1000 / Total);
+    ByteInfo.Caption := Format('Gelöscht: %d Dateien, %d Verzeichnisse', [Files, Folders]);
+    if (F <> '') and (InterlockedCompareExchange(StopFlag, 0, 0) = 0) then
+      Info.Caption := ExtractFileName(ExcludeTrailingPathDelimiter(F));
+    Exit;
+  end;
   if IsDir then P := 0;
   P := EnsureRange(P, 0, 100);
   if Bar.Position <> P * 10 then Bar.Position := P * 10;
@@ -1305,6 +1324,223 @@ begin
     D.DirectoryMode := False;
     D.ItemPercent := P;
   finally System.TMonitor.Exit(D); end;
+end;
+
+
+// Netzwerkloeschung: exakte Dateisystempfade, kein Vorab-Durchlauf und
+// keine Shell-/VCL-Objekte im Worker. Reparse-Verzeichnisse nicht verfolgen.
+// Bei einem Fehler anhalten; bereits entfernte Eintraege bleiben entfernt.
+function NetworkDeleteExtendedPath(const P: string): string;
+begin
+  if Copy(P, 1, 4) = '\\?\' then Exit(P);
+  if Copy(P, 1, 2) = '\\' then Exit('\\?\UNC\' + Copy(P, 3, MaxInt));
+  Result := '\\?\' + P;
+end;
+
+procedure CheckNetworkDeleteStop(D: TTransferProgress);
+begin
+  if InterlockedCompareExchange(D.StopFlag, 0, 0) <> 0 then Abort;
+end;
+
+procedure NetworkDeleteError(const P: string; Code: DWORD);
+begin
+  raise Exception.CreateFmt('Löschen fehlgeschlagen: %s%s%s (Windows-Fehler %d)',
+    [P, sLineBreak, SysErrorMessage(Code), Code]);
+end;
+
+type
+  TNetworkDeleteChild = record
+    Name: string;
+    Attributes: DWORD;
+  end;
+
+procedure DeleteNetworkEntry(D: TTransferProgress; const P: string; Attr: DWORD; Depth: Integer);
+var
+  DirHandle, FindHandle: THandle;
+  Data: TWin32FindData;
+  FileInfo: TByHandleFileInformation;
+  Code: DWORD;
+  E, Name: string;
+  Children: TList<TNetworkDeleteChild>;
+  Child: TNetworkDeleteChild;
+begin
+  CheckNetworkDeleteStop(D);
+  E := NetworkDeleteExtendedPath(P);
+  D.SetCurrent(P, (Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0);
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+  begin
+    if not Winapi.Windows.DeleteFile(PChar(E)) then NetworkDeleteError(P, GetLastError);
+    System.TMonitor.Enter(D);
+    try Inc(D.CompletedFiles); finally System.TMonitor.Exit(D); end;
+    Exit;
+  end;
+
+  if Depth > 256 then
+    raise Exception.Create('Zu tief verschachteltes Verzeichnis: ' + P);
+  if (Attr and FILE_ATTRIBUTE_REPARSE_POINT) = 0 then
+  begin
+    // Nur ein echtes Verzeichnis durchlaufen. Handle ohne FILE_SHARE_DELETE
+    // verhindert dessen Austausch/Umbenennung waehrend des Durchlaufs.
+    DirHandle := Winapi.Windows.CreateFile(PChar(E), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS or FILE_FLAG_OPEN_REPARSE_POINT, 0);
+    if DirHandle = INVALID_HANDLE_VALUE then NetworkDeleteError(P, GetLastError);
+    try
+      if not GetFileInformationByHandle(DirHandle, FileInfo) then
+        NetworkDeleteError(P, GetLastError);
+      if (FileInfo.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        NetworkDeleteError(P, ERROR_DIRECTORY);
+      if (FileInfo.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) = 0 then
+      begin
+        // Je Verzeichnis nur dessen direkte Eintraege lesen und den
+        // Suchhandle schliessen, bevor geloescht wird. So kann die eigene
+        // Loeschung die SMB-Aufzaehlung nicht durcheinanderbringen.
+        // Keine rekursive Vorabzaehlung und keine Dateiinhalte lesen.
+        Children := TList<TNetworkDeleteChild>.Create;
+        try
+          CheckNetworkDeleteStop(D);
+          FindHandle := Winapi.Windows.FindFirstFile(PChar(IncludeTrailingPathDelimiter(E) + '*'), Data);
+          if FindHandle = INVALID_HANDLE_VALUE then
+          begin
+            Code := GetLastError;
+            if not (Code in [ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES]) then NetworkDeleteError(P, Code);
+          end
+          else
+          try
+            repeat
+              CheckNetworkDeleteStop(D);
+              Name := string(PChar(@Data.cFileName[0]));
+              if (Name <> '.') and (Name <> '..') then
+              begin
+                Child.Name := Name;
+                Child.Attributes := Data.dwFileAttributes;
+                Children.Add(Child);
+              end;
+              CheckNetworkDeleteStop(D);
+              if not Winapi.Windows.FindNextFile(FindHandle, Data) then
+              begin
+                Code := GetLastError;
+                if Code <> ERROR_NO_MORE_FILES then NetworkDeleteError(P, Code);
+                Break;
+              end;
+            until False;
+          finally
+            Winapi.Windows.FindClose(FindHandle);
+          end;
+          for Child in Children do
+            DeleteNetworkEntry(D, IncludeTrailingPathDelimiter(P) + Child.Name,
+              Child.Attributes, Depth + 1);
+        finally
+          Children.Free;
+        end;
+      end;
+    finally
+      CloseHandle(DirHandle);
+    end;
+  end;
+
+  // RemoveDirectory entfernt nur das Verzeichnis bzw. den Link selbst.
+  // Es wird niemals ein Reparse-Ziel rekursiv geloescht.
+  CheckNetworkDeleteStop(D);
+  D.SetCurrent(P, True);
+  if not Winapi.Windows.RemoveDirectory(PChar(E)) then NetworkDeleteError(P, GetLastError);
+  System.TMonitor.Enter(D);
+  try Inc(D.CompletedFolders); finally System.TMonitor.Exit(D); end;
+end;
+
+procedure RunNetworkDeleteBatch(AOwner: TForm; Paths: TStrings;
+  out Removed: TArray<Boolean>; out Cancelled: Boolean; out Failure: string);
+var
+  D: TTransferProgress;
+  Snapshot: TStringList;
+  Results: TArray<Boolean>;
+  C: Boolean;
+  ErrorText: string;
+  PPI: Integer;
+begin
+  Removed := nil;
+  Cancelled := False;
+  Failure := '';
+  C := False;
+  ErrorText := '';
+  SetLength(Results, Paths.Count);
+  Snapshot := TStringList.Create;
+  try
+    Snapshot.Assign(Paths);
+    D := TTransferProgress.CreateNew(AOwner);
+    Inc(TransferUIDepth);
+    try
+      D.DeleteMode := True;
+      D.Total := Snapshot.Count;
+      D.HandleNeeded;
+      PPI := D.CurrentPPI;
+      if PPI <= 0 then PPI := 96;
+      BuildProgressControls(D, AOwner, 'Netzlaufwerk – Löschen', PPI);
+      D.Timer.Enabled := False;
+      D.Bar.Style := pbstMarquee;
+      D.Info.Caption := 'Löschvorgang wird vorbereitet ...';
+      D.TotalInfo.Caption := Format('Auswahl: 0 von %d abgeschlossen', [D.Total]);
+      D.ByteInfo.Caption := 'Gelöscht: 0 Dateien, 0 Verzeichnisse';
+      D.Worker := TThread.CreateAnonymousThread(procedure
+        var
+          I: Integer;
+          P: string;
+          Attr: DWORD;
+        begin
+          try
+            try
+              for I := 0 to Snapshot.Count - 1 do
+              begin
+                CheckNetworkDeleteStop(D);
+                P := ExcludeTrailingPathDelimiter(Snapshot[I]);
+                D.SetCurrent(P, False);
+                Attr := GetFileAttributes(PChar(NetworkDeleteExtendedPath(P)));
+                if Attr = INVALID_FILE_ATTRIBUTES then NetworkDeleteError(P, GetLastError);
+                DeleteNetworkEntry(D, P, Attr, 0);
+                Results[I] := True;
+                InterlockedIncrement(D.ItemIndex);
+              end;
+            except
+              on E: EAbort do C := True;
+              on E: Exception do ErrorText := E.Message;
+            end;
+          finally
+            InterlockedExchange(D.FinishedFlag, 1);
+          end;
+        end);
+      D.Worker.FreeOnTerminate := False;
+      try
+        if Assigned(FreePDF64_Form) then
+        begin
+          if FreePDF64_Form.LMDShellList1.HandleAllocated then D.ShellWnd1 := FreePDF64_Form.LMDShellList1.Handle;
+          if FreePDF64_Form.LMDShellList2.HandleAllocated then D.ShellWnd2 := FreePDF64_Form.LMDShellList2.Handle;
+        end;
+        D.PreviousOnMessage := Application.OnMessage;
+        Application.OnMessage := D.ObserveMessage;
+        try
+          D.Worker.Start;
+          D.Timer.Enabled := True;
+          D.ShowModal;
+          D.CollectShellMessages;
+        finally
+          Application.OnMessage := D.PreviousOnMessage;
+        end;
+      finally
+        D.Timer.Enabled := False;
+        InterlockedExchange(D.StopFlag, 1);
+        D.Worker.WaitFor;
+        D.Worker.Free;
+      end;
+      Removed := Results;
+      Cancelled := C;
+      Failure := ErrorText;
+    finally
+      D.Free;
+      Dec(TransferUIDepth);
+    end;
+  finally
+    Snapshot.Free;
+  end;
 end;
 
 procedure RunArchiveProgress(AOwner: TForm; const Action: string; const Work: TProc);

@@ -276,9 +276,10 @@ begin
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
     '@Verzeichnis-History' + #10 +
     'Pfeil neben Favoriten|Eigene History-Liste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
+    'Alt+Pfeil runter|Verzeichnis-History des aktiven Dateifensters öffnen, auch im Archivmodus.' + #10 +
     'Linksklick oder Eingabetaste|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
     'Rechtsklick|Kontextmenü öffnen, die History-Liste bleibt sichtbar. In neuer Registerkarte links öffnen oder In neuer Registerkarte rechts öffnen wählen. Die bisherigen Registerkarten bleiben erhalten, auch bei geöffnetem Archiv. Eintrag entfernen löscht nur den ausgewählten History-Eintrag, nicht das Verzeichnis.' + #10 +
-    'Mauszeiger oder Cursortasten|Einträge blau hervorheben und mit Bild hoch/runter, Pos1 oder Ende durch die History blättern. Das kompakte Menü mit Ordnersymbolen passt sich den Pfaden und der verfügbaren Breite und Höhe des jeweiligen Dateifensters an. Ohne sichtbare Scrollbalken kann mit dem Mausrad oder den Pfeiltasten geblättert werden; bei abgeschnittenen Pfaden zeigt ein Tooltip den vollständigen Verzeichnispfad.' + #10 +
+    'Mauszeiger oder Cursortasten|Einträge blau hervorheben und mit Bild hoch/runter, Pos1 oder Ende durch die History blättern. Das kompakte Menü mit Ordnersymbolen passt sich den Pfaden und der verfügbaren Breite und Höhe des jeweiligen Dateifensters an. Bei Platzmangel erscheint ein vertikaler Scrollbalken. Alternativ kann mit dem Mausrad oder den Pfeiltasten geblättert werden; bei abgeschnittenen Pfaden zeigt ein Tooltip den vollständigen Verzeichnispfad.' + #10 +
     'Esc oder Klick außerhalb|Die History-Liste schließen, ohne das aktuelle Verzeichnis zu wechseln.' + #10 +
     'Nicht erreichbare Einträge werden beim Öffnungsversuch automatisch aus ihrer History entfernt.' + #10 +
     'Pro Dateifenster werden maximal 200 Verzeichnisse in der History gespeichert. Zuletzt verwendete Verzeichnisse stehen oben. Beim Beenden von FreePDF64 werden beide History-Listen automatisch in FreePDF64.ini gespeichert.' + #10 +
