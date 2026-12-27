@@ -278,10 +278,12 @@ begin
     'Pfeil neben Favoriten|Eigene History-Liste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
     'Alt+Pfeil runter|Verzeichnis-History des aktiven Dateifensters öffnen, auch im Archivmodus.' + #10 +
     'Linksklick oder Eingabetaste|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
+    'Strg+Linksklick|Das History-Verzeichnis in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten, auch bei geöffnetem Archiv.' + #10 +
     'Rechtsklick|Kontextmenü öffnen, die History-Liste bleibt sichtbar. In neuer Registerkarte links öffnen oder In neuer Registerkarte rechts öffnen wählen. Die bisherigen Registerkarten bleiben erhalten, auch bei geöffnetem Archiv. Eintrag entfernen löscht nur den ausgewählten History-Eintrag, nicht das Verzeichnis.' + #10 +
     'Mauszeiger oder Cursortasten|Einträge blau hervorheben und mit Bild hoch/runter, Pos1 oder Ende durch die History blättern. Das kompakte Menü mit Ordnersymbolen passt sich den Pfaden und der verfügbaren Breite und Höhe des jeweiligen Dateifensters an. Bei Platzmangel erscheint ein vertikaler Scrollbalken. Alternativ kann mit dem Mausrad oder den Pfeiltasten geblättert werden; bei abgeschnittenen Pfaden zeigt ein Tooltip den vollständigen Verzeichnispfad.' + #10 +
     'Esc oder Klick außerhalb|Die History-Liste schließen, ohne das aktuelle Verzeichnis zu wechseln.' + #10 +
     'Nicht erreichbare Einträge werden beim Öffnungsversuch automatisch aus ihrer History entfernt.' + #10 +
+    'Verzeichnis-History löschen|Beide History-Listen nach Bestätigung leeren, ohne die Verzeichnisse zu löschen.' + #10 +
     'Pro Dateifenster werden maximal 200 Verzeichnisse in der History gespeichert. Zuletzt verwendete Verzeichnisse stehen oben. Beim Beenden von FreePDF64 werden beide History-Listen automatisch in FreePDF64.ini gespeichert.' + #10 +
     '@Dateiattribute' + #10 +
     'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
@@ -342,8 +344,14 @@ begin
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
     'F7|Neuen Ordner erstellen (nur ZIP).' + #10 +
     'F8 / Entf / Umschalt+F8 / Umschalt+Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
-    'Rücktaste|Eine Ebene nach oben wechseln.' + #10 +
-    'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.');
+    'Rücktaste / .. öffnen|Eine Ebene nach oben wechseln. Auf der obersten Ebene eines inneren Archivs zum übergeordneten Archiv zurückkehren.' + #10 +
+    'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.' + #10 +
+    '@Verschachtelte Archive' + #10 +
+    'Doppelklick oder Enter|Ein unterstütztes Archiv innerhalb eines Archivs direkt in derselben FreePDF64-Dateiliste öffnen, auch über mehrere Ebenen.' + #10 +
+    'Innere Archive sind schreibgeschützt. Vorschau (F3), Schnellsuche und Kopieren (F5) in normale Verzeichnisse sind möglich. Bearbeiten, Bewegen, Löschen und Kopieren in innere Archive sind nicht möglich.' + #10 +
+    '@Temporäre Arbeitsdateien' + #10 +
+    'FreePDF64 bereinigt nicht mehr benötigte eigene ZIP-Tempordner automatisch, soweit das gefahrlos möglich ist. Bei älteren oder nicht eindeutig zuordenbaren externen Arbeitskopien kann beim Beenden eine Rückfrage erscheinen.' + #10 +
+    'Behalten ist die Standardaktion. Endgültig löschen nur wählen, wenn alle betreffenden externen Programme geschlossen sind und die Dateien nicht mehr benötigt werden. Gesperrte, zur Löschung freigegebene Dateien werden bei einem späteren Start erneut geprüft.');
   FChapters.Add('Suche');
   FContent.Add('@Funktionsübersicht' + #10 +
     'F1|Funktionsübersicht öffnen. Das Suchfeld ist beim Öffnen leer. Die Volltextsuche startet während der Eingabe.' + #10 +
