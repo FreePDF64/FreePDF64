@@ -1319,6 +1319,7 @@ function SearchZipPreview(const Source: string; out Root: string): string;
 procedure SearchZipImage(const Source: string);
 procedure OpenSearchEditor(const Source: string; const AEditor: string = '');
 procedure SearchZipCleanup(const Root: string);
+procedure CleanupFinishedZipSession;
 function SearchZipTempRoot: string;
 procedure SearchZipPDF(const Source: string);
 procedure SearchZipRemove(Paths: TStrings);
@@ -3650,6 +3651,8 @@ begin
   SaveZipColumnWidths(2);
   FreeAndNil(FZipViews[1]);
   FreeAndNil(FZipViews[2]);
+  // Die Vorschau und alle Archiv-Ebenen haben ihre Handles bereits freigegeben.
+  CleanupFinishedZipSession;
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
@@ -6158,12 +6161,12 @@ var
     if A = 1 then Result := LMDShellList1 else Result := LMDShellList2;
   end;
   procedure ApplyLocation(Dest, Source: Integer; CopyMarks: Boolean);
-  var F: TLMDShellFolder; M: TMessage; State: TStringList; SameArchive: Boolean; I: Integer;
+  var F: TLMDShellFolder; M: TMessage; SameArchive: Boolean;
   begin
     F := FolderFor(Dest);
     SameArchive := False;
     if WasZip[Source] and Assigned(FZipViews[Dest]) then
-      SameArchive := SameText(FZipViews[Dest].ArchivePath, Paths[Source]);
+      SameArchive := SameText(FZipViews[Dest].RootArchivePath, Paths[Source]);
     if not SameArchive then
     begin
       ZipClosePane(Dest, False);
@@ -6186,18 +6189,10 @@ var
     begin
       if not Assigned(FZipViews[Dest]) then
         raise Exception.Create('Archiv nicht verfügbar: ' + Paths[Source]);
-      State := TStringList.Create;
-      try
-        // Beim Angleichen keine roten Markierungen duplizieren.
-        if CopyMarks then State.Assign(States[Source])
-        else
-          for I := 0 to Min(4, States[Source].Count - 1) do
-            State.Add(States[Source][I]);
-        FZipViews[Dest].LoadTabState(State);
-        ZipPathChanged(FZipViews[Dest]);
-      finally
-        State.Free;
-      end;
+      // Auch beim Angleichen die Archivkette übernehmen, aber keine
+      // roten Markierungen duplizieren.
+      FZipViews[Dest].LoadTabState(States[Source], CopyMarks);
+      ZipPathChanged(FZipViews[Dest]);
     end;
   end;
 begin
@@ -6215,7 +6210,7 @@ begin
       WasZip[Side] := Assigned(FZipViews[Side]);
       if WasZip[Side] then
       begin
-        Paths[Side] := FZipViews[Side].ArchivePath;
+        Paths[Side] := FZipViews[Side].RootArchivePath;
         FZipViews[Side].SaveTabState(States[Side]);
       end
       else
@@ -6449,8 +6444,18 @@ begin
   if C.Side = 2 then Folder := LMDShellFolder2
   else begin C.Side := 1; Folder := LMDShellFolder1; end;
   if Assigned(FZipViews[C.Side]) then
+  begin
+    // Der externe Suchprozess kann länger als die temporäre Archivansicht
+    // leben. Deshalb keine Arbeitskopie an ihn übergeben.
+    if FZipViews[C.Side].IsNested then
+    begin
+      MessageDlgCenter('Bitte die Schnellsuche (Strg+Umschalt+F) im inneren Archiv verwenden.',
+        mtInformation, [mbOK]);
+      Exit;
+    end;
     C.Path := IncludeTrailingBackslash(FZipViews[C.Side].ArchivePath) +
-      StringReplace(FZipViews[C.Side].InnerPath, '/', '\', [rfReplaceAll])
+      StringReplace(FZipViews[C.Side].InnerPath, '/', '\', [rfReplaceAll]);
+  end
   else if Assigned(Folder.ActiveFolder) then
     C.Path := Folder.ActiveFolder.PathName;
   if C.Path = '' then C.Path := ExtractFilePath(Application.ExeName);
@@ -8362,6 +8367,9 @@ end;
 const
   ZipCleanupSuffix = '.FreePDF64-cleanup';
   ZipCleanupHeader = 'FreePDF64 ZIP cleanup v2:';
+  ZipCleanupHeld = 'held'; // ausdruecklich behaltene Editor-Arbeitskopie
+  ZipCleanupShellUnknown = 'shell-unknown'; // keine eindeutige Prozesszuordnung
+  ZipCleanupViewerPrefix = 'viewer:'; // eigene portable Vorschau, mit Erzeuger-PID
 
 { Nur echte, von FreePDF64 erzeugte GUID-Verzeichnisse direkt unter TEMP.
   Unterverzeichnisse werden fuer die Registerkarten ebenfalls erkannt. }
@@ -8426,13 +8434,26 @@ end;
 
 // Eine separate Markierung kollidiert weder mit Archivdateinamen noch
 // mit der Uebergabe an den portablen Viewer.
+procedure WriteZipCleanupState(const Root, State: string);
+begin
+  if Root = '' then Exit;
+  TFile.WriteAllText(Root + ZipCleanupSuffix,
+    ZipCleanupHeader + State, TEncoding.ASCII);
+end;
+
 procedure MarkZipRoot(const Root: string; Owner: DWORD);
 begin
-  TFile.WriteAllText(Root + ZipCleanupSuffix,
-    ZipCleanupHeader + IntToStr(Int64(Owner)), TEncoding.ASCII);
+  WriteZipCleanupState(Root, IntToStr(Int64(Owner)));
 end;
 
 procedure ReleaseZipRootForExternalUse(const Root: string);
+begin
+  // Nicht mehr markerlos: bewusst behaltene Editor-Dateien von unbekannten
+  // Altlasten und den automatisch loeschbaren Arbeitsordnern unterscheiden.
+  WriteZipCleanupState(Root, ZipCleanupHeld);
+end;
+
+procedure RemoveZipCleanupMarker(const Root: string);
 var Marker: string; Attr, ErrorCode: DWORD;
 begin
   if Root = '' then Exit;
@@ -8458,7 +8479,7 @@ begin
      ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
   if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then Exit(True);
   Code := System.SysUtils.FindFirst(IncludeTrailingPathDelimiter(Path) + '*', faAnyFile, SR);
-  if Code <> 0 then Exit(Code = ERROR_FILE_NOT_FOUND);
+  if Code <> 0 then Exit((Code = ERROR_FILE_NOT_FOUND) or (Code = ERROR_NO_MORE_FILES));
   try
     repeat
       if (SR.Name <> '.') and (SR.Name <> '..') then
@@ -8472,41 +8493,113 @@ begin
   finally System.SysUtils.FindClose(SR); end;
 end;
 
+// Auch schreibgeschuetzte ZIP-Eintraege entfernen, aber keine Reparse-Punkte
+// verfolgen und keine Attribute fremder Hardlink-Dateien aendern.
+procedure ClearZipFileReadOnly(const Path: string; Attr: DWORD);
+var H: THandle; Info: TByHandleFileInformation; NewAttr: DWORD;
+begin
+  if (Attr and FILE_ATTRIBUTE_READONLY) = 0 then Exit;
+  H := Winapi.Windows.CreateFile(PChar(Path), FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, 0);
+  if H = INVALID_HANDLE_VALUE then RaiseLastOSError;
+  try
+    if not GetFileInformationByHandle(H, Info) then RaiseLastOSError;
+    if (Info.nNumberOfLinks <> 1) or
+       ((Info.dwFileAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then
+      raise Exception.Create('Verknüpfte Temp-Datei wird nicht verändert.');
+  finally CloseHandle(H); end;
+  NewAttr := Attr and not FILE_ATTRIBUTE_READONLY;
+  if NewAttr = 0 then NewAttr := FILE_ATTRIBUTE_NORMAL;
+  if not SetFileAttributes(PChar(Path), NewAttr) then RaiseLastOSError;
+end;
+
+procedure RemoveZipTree(const Path: string);
+var Attr, ErrorCode: DWORD; SR: TSearchRec; Code: Integer; Child: string;
+begin
+  Attr := GetFileAttributes(PChar(Path));
+  if Attr = INVALID_FILE_ATTRIBUTES then
+  begin
+    ErrorCode := GetLastError;
+    if (ErrorCode = ERROR_FILE_NOT_FOUND) or (ErrorCode = ERROR_PATH_NOT_FOUND) then Exit;
+    RaiseLastOSError(ErrorCode);
+  end;
+  if (Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+    raise Exception.Create('Verknüpfung im Temp-Verzeichnis wird nicht verfolgt.');
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+  begin
+    if Winapi.Windows.DeleteFile(PChar(Path)) then Exit;
+    ErrorCode := GetLastError;
+    if (ErrorCode = ERROR_FILE_NOT_FOUND) or (ErrorCode = ERROR_PATH_NOT_FOUND) then Exit;
+    if (ErrorCode <> ERROR_ACCESS_DENIED) or
+       ((Attr and FILE_ATTRIBUTE_READONLY) = 0) then RaiseLastOSError(ErrorCode);
+    ClearZipFileReadOnly(Path, Attr);
+    if not Winapi.Windows.DeleteFile(PChar(Path)) then RaiseLastOSError;
+    Exit;
+  end;
+  Code := System.SysUtils.FindFirst(IncludeTrailingPathDelimiter(Path) + '*', faAnyFile, SR);
+  if Code = 0 then
+  try
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+      begin
+        Child := IncludeTrailingPathDelimiter(Path) + SR.Name;
+        RemoveZipTree(Child);
+      end;
+      Code := System.SysUtils.FindNext(SR);
+    until Code <> 0;
+    if Code <> ERROR_NO_MORE_FILES then RaiseLastOSError(Code);
+  finally System.SysUtils.FindClose(SR); end
+  else if (Code <> ERROR_FILE_NOT_FOUND) and (Code <> ERROR_NO_MORE_FILES) then
+    RaiseLastOSError(Code);
+  // RemoveDirectory folgt keinem Reparse-Punkt.
+  if not Winapi.Windows.RemoveDirectory(PChar(Path)) then
+  begin
+    ErrorCode := GetLastError;
+    if (ErrorCode <> ERROR_FILE_NOT_FOUND) and
+       (ErrorCode <> ERROR_PATH_NOT_FOUND) then RaiseLastOSError(ErrorCode);
+  end;
+end;
+
 procedure DeleteZipRoot(const Root: string);
-var Attr: DWORD;
+var Attr, ErrorCode: DWORD;
 begin
   if (Root = '') or not SameText(ZipTempRootOfPath(Root),
     ExcludeTrailingPathDelimiter(Root)) then Exit;
   try
     Attr := GetFileAttributes(PChar(Root));
-    if (Attr <> INVALID_FILE_ATTRIBUTES) and
-       ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Exit;
-    if TDirectory.Exists(Root) then
+    if Attr = INVALID_FILE_ATTRIBUTES then
     begin
-      if not FileExists(Root + ZipCleanupSuffix) and
-         not ZipTreeSafeForCleanup(Root) then Exit;
-      TDirectory.Delete(Root, True);
+      ErrorCode := GetLastError;
+      if (ErrorCode <> ERROR_FILE_NOT_FOUND) and (ErrorCode <> ERROR_PATH_NOT_FOUND) then
+        RaiseLastOSError(ErrorCode);
+    end
+    else
+    begin
+      if ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) or
+         ((Attr and FILE_ATTRIBUTE_DIRECTORY) = 0) then Exit;
+      // Auch bei vorhandenem Marker nie Junctions/Symlinks rekursiv verfolgen.
+      if not ZipTreeSafeForCleanup(Root) then Exit;
+      RemoveZipTree(Root);
     end;
-    ReleaseZipRootForExternalUse(Root);
+    RemoveZipCleanupMarker(Root);
   except
     on E: Exception do
       try
-        // Nur ausdruecklich zur Loeschung freigegebene Ordner vormerken.
+        // Gesperrte/noch verwendete Dateien beim naechsten Start versuchen.
         if DirectoryExists(Root) then MarkZipRoot(Root, 0);
-        TFile.AppendAllText(TPath.Combine(ExtractFilePath(ParamStr(0)),
-          'FreePDF_Error.log'), DateTimeToStr(Now) + ' ZIP: ' + Root +
-          ' - ' + E.Message + sLineBreak, TEncoding.UTF8);
+        OutputDebugString(PChar('FreePDF64 ZIP cleanup: ' + Root + ' - ' + E.Message));
       except
-        OutputDebugString(PChar('FreePDF64 ZIP: ' + Root + ' - ' + E.Message));
+        OutputDebugString(PChar('FreePDF64 ZIP cleanup: ' + Root + ' - ' + E.Message));
       end;
   end;
 end;
 
-function ZipCleanupOwnerGone(Owner: Integer): Boolean;
+function ZipCleanupOwnerGone(Owner: Int64): Boolean;
 var H: THandle;
 begin
   if Owner = 0 then Exit(True); // explizite Loeschfreigabe
-  if Owner < 0 then Exit(False);
+  if (Owner < 0) or (Owner > High(DWORD)) then Exit(False);
   H := OpenProcess(SYNCHRONIZE, False, DWORD(Owner));
   if H = 0 then Exit(GetLastError = ERROR_INVALID_PARAMETER);
   try
@@ -8532,52 +8625,261 @@ begin
   finally Stream.Free; end;
 end;
 
+function ZipCleanupPathMissing(const Path: string): Boolean;
+var Attr, ErrorCode: DWORD;
+begin
+  Attr := GetFileAttributes(PChar(Path));
+  if Attr <> INVALID_FILE_ATTRIBUTES then Exit(False);
+  ErrorCode := GetLastError;
+  Result := (ErrorCode = ERROR_FILE_NOT_FOUND) or (ErrorCode = ERROR_PATH_NOT_FOUND);
+end;
+
+function ZipCleanupDirectory(const Root: string): Boolean;
+var Attr: DWORD;
+begin
+  Result := False;
+  if not SameText(ZipTempRootOfPath(Root), Root) then Exit;
+  Attr := GetFileAttributes(PChar(Root));
+  Result := (Attr <> INVALID_FILE_ATTRIBUTES) and
+    ((Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+    ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) = 0);
+end;
+
+function ZipTempOldEnough(const Path: string; Seconds: Cardinal;
+  UseLastWrite: Boolean = False): Boolean;
+var Data: WIN32_FILE_ATTRIBUTE_DATA; NowTime, FileTime: TFileTime; Stamp, Current: UInt64;
+begin
+  Result := False;
+  if not GetFileAttributesEx(PChar(Path), GetFileExInfoStandard, @Data) then Exit;
+  GetSystemTimeAsFileTime(NowTime);
+  Current := (UInt64(NowTime.dwHighDateTime) shl 32) or NowTime.dwLowDateTime;
+  if UseLastWrite then FileTime := Data.ftLastWriteTime else FileTime := Data.ftCreationTime;
+  Stamp := (UInt64(FileTime.dwHighDateTime) shl 32) or FileTime.dwLowDateTime;
+  if Current < Stamp then Exit;
+  Result := Current - Stamp >= UInt64(Seconds) * 10000000;
+end;
+
+function PortableViewerMayBeRunning: Boolean;
+var H, Snapshot: THandle; Entry: TProcessEntry32;
+begin
+  // Der portable Viewer ist eine Eininstanz-Anwendung und kann an eine
+  // bereits laufende Instanz weiterleiten. Ein Starter-PID reicht nicht.
+  Result := True;
+  H := OpenMutex(SYNCHRONIZE, False, 'Local\FreePDF64ViewerPortable.SingleInstance.v1');
+  if H <> 0 then
+  begin CloseHandle(H); Exit; end;
+  if GetLastError <> ERROR_FILE_NOT_FOUND then Exit;
+  Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if Snapshot = INVALID_HANDLE_VALUE then Exit;
+  try
+    Entry := Default(TProcessEntry32);
+    Entry.dwSize := SizeOf(Entry);
+    if not Process32First(Snapshot, Entry) then Exit;
+    repeat
+      if SameText(ExtractFileName(Entry.szExeFile), 'FreePDF64ViewerPortable.exe') then Exit;
+    until not Process32Next(Snapshot, Entry);
+    Result := GetLastError <> ERROR_NO_MORE_FILES;
+  finally CloseHandle(Snapshot); end;
+end;
+
+function ZipOwnerFinished(Owner: Int64; IncludeCurrentOwner: Boolean): Boolean;
+begin
+  Result := (IncludeCurrentOwner and (Owner = Int64(GetCurrentProcessId))) or
+    ZipCleanupOwnerGone(Owner);
+end;
+
+procedure SweepZipTempRoots(IncludeCurrentOwner: Boolean);
+var R, Marker, Value, State: string; Owner: Int64; Pending: Boolean;
+begin
+  try
+    for R in TDirectory.GetDirectories(TPath.GetTempPath, 'FreePDF64-*') do
+      try
+        if not ZipCleanupDirectory(R) then Continue;
+        Pending := False;
+        Marker := R + ZipCleanupSuffix;
+        if ReadZipCleanupMarker(Marker, Value) then
+        begin
+          if StartsText(ZipCleanupHeader, Value) then
+          begin
+            State := Copy(Value, Length(ZipCleanupHeader)+1, MaxInt);
+            if TryStrToInt64(State, Owner) then
+              Pending := ZipOwnerFinished(Owner, IncludeCurrentOwner)
+            else if StartsText(ZipCleanupViewerPrefix, State) and
+              TryStrToInt64(Copy(State, Length(ZipCleanupViewerPrefix)+1, MaxInt), Owner) then
+              // Nur ausdruecklich als disposable markierte Viewer-Vorschauen,
+              // nachdem Erzeuger fertig und keine Viewer-Instanz mehr aktiv ist.
+              Pending := ZipOwnerFinished(Owner, IncludeCurrentOwner) and
+                ZipTempOldEnough(Marker, 60, True) and not PortableViewerMayBeRunning;
+            // "held" und "shell-unknown" niemals automatisch loeschen.
+          end;
+        end
+        else if ZipCleanupPathMissing(Marker) then
+        begin
+          if ReadZipCleanupMarker(TPath.Combine(R, '.FreePDF64-delete-pending'), Value) then
+            Pending := Value = 'FreePDF64 ZIP cleanup v1'
+          else if ZipTempOldEnough(R, 300) then
+            // Markerlose leere Altordner gefahrlos entfernen. Bei Inhalt
+            // scheitert RemoveDirectory; kein rekursives Loeschen ohne Freigabe.
+            Winapi.Windows.RemoveDirectory(PChar(R));
+        end;
+        if Pending then DeleteZipRoot(R);
+      except
+        on E: Exception do OutputDebugString(PChar(E.Message));
+      end;
+    for Marker in TDirectory.GetFiles(TPath.GetTempPath, 'FreePDF64-*' + ZipCleanupSuffix) do
+    try
+      R := Copy(Marker, 1, Length(Marker)-Length(ZipCleanupSuffix));
+      if SameText(ZipTempRootOfPath(R), R) and ZipCleanupPathMissing(R) and
+         ReadZipCleanupMarker(Marker, Value) and StartsText(ZipCleanupHeader, Value) then
+      begin
+        State := Copy(Value, Length(ZipCleanupHeader)+1, MaxInt);
+        if TryStrToInt64(State, Owner) then
+        begin
+          if ZipOwnerFinished(Owner, IncludeCurrentOwner) then RemoveZipCleanupMarker(R);
+        end
+        else if (State = ZipCleanupHeld) or (State = ZipCleanupShellUnknown) or
+          StartsText(ZipCleanupViewerPrefix, State) then
+          RemoveZipCleanupMarker(R); // der zugehoerige Ordner fehlt bereits
+      end;
+    except
+      on E: Exception do OutputDebugString(PChar(E.Message));
+    end;
+  except
+    on E: Exception do OutputDebugString(PChar(E.Message));
+  end;
+end;
+
 procedure RetryPendingZipCleanup;
 begin
   TThread.CreateAnonymousThread(
     procedure
-    var R, Marker, Value: string; Owner: Integer; Pending: Boolean; Attr: DWORD;
     begin
-      try
-        for R in TDirectory.GetDirectories(TPath.GetTempPath, 'FreePDF64-*') do
-          try
-            if not SameText(ZipTempRootOfPath(R), R) then Continue;
-            Attr := GetFileAttributes(PChar(R));
-            if (Attr = INVALID_FILE_ATTRIBUTES) or
-               ((Attr and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then Continue;
-            Pending := False;
-            Marker := R + ZipCleanupSuffix;
-            if ReadZipCleanupMarker(Marker, Value) then
-            begin
-              if StartsText(ZipCleanupHeader, Value) and
-                 TryStrToInt(Copy(Value, Length(ZipCleanupHeader)+1, MaxInt), Owner) then
-                Pending := ZipCleanupOwnerGone(Owner);
-            end
-            else if not FileExists(Marker) then
-              if ReadZipCleanupMarker(TPath.Combine(R, '.FreePDF64-delete-pending'), Value) then
-                Pending := Value = 'FreePDF64 ZIP cleanup v1';
-            // Unmarkierte alte Ordner und bewusst behaltene Editor-/Viewer-
-            // Dateien niemals allein anhand des Namens automatisch entfernen.
-            if Pending and ZipTreeSafeForCleanup(R) then DeleteZipRoot(R);
-          except
-            on E: Exception do OutputDebugString(PChar(E.Message));
-          end;
-        // Nach einem Absturz zwischen Ordner- und Markerloeschung kann nur
-        // noch die kleine Markierungsdatei existieren.
-        for Marker in TDirectory.GetFiles(TPath.GetTempPath, 'FreePDF64-*' + ZipCleanupSuffix) do
+      SweepZipTempRoots(False);
+    end).Start;
+end;
+
+procedure CleanupFinishedZipSession;
+begin
+  // Synchroner Abschluss: kein Aufraeum-Thread, der beim Prozessende
+  // abgebrochen wird. Nur eigene oder eindeutig beendete Besitzer.
+  SweepZipTempRoots(True);
+end;
+
+function UnclaimedZipRoot(const Root: string): Boolean;
+var Value, Marker: string;
+begin
+  Result := False;
+  if not ZipCleanupDirectory(Root) then Exit;
+  Marker := Root + ZipCleanupSuffix;
+  if ReadZipCleanupMarker(Marker, Value) then
+    Result := Value = ZipCleanupHeader + ZipCleanupShellUnknown
+  else if ZipCleanupPathMissing(Marker) and ZipTempOldEnough(Root, 300) then
+    // Alte Versionen entfernten bei externer Oeffnung den Marker komplett.
+    Result := ZipCleanupPathMissing(TPath.Combine(Root, '.FreePDF64-delete-pending'));
+end;
+
+// Nativer Windows-TaskDialog: Schrift, Warnsymbol, Schaltflaechen und
+// Skalierung folgen automatisch dem Monitor des uebergebenen Hauptfensters.
+function ConfirmZipTempCleanupDialog(AOwner: TForm; Count: Integer): Boolean;
+var D: TTaskDialog; B: TTaskDialogButtonItem;
+begin
+  Result := False;
+  D := TTaskDialog.Create(AOwner);
+  try
+    D.Caption := 'FreePDF64 – ZIP-Tempordner bereinigen';
+    if Count = 1 then
+      D.Title := '1 temporärer ZIP-Ordner gefunden'
+    else
+      D.Title := Format('%d temporäre ZIP-Ordner gefunden', [Count]);
+    // Kurze Abschnitte statt einer ueber den Bildschirm reichenden Textzeile.
+    D.Text := 'Ältere oder extern geöffnete Ordner können' + sLineBreak +
+      'ungesicherte Arbeitskopien enthalten.' + sLineBreak + sLineBreak +
+      'Nur löschen, wenn alle betreffenden externen' + sLineBreak +
+      'Programme geschlossen sind und die Dateien' + sLineBreak +
+      'nicht mehr benötigt werden.';
+    D.MainIcon := tdiWarning;
+    D.CommonButtons := [];
+    D.Flags := [tfAllowDialogCancellation, tfPositionRelativeToWindow];
+    // Behalten ist die sichere Standardaktion, auch fuer Enter, Esc und X.
+    B := TTaskDialogButtonItem(D.Buttons.Add);
+    B.Caption := 'Behalten';
+    B.ModalResult := mrCancel;
+    B.Default := True;
+    B := TTaskDialogButtonItem(D.Buttons.Add);
+    B.Caption := 'Endgültig löschen';
+    B.ModalResult := mrYes;
+    B.Default := False;
+    if D.Execute(AOwner.Handle) then
+      Result := D.ModalResult = mrYes;
+  finally
+    D.Free;
+  end;
+end;
+
+procedure ShowZipTempCleanupRemaining(AOwner: TForm; Count: Integer);
+var D: TTaskDialog;
+begin
+  D := TTaskDialog.Create(AOwner);
+  try
+    D.Caption := 'FreePDF64 – ZIP-Tempordner bereinigen';
+    if Count = 1 then
+      D.Title := '1 Tempordner konnte nicht entfernt werden'
+    else
+      D.Title := Format('%d Tempordner konnten nicht entfernt werden', [Count]);
+    D.Text := 'Gesperrte Dateien werden bei einem' + sLineBreak +
+      'späteren Start erneut geprüft.';
+    D.MainIcon := tdiWarning;
+    D.CommonButtons := [tcbOk];
+    D.DefaultButton := tcbOk;
+    D.Flags := [tfAllowDialogCancellation, tfPositionRelativeToWindow];
+    D.Execute(AOwner.Handle);
+  finally
+    D.Free;
+  end;
+end;
+
+procedure ConfirmUnclaimedZipCleanup(AOwner: TForm);
+var Roots: TStringList; R: string; N, Failed: Integer;
+begin
+  Roots := TStringList.Create;
+  try
+    try
+      for R in TDirectory.GetDirectories(TPath.GetTempPath, 'FreePDF64-*') do
         try
-          R := Copy(Marker, 1, Length(Marker)-Length(ZipCleanupSuffix));
-          if SameText(ZipTempRootOfPath(R), R) and not DirectoryExists(R) and
-             ReadZipCleanupMarker(Marker, Value) and StartsText(ZipCleanupHeader, Value) and
-             TryStrToInt(Copy(Value, Length(ZipCleanupHeader)+1, MaxInt), Owner) then
-            if ZipCleanupOwnerGone(Owner) then System.SysUtils.DeleteFile(Marker);
+          if UnclaimedZipRoot(R) then
+          begin
+            // Leere Ordner sofort entfernen; fuer nichtleere Altlasten fragen.
+            if not Winapi.Windows.RemoveDirectory(PChar(R)) then
+              Roots.Add(R)
+            else RemoveZipCleanupMarker(R);
+          end;
         except
           on E: Exception do OutputDebugString(PChar(E.Message));
         end;
-      except
-        on E: Exception do OutputDebugString(PChar(E.Message));
-      end;
-    end).Start;
+      N := Roots.Count;
+      if N = 0 then Exit;
+      if not ConfirmZipTempCleanupDialog(AOwner, N) then Exit;
+      Failed := 0;
+      for R in Roots do
+        try
+          // Nach der Rueckfrage erneut pruefen. Keine inzwischen markierte
+          // Editor-Datei oder Arbeitsdatei eines anderen Prozesses loeschen.
+          if UnclaimedZipRoot(R) then
+          begin
+            // Die ausdrueckliche Freigabe bleibt auch bei einer Dateisperre
+            // erhalten, damit der naechste Start erneut bereinigen kann.
+            MarkZipRoot(R, 0);
+            DeleteZipRoot(R);
+          end;
+          if DirectoryExists(R) then Inc(Failed);
+        except
+          on E: Exception do Inc(Failed);
+        end;
+      if Failed > 0 then ShowZipTempCleanupRemaining(AOwner, Failed);
+    except
+      on E: Exception do OutputDebugString(PChar(E.Message));
+    end;
+  finally Roots.Free; end;
 end;
 
 function ZipTempRoot: string;
@@ -9168,7 +9470,7 @@ begin
     finally
       Stream.Free;
     end;
-    ReleaseZipRootForExternalUse(Root);
+    WriteZipCleanupState(Root, ZipCleanupViewerPrefix + IntToStr(Int64(GetCurrentProcessId)));
     if OpenTemporaryPDFPortable(PDF) then Root := '';
   finally
     DeleteZipRoot(Root);
@@ -9314,7 +9616,8 @@ begin
 end;
 
 procedure TFreePDF64_Form.ZipOpenFile(Sender: TObject);
-var P, Root, LocalName, A, E, WorkDir: string; Info: TShellExecuteInfo;
+var P, Root, LocalName, A, E, WorkDir, HandedRoot: string; Info: TShellExecuteInfo;
+  ExternalPID: DWORD;
   procedure WatchProcess(H: THandle; const Dir: string);
   begin
     TThread.CreateAnonymousThread(
@@ -9343,11 +9646,30 @@ begin
     WorkDir := ExtractFilePath(ParamStr(0));
     if SplitZipPath(P, A, E) then WorkDir := ExtractFileDir(A);
     Info.lpDirectory := PChar(WorkDir); Info.nShow := SW_SHOWNORMAL;
-    ReleaseZipRootForExternalUse(Root);
+    // Bis zur eindeutigen Prozesszuordnung nicht automatisch loeschen.
+    WriteZipCleanupState(Root, ZipCleanupShellUnknown);
     if not ShellExecuteEx(@Info) then RaiseLastOSError;
-    if Info.hProcess <> 0 then WatchProcess(Info.hProcess, Root);
-    // Ohne Prozesshandle keine sichere automatische Loeschung.
-    Root := '';
+    HandedRoot := Root; Root := ''; // die Datei ist bereits extern freigegeben
+    if Info.hProcess <> 0 then
+    begin
+      ExternalPID := GetProcessId(Info.hProcess);
+      if (ExternalPID <> 0) and (ExternalPID <> GetCurrentProcessId) then
+        try
+          // Auch nach einem Ende von FreePDF64 kann ein spaeterer Start den
+          // inzwischen beendeten externen Prozess erkennen.
+          MarkZipRoot(HandedRoot, ExternalPID);
+        except
+          on E: Exception do OutputDebugString(PChar(E.Message));
+        end;
+      if ExternalPID = GetCurrentProcessId then CloseHandle(Info.hProcess)
+      else
+        try
+          WatchProcess(Info.hProcess, HandedRoot);
+        except
+          CloseHandle(Info.hProcess);
+        end;
+    end;
+    // Ohne Prozesshandle erst nach Zustimmung beim Beenden bereinigen.
   except
     on E: Exception do
     begin
@@ -9902,6 +10224,12 @@ procedure TFreePDF64_Form.ZipPreviewCommand(EditMode: Boolean);
 var Paths: TStringList; P, Root, LocalName: string;
 begin
   if not (FActiveListSide in [1, 2]) or not Assigned(FZipViews[FActiveListSide]) then Exit;
+  if EditMode and FZipViews[FActiveListSide].IsNested then
+  begin
+    MessageDlgCenter('Das innere Archiv ist schreibgeschützt. Bitte die Datei zum Bearbeiten zuerst kopieren (F5).',
+      mtInformation, [mbOK]);
+    Exit;
+  end;
   Paths := TStringList.Create;
   try
     FZipViews[FActiveListSide].SelectedFilePaths(Paths);
@@ -10461,7 +10789,7 @@ begin
      (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
   Entry := '';
   if Assigned(FZipViews[Side]) then
-    Entry := ExtractFileDir(FZipViews[Side].ArchivePath)
+    Entry := ExtractFileDir(FZipViews[Side].RootArchivePath)
   else if Assigned(Folder.ActiveFolder) then
   begin
     if IsNetworkShellFolder(Folder) or StartsWithColons(Folder.ActiveFolder.PathName) then
@@ -13601,6 +13929,11 @@ end;
 
 procedure TFreePDF64_Form.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
+  // Kein Aufraeumen waehrend eines aktiven Dateitransfers.
+  if TransferUIActive then
+  begin Action := caNone; Exit; end;
+  // Nur beim tatsaechlichen Beenden, nicht beim Minimieren in den Tray.
+  ConfirmUnclaimedZipCleanup(Self);
   Application.Terminate;
 end;
 
@@ -15033,7 +15366,7 @@ begin
   if not (Sender is TFreePDFZipList) then Exit;
   V := TFreePDFZipList(Sender);
   V.UpdateSizeColumn;
-  P := IncludeTrailingBackslash(V.ArchivePath) +
+  P := IncludeTrailingBackslash(V.DisplayArchivePath) +
     StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]);
   if V = FZipViews[1] then
   begin
@@ -15196,6 +15529,8 @@ begin
         OnExitArchive := ZipExitRequest;
         OnPathChanged := ZipPathChanged;
         OnOpenFile := ZipOpenFile;
+        ExtractNested := ZipPreviewPath;
+        DeleteNested := DeleteZipRoot;
         LoadZipColumnWidths(Side);
         OpenArchive(Archive);
         SetIconSize(FFileIconSize);
@@ -16460,6 +16795,7 @@ function TFreePDF64_Form.ParentInput(AList: TLMDShellList; var Msg: TMessage): B
 var
   P: TPoint;
   Item: TListItem;
+  Side, SelectedCount: Integer;
 begin
   Result := False;
   case Msg.Msg of
@@ -16482,8 +16818,32 @@ begin
         if Msg.Msg = WM_LBUTTONDBLCLK then ParentNavigate(AList)
         else if Msg.Msg = WM_LBUTTONDOWN then
         begin
-          AList.SetFocus;
-          Item.Focused := True;
+          if AList = LMDShellList1 then Side := 1 else Side := 2;
+          FActiveListSide := Side;
+          if AList.CanFocus then AList.SetFocus;
+          // Der Eltern-Eintrag hat eine eigene Mausbehandlung: LMD fuehrt
+          // hier keine native Auswahl aus. Fokus alleine ist insbesondere
+          // mit der OneDrive-Statusspalte keine sichtbare blaue Markierung.
+          if (Msg.WParam and (MK_CONTROL or MK_SHIFT)) = 0 then
+          begin
+            FDriveMulti[Side] := False;
+            SelectedCount := Integer(SendMessage(AList.Handle, LVM_GETSELECTEDCOUNT, 0, 0));
+            // Wie bei einem normalen Linksklick alte Mehrfachmarkierungen
+            // entfernen, aber einen bereits allein gewaehlten '..'-Eintrag
+            // nicht unnoetig erst abwaehlen und erneut zeichnen.
+            if (Assigned(FMarkedPaths[Side]) and (FMarkedPaths[Side].Count > 0)) or
+               (SelectedCount > 1) or
+               ((SelectedCount = 1) and
+                ((ListView_GetItemState(AList.Handle, 0, LVIS_SELECTED) and LVIS_SELECTED) = 0)) then
+              ClearMarkedItems(AList, Side);
+            ListView_SetItemState(AList.Handle, 0,
+              LVIS_SELECTED or LVIS_FOCUSED, LVIS_SELECTED or LVIS_FOCUSED);
+          end
+          else
+            // '..' bleibt von roten Strg-/Umschalt-Markierungen ausgenommen.
+            ListView_SetItemState(AList.Handle, 0, LVIS_FOCUSED, LVIS_FOCUSED);
+          // Nur die angeklickte Zeile, einschliesslich Statusspalte, neu zeichnen.
+          SendMessage(AList.Handle, LVM_REDRAWITEMS, 0, 0);
         end;
       end;
     WM_KEYDOWN:
@@ -19007,7 +19367,7 @@ begin
   V := FZipViews[Side];
   if not Assigned(V) then Exit;
   Archive := V.ArchivePath;
-  if IsReadOnlyArchive(Archive) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
+  if V.ArchiveReadOnly then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
   Paths := TStringList.Create;
   try
     try
@@ -19084,7 +19444,7 @@ begin
   SourceSide := FActiveListSide;
   V := FZipViews[FActiveListSide];
   if not Assigned(V) then Exit;
-  if AMove and IsReadOnlyArchive(V.ArchivePath) then
+  if AMove and V.ArchiveReadOnly then
   begin ShowMessage('Dieses Archiv ist schreibgeschützt. Bitte F5 zum Kopieren verwenden.'); Exit; end;
   if Assigned(FZipViews[3-FActiveListSide]) then
   begin ZipCopyIn(AMove); Exit; end;
@@ -19102,7 +19462,7 @@ begin
     if Paths.Count = 0 then Exit;
     if AMove then ActionName := 'Bewegen' else ActionName := 'Kopieren';
     if not ConfirmZipTransfer(ActionName + ' aus ' + UpperCase(Copy(ExtractFileExt(V.ArchivePath), 2, MaxInt)), TransferCountSummary(Paths, Totals),
-      IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]),
+      IncludeTrailingPathDelimiter(V.DisplayArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]),
       Dest, False) then Exit;
     if AMove then Digest := ZipFileDigest(V.ArchivePath);
     Dest := IncludeTrailingPathDelimiter(ExpandFileName(Dest));
@@ -19200,11 +19560,11 @@ begin
   Side := FActiveListSide;
   V := FZipViews[3-Side];
   if not Assigned(V) then Exit;
-  if IsReadOnlyArchive(V.ArchivePath) then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
+  if V.ArchiveReadOnly then begin ShowMessage('Dieses Archiv ist schreibgeschützt.'); Exit; end;
   if Side = 1 then begin L := LMDShellList1; R := LMDShellList2; Folder := LMDShellFolder1; end
   else begin L := LMDShellList2; R := LMDShellList1; Folder := LMDShellFolder2; end;
   SourceView := FZipViews[Side];
-  if Assigned(SourceView) and IsReadOnlyArchive(SourceView.ArchivePath) then
+  if Assigned(SourceView) and SourceView.ArchiveReadOnly then
   begin ShowMessage('Bitte zuerst in ein normales Verzeichnis kopieren.'); Exit; end;
   Dest := IncludeTrailingPathDelimiter(V.ArchivePath) + StringReplace(V.InnerPath, '/', '\', [rfReplaceAll]);
   Paths := TStringList.Create;
@@ -19571,8 +19931,8 @@ begin
   Dst := TransferDragSide(Sender);
   Accept := False;
   if TransferUIActive or (Src = 0) or (Dst = 0) then Exit;
-  if Assigned(FZipViews[Dst]) and IsReadOnlyArchive(FZipViews[Dst].ArchivePath) then Exit;
-  if Assigned(FZipViews[Src]) and IsReadOnlyArchive(FZipViews[Src].ArchivePath) and
+  if Assigned(FZipViews[Dst]) and FZipViews[Dst].ArchiveReadOnly then Exit;
+  if Assigned(FZipViews[Src]) and FZipViews[Src].ArchiveReadOnly and
      (Assigned(FZipViews[Dst]) or ((GetKeyState(VK_SHIFT) < 0) and (GetKeyState(VK_CONTROL) >= 0))) then Exit;
   if Assigned(FZipViews[Src]) or Assigned(FZipViews[Dst]) then
     Accept := Dst = 3 - Src
@@ -21160,7 +21520,7 @@ begin
   if FFolderTabBusy or not Assigned(FFolderTabs[Side]) or
      not Assigned(FFolderTabPaths[Side]) then Exit;
   if Assigned(FZipViews[Side]) then
-    Path := FZipViews[Side].ArchivePath
+    Path := FZipViews[Side].RootArchivePath
   else
   begin
     if Side = 1 then F := LMDShellFolder1 else F := LMDShellFolder2;
@@ -21816,7 +22176,7 @@ begin
     begin
       InnerPath := '';
       if (I = FFolderTabIndex[Side]) and Assigned(FZipViews[Side]) then
-        InnerPath := FZipViews[Side].InnerPath
+        InnerPath := FZipViews[Side].DisplayInnerPath
       else
       begin
         S := TStringList(FFolderTabPaths[Side].Objects[I]);
@@ -22753,7 +23113,7 @@ begin
   if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
   Root := '';
   if Assigned(FZipViews[Side]) then
-    Root := UpperCase(ExtractFileDrive(FZipViews[Side].ArchivePath))
+    Root := UpperCase(ExtractFileDrive(FZipViews[Side].RootArchivePath))
   else if Assigned(Folder.ActiveFolder) then
     Root := UpperCase(ExtractFileDrive(Folder.ActiveFolder.PathName));
   // Unterverzeichnisse desselben Laufwerks aendern die Leiste nicht.

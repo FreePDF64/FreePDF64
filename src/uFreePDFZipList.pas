@@ -54,12 +54,32 @@ type
     ItemIndex, IconIndex: Integer;
     SizeText, DateText: string;
   end;
+  // Jede Ebene besitzt ihre eigene Temp-Kopie. Nur der äußere Pfad ist dauerhaft.
+  TNestedArchiveFrame = record
+    ParentArchive, EntryPath, TempRoot: string;
+    ParentSortIndex: Integer;
+    ParentAscending: Boolean;
+  end;
+  TExtractNestedArchive = function(const Source: string; out TempRoot: string): string;
+  TDeleteNestedArchive = procedure(const TempRoot: string);
+
   TFreePDFZipList = class(TPanel)
   private
     List: TListView;
     Entries: TList<TEntry>;
     ArchiveEntries: TList<TEntry>;
-    CurrentPath, ArchiveName: string;
+    CurrentPath, ArchiveName, FRootArchive: string;
+    FNestedFrames: TList<TNestedArchiveFrame>;
+    FExtractNested: TExtractNestedArchive;
+    FDeleteNested: TDeleteNestedArchive;
+    function GetIsNested: Boolean;
+    function GetArchiveReadOnly: Boolean;
+    function GetDisplayArchivePath: string;
+    function GetDisplayInnerPath: string;
+    procedure ReleaseNestedRoots;
+    procedure ResetNestedToOuter;
+    procedure OpenNestedArchive(const EntryPath: string);
+    procedure CloseNestedArchive;
     Images: TImageList;
     IconCache: TDictionary<string,Integer>;
     FIconLogicalSize: Integer;
@@ -103,7 +123,7 @@ type
     procedure ListCustomDrawItem(Sender: TCustomListView; Item: TListItem; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure ListCustomDrawSubItem(Sender: TCustomListView; Item: TListItem; SubItem: Integer; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure ReadArchiveEntries(const AFileName: string);
-    procedure Rebuild(const FocusName: string; ANotify: Boolean = True);
+    procedure Rebuild(const FocusName: string; ANotify: Boolean = True; AFocusFile: Boolean = False);
     procedure ListDblClick(Sender: TObject);
     procedure ListKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     function IconFor(const E: TEntry): Integer;
@@ -120,7 +140,7 @@ type
     procedure ToggleFocusedMarkWithSize;
     procedure OpenArchive(const AFileName: string);
     procedure SaveTabState(S: TStrings);
-    procedure LoadTabState(S: TStrings);
+    procedure LoadTabState(S: TStrings; CopyMarks: Boolean = True);
     procedure ReloadArchive(const FocusName: string = '');
     procedure ReloadAfterTransfer;
     procedure ActivateItem;
@@ -142,6 +162,13 @@ type
     property OnExitArchive: TNotifyEvent read FOnExitArchive write FOnExitArchive;
     property CloseAtRoot: Boolean read FCloseAtRoot write FCloseAtRoot;
     property ArchivePath: string read ArchiveName;
+    property RootArchivePath: string read FRootArchive;
+    property DisplayArchivePath: string read GetDisplayArchivePath;
+    property DisplayInnerPath: string read GetDisplayInnerPath;
+    property IsNested: Boolean read GetIsNested;
+    property ArchiveReadOnly: Boolean read GetArchiveReadOnly;
+    property ExtractNested: TExtractNestedArchive read FExtractNested write FExtractNested;
+    property DeleteNested: TDeleteNestedArchive read FDeleteNested write FDeleteNested;
     property InnerPath: string read CurrentPath;
     function IsParentItem(AIndex: Integer): Boolean;
     property ListView: TListView read List;
@@ -1608,6 +1635,7 @@ begin
   Width := 850; Height := 520;
   Entries := TList<TEntry>.Create;
   ArchiveEntries := TList<TEntry>.Create;
+  FNestedFrames := TList<TNestedArchiveFrame>.Create;
   IconCache := TDictionary<string,Integer>.Create;
   FMarkedEntries := TDictionary<string, Byte>.Create;
   FMarkStatusTimer := TTimer.Create(Self);
@@ -1649,6 +1677,8 @@ begin
     List.OnKeyDown := nil;
     FreeAndNil(List);
   end;
+  ReleaseNestedRoots;
+  FNestedFrames.Free;
   FMarkedEntries.Free; ArchiveEntries.Free; IconCache.Free; Entries.Free; inherited;
 end;
 procedure TFreePDFZipList.ReadArchiveEntries(const AFileName: string);
@@ -1703,34 +1733,195 @@ begin
   finally Z.Free; end;
 end;
 
+const
+  NestedTabMarker = '|FreePDF64Nested|';
+
+function TFreePDFZipList.GetIsNested: Boolean;
+begin
+  Result := Assigned(FNestedFrames) and (FNestedFrames.Count > 0);
+end;
+
+function TFreePDFZipList.GetArchiveReadOnly: Boolean;
+begin
+  Result := IsNested or IsReadOnlyArchive(ArchiveName);
+end;
+
+function TFreePDFZipList.GetDisplayArchivePath: string;
+var Frame: TNestedArchiveFrame;
+begin
+  Result := FRootArchive;
+  for Frame in FNestedFrames do
+    Result := IncludeTrailingPathDelimiter(Result) +
+      StringReplace(Frame.EntryPath, '/', '\', [rfReplaceAll]);
+end;
+
+function TFreePDFZipList.GetDisplayInnerPath: string;
+var Frame: TNestedArchiveFrame;
+begin
+  Result := '';
+  for Frame in FNestedFrames do Result := Result + Frame.EntryPath + '/';
+  Result := Result + CurrentPath;
+end;
+
+procedure TFreePDFZipList.ReleaseNestedRoots;
+var I: Integer;
+begin
+  if not Assigned(FNestedFrames) then Exit;
+  for I := FNestedFrames.Count - 1 downto 0 do
+    if Assigned(FDeleteNested) then FDeleteNested(FNestedFrames[I].TempRoot);
+  FNestedFrames.Clear;
+end;
+
+procedure TFreePDFZipList.ResetNestedToOuter;
+begin
+  if not IsNested then Exit;
+  // Erst lesen; bei einem beschädigten/fehlenden äußeren Archiv bleibt die
+  // zuletzt gültige Ansicht mit ihren Temp-Dateien erhalten.
+  ReadArchiveEntries(FRootArchive);
+  ArchiveName := FRootArchive;
+  ReleaseNestedRoots;
+  CurrentPath := '';
+  FMarkedEntries.Clear;
+  SortIndex := 0; Ascending := True;
+  Rebuild('');
+end;
+
+procedure TFreePDFZipList.OpenNestedArchive(const EntryPath: string);
+var Frame: TNestedArchiveFrame; LocalName, Source: string;
+begin
+  if not Assigned(FExtractNested) or not Assigned(FDeleteNested) then
+    raise Exception.Create('Interne Archivnavigation ist nicht verfügbar.');
+  if not IsSupportedArchive(EntryPath) then
+    raise Exception.Create('Kein unterstütztes Archiv: ' + EntryPath);
+  Frame := Default(TNestedArchiveFrame);
+  Frame.ParentArchive := ArchiveName;
+  Frame.EntryPath := EntryPath;
+  Frame.ParentSortIndex := SortIndex;
+  Frame.ParentAscending := Ascending;
+  Source := IncludeTrailingPathDelimiter(ArchiveName) +
+    StringReplace(EntryPath, '/', '\', [rfReplaceAll]);
+  try
+    // Nur diesen einen Archiveintrag in einen privaten Temp-Ordner holen.
+    LocalName := FExtractNested(Source, Frame.TempRoot);
+    if (Frame.TempRoot = '') or not FileExists(LocalName) then
+      raise Exception.Create('Archiv konnte nicht extrahiert werden.');
+    ReadArchiveEntries(LocalName);
+    FNestedFrames.Add(Frame);
+    Frame.TempRoot := ''; // Besitz an die neue Ebene übergeben.
+    ArchiveName := LocalName;
+    CurrentPath := '';
+    FMarkedEntries.Clear;
+    SortIndex := 0; Ascending := True;
+    Rebuild('');
+  finally
+    if Frame.TempRoot <> '' then FDeleteNested(Frame.TempRoot);
+  end;
+end;
+
+procedure TFreePDFZipList.CloseNestedArchive;
+var Frame: TNestedArchiveFrame; P: Integer; E: TEntry; Found: Boolean;
+begin
+  if not IsNested then Exit;
+  Frame := FNestedFrames.Last;
+  ReadArchiveEntries(Frame.ParentArchive);
+  ArchiveName := Frame.ParentArchive;
+  FNestedFrames.Delete(FNestedFrames.Count - 1);
+  FDeleteNested(Frame.TempRoot);
+  P := LastDelimiter('/', Frame.EntryPath);
+  CurrentPath := Copy(Frame.EntryPath, 1, P);
+  while CurrentPath <> '' do
+  begin
+    Found := False;
+    for E in ArchiveEntries do
+      if Copy(E.Name, 1, Length(CurrentPath)) = CurrentPath then
+      begin Found := True; Break; end;
+    if Found then Break;
+    CurrentPath := Copy(CurrentPath, 1,
+      LastDelimiter('/', Copy(CurrentPath, 1, Length(CurrentPath)-1)));
+  end;
+  SortIndex := Frame.ParentSortIndex;
+  Ascending := Frame.ParentAscending;
+  FMarkedEntries.Clear;
+  if CurrentPath = Copy(Frame.EntryPath, 1, P) then
+    Rebuild(Copy(Frame.EntryPath, P+1, MaxInt), True, True)
+  else
+    Rebuild('');
+end;
+
 procedure TFreePDFZipList.OpenArchive(const AFileName: string);
 begin
   ReadArchiveEntries(AFileName);
+  ReleaseNestedRoots;
   ArchiveName := AFileName;
+  FRootArchive := AFileName;
   CurrentPath := '';
+  FMarkedEntries.Clear;
   SortIndex := 0; Ascending := True; Rebuild('');
 end;
 
 procedure TFreePDFZipList.SaveTabState(S: TStrings);
-var I: Integer; K: string;
+var I: Integer; K: string; Frame: TNestedArchiveFrame;
 begin
   S.Clear;
-  S.Add(CurrentPath);
+  S.Add(DisplayInnerPath);
   S.Add(IntToStr(SortIndex));
   S.Add(IntToStr(Ord(Ascending)));
   I := ListView_GetNextItem(List.Handle, -1, LVNI_FOCUSED);
   if (I >= 0) and (I < Entries.Count) then S.Add(Entries[I].Name) else S.Add('');
   I := ListView_GetTopIndex(List.Handle);
   if (I >= 0) and (I < Entries.Count) then S.Add(Entries[I].Name) else S.Add('');
+  if IsNested then
+  begin
+    // Kein Temp-Pfad in Registerkarten, Fensterwechsel oder Neustartdaten.
+    S.Add(NestedTabMarker);
+    S.Add(IntToStr(FNestedFrames.Count));
+    for Frame in FNestedFrames do
+    begin
+      S.Add(Frame.EntryPath);
+      S.Add(IntToStr(Frame.ParentSortIndex));
+      S.Add(IntToStr(Ord(Frame.ParentAscending)));
+    end;
+    S.Add(CurrentPath);
+  end;
   for K in FMarkedEntries.Keys do S.Add(K);
 end;
 
-procedure TFreePDFZipList.LoadTabState(S: TStrings);
-var I, TopIndex, FocusIndex: Integer; E: TEntry; P: string;
+procedure TFreePDFZipList.LoadTabState(S: TStrings; CopyMarks: Boolean);
+var I, TopIndex, FocusIndex, Level, Depth, MarkStart: Integer; E: TEntry; P: string;
     Found: Boolean; R: TRect;
 begin
   if not Assigned(S) or (S.Count < 5) then Exit;
+  ResetNestedToOuter;
   P := S[0];
+  MarkStart := 5;
+  if (S.Count > 5) and (S[5] = NestedTabMarker) then
+  begin
+    if S.Count < 8 then raise Exception.Create('Ungültiger Archivzustand.');
+    Depth := StrToIntDef(S[6], -1);
+    if (Depth <= 0) or (Depth > (S.Count - 8) div 3) then
+      raise Exception.Create('Ungültiger Archivzustand.');
+    try
+      for Level := 0 to Depth - 1 do
+      begin
+        I := 7 + Level * 3;
+        SortIndex := EnsureRange(StrToIntDef(S[I+1], 0), 0, 3);
+        Ascending := S[I+2] = '1';
+        OpenNestedArchive(S[I]);
+      end;
+    except
+      on Ex: Exception do
+      begin
+        // Wenn ein gespeichertes inneres Archiv fehlt, in der letzten
+        // erreichbaren Ebene bleiben statt auf einen Temp-Pfad zu wechseln.
+        Rebuild('');
+        MessageDlg('Inneres Archiv konnte nicht wiederhergestellt werden: ' +
+          Ex.Message, mtWarning, [mbOK], 0);
+        Exit;
+      end;
+    end;
+    P := S[7 + Depth * 3];
+    MarkStart := 8 + Depth * 3;
+  end;
   while P <> '' do
   begin
     Found := False;
@@ -1748,7 +1939,8 @@ begin
   // Der Pfadwechsel ist hier beabsichtigt; die folgenden Marks gehoeren
   // bereits zum neuen Pfad und werden von Rebuild auf Existenz geprueft.
   FLastBuiltPath := CurrentPath;
-  for I := 5 to S.Count - 1 do FMarkedEntries.AddOrSetValue(S[I], 0);
+  if CopyMarks then
+    for I := MarkStart to S.Count - 1 do FMarkedEntries.AddOrSetValue(S[I], 0);
   ResetShiftArrowMode;
   Rebuild('');
   FocusIndex := -1; TopIndex := -1;
@@ -1778,7 +1970,7 @@ procedure TFreePDFZipList.ReloadArchive(const FocusName: string);
 var A, P: string; S: Integer; D, Found: Boolean; E: TEntry;
 begin
   A := ArchiveName; P := CurrentPath; S := SortIndex; D := Ascending;
-  OpenArchive(A);
+  ReadArchiveEntries(A);
   while P <> '' do
   begin
     Found := False;
@@ -2032,7 +2224,7 @@ begin
   if ANotify then NotifyPathChanged;
 end;
 
-procedure TFreePDFZipList.Rebuild(const FocusName: string; ANotify: Boolean);
+procedure TFreePDFZipList.Rebuild(const FocusName: string; ANotify: Boolean; AFocusFile: Boolean);
 var A,E: TEntry; N, K: string; P,I: Integer; Folders: TDictionary<string,Boolean>;
   ValidMarks: TDictionary<string, Byte>;
 begin
@@ -2108,7 +2300,7 @@ begin
     begin
       P := 0;
       for I := 0 to Entries.Count-1 do
-        if Entries[I].Folder and (Entries[I].Name = FocusName) then begin P := I; Break; end;
+        if (Entries[I].Folder <> AFocusFile) and (Entries[I].Name = FocusName) then begin P := I; Break; end;
       List.Items[P].Selected := True; List.Items[P].Focused := True;
       List.Items[P].MakeVisible(False);
     end;
@@ -2169,7 +2361,15 @@ var N: string; P: Integer;
 begin
   if CurrentPath = '' then
   begin
-    if Assigned(FOnExitArchive) then FOnExitArchive(Self)
+    if IsNested then
+    begin
+      try
+        CloseNestedArchive;
+      except
+        on E: Exception do MessageDlg(E.Message, mtError, [mbOK], 0);
+      end;
+    end
+    else if Assigned(FOnExitArchive) then FOnExitArchive(Self)
     else if FCloseAtRoot and Assigned(GetParentForm(Self)) then
       GetParentForm(Self).ModalResult := mrCancel;
     Exit;
@@ -2183,7 +2383,7 @@ function TFreePDFZipList.MarkedKey(AIndex: Integer): string;
 begin
   Result := '';
   if (AIndex < 0) or (AIndex >= Entries.Count) or Entries[AIndex].IsParent then Exit;
-  Result := LowerCase(ArchiveName + '|' + CurrentPath + Entries[AIndex].Name);
+  Result := LowerCase(DisplayArchivePath + '|' + CurrentPath + Entries[AIndex].Name);
 end;
 
 function TFreePDFZipList.NativeSelectedIndex: Integer;
@@ -2397,8 +2597,18 @@ begin
   begin NavigateUp; Exit; end;
   if (I >= 0) and (I < Entries.Count) and Entries[I].Folder then
   begin CurrentPath := CurrentPath + Entries[I].Name + '/'; Rebuild(''); end
-  else if (I >= 0) and (I < Entries.Count) and Assigned(FOnOpenFile) then
-    FOnOpenFile(Self);
+  else if (I >= 0) and (I < Entries.Count) then
+  begin
+    if IsSupportedArchive(Entries[I].Name) then
+    begin
+      try
+        OpenNestedArchive(CurrentPath + Entries[I].Name);
+      except
+        on E: Exception do MessageDlg('Archiv-Anzeige: ' + E.Message, mtError, [mbOK], 0);
+      end;
+    end
+    else if Assigned(FOnOpenFile) then FOnOpenFile(Self);
+  end;
 end;
 function TFreePDFZipList.FocusedFilePath: string;
 var I: Integer;
@@ -2468,6 +2678,7 @@ begin
     if MarkPartial then Prefix := '≥ ';
     Result := Result + Format(' | Markiert: %d/%d - %s%s', [SF,SD,Prefix,ZipSizeText(SB)]);
   end;
+  if IsNested then Result := Result + ' | Schreibgeschützt';
 end;
 
 procedure TFreePDFZipList.SelectedTransferPaths(Paths: TStrings);

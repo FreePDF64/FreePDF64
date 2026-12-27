@@ -656,6 +656,7 @@ begin
     on E: Exception do OutputDebugString(PChar(E.Message));
   end;
   // TSuche_Form ist das MainForm dieses Prozesses. Close beendet nur ihn.
+  CleanupFinishedZipSession;
   Action := caHide;
   Application.Terminate;
 end;
