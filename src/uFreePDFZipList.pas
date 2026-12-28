@@ -34,6 +34,7 @@ type
   private
     FMouseDownFocusIndex: Integer;
     FExtraRowSpacing: Integer;
+    FSelectedPaintIndex: Integer;
   protected
     procedure CreateWnd; override;
     procedure WndProc(var Message: TMessage); override;
@@ -72,14 +73,6 @@ type
     FNestedFrames: TList<TNestedArchiveFrame>;
     FExtractNested: TExtractNestedArchive;
     FDeleteNested: TDeleteNestedArchive;
-    function GetIsNested: Boolean;
-    function GetArchiveReadOnly: Boolean;
-    function GetDisplayArchivePath: string;
-    function GetDisplayInnerPath: string;
-    procedure ReleaseNestedRoots;
-    procedure ResetNestedToOuter;
-    procedure OpenNestedArchive(const EntryPath: string);
-    procedure CloseNestedArchive;
     Images: TImageList;
     IconCache: TDictionary<string,Integer>;
     FIconLogicalSize: Integer;
@@ -107,6 +100,14 @@ type
     FSizeWidth, FSizePPI: Integer;
     FSizeFont: HFONT;
     FSizeWidthDirty: Boolean;
+    function GetIsNested: Boolean;
+    function GetArchiveReadOnly: Boolean;
+    function GetDisplayArchivePath: string;
+    function GetDisplayInnerPath: string;
+    procedure ReleaseNestedRoots;
+    procedure ResetNestedToOuter;
+    procedure OpenNestedArchive(const EntryPath: string);
+    procedure CloseNestedArchive;
     procedure UpdateIconSize;
     procedure ClearDisplayRows;
     function MarkedKey(AIndex: Integer): string;
@@ -120,6 +121,7 @@ type
     procedure NotifyPathChanged;
     procedure MarkStatusTimerTick(Sender: TObject);
     procedure ListMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    function DrawSelectedArchiveRow(CD: PNMLVCustomDraw): Boolean;
     procedure ListCustomDrawItem(Sender: TCustomListView; Item: TListItem; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure ListCustomDrawSubItem(Sender: TCustomListView; Item: TListItem; SubItem: Integer; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure ReadArchiveEntries(const AFileName: string);
@@ -524,7 +526,13 @@ function SortRemoveSubclass(Wnd: HWND; Proc: TSortHeaderProc;
 function SortDefSubclass(Wnd: HWND; Msg: UINT; WParam: WPARAM;
   LParam: LPARAM): LRESULT; stdcall; external 'comctl32.dll' name 'DefSubclassProc';
 
+function ZipSetWindowTheme(Wnd: HWND; SubAppName, SubIdList: PWideChar): HRESULT; stdcall;
+  external 'uxtheme.dll' name 'SetWindowTheme';
+
 const
+  // LVS_EX_TRACKSELECT | LVS_EX_ONECLICKACTIVATE | LVS_EX_TWOCLICKACTIVATE
+  ZipHoverStyles = $000000C8;
+
   FileIconSizes: array[0..4] of Integer = (16, 24, 32, 48, 64);
   ShellIconSubclassID = $F64031;
   WM_FP_SHELLICONS = WM_APP + 314;
@@ -1342,7 +1350,13 @@ end;
 
 procedure TZipSelectionList.CreateWnd;
 begin
+  FSelectedPaintIndex := -1;
   inherited;
+  // Wie in den normalen Dateifenstern: kein Explorer-Hover. Einmal
+  // pro HWND, auch nach einer Neuerstellung (z.B. bei DPI-Wechsel).
+  ZipSetWindowTheme(Handle, PWideChar(#0), PWideChar(#0));
+  SendMessage(Handle, LVM_SETEXTENDEDLISTVIEWSTYLE, ZipHoverStyles, 0);
+  SendMessage(Handle, LVM_FIRST + 60, High(NativeUInt), 0); // LVM_SETHOTITEM
   SetNativeListRowSpacing(Handle, FExtraRowSpacing);
 end;
 
@@ -1428,7 +1442,49 @@ begin
 end;
 
 procedure TZipSelectionList.WndProc(var Message: TMessage);
+var CD: PNMLVCustomDraw;
 begin
+  // Nur HotTrack-Zustaende unterbinden; Auswahl, Fokus und Drag&Drop
+  // sowie alle anderen Extended Styles unveraendert weiterreichen.
+  // Keine zusaetzliche Maus-, Timer- oder Paint-Abfrage erforderlich.
+  case Message.Msg of
+    LVM_SETEXTENDEDLISTVIEWSTYLE:
+      Message.LParam := Message.LParam and not NativeInt(ZipHoverStyles);
+    LVM_FIRST + 60: // LVM_SETHOTITEM
+      Message.WParam := High(NativeUInt);
+    CN_NOTIFY:
+      if (Message.LParam <> 0) and HandleAllocated then
+        if (PNMHdr(Message.LParam)^.code = NM_CUSTOMDRAW) and
+           (PNMHdr(Message.LParam)^.hwndFrom = Handle) then
+        begin
+          CD := PNMLVCustomDraw(Message.LParam);
+          CD^.nmcd.uItemState := CD^.nmcd.uItemState and not Cardinal($0040); // CDIS_HOT
+          // Der OwnerData-CustomDraw-Status CDIS_SELECTED ist nicht
+          // eindeutig. Deshalb genau einen nativen Auswahlindex je
+          // Zeichendurchlauf ermitteln, nicht je sichtbarer Zeile.
+          if CD^.nmcd.dwDrawStage = CDDS_PREPAINT then
+          begin
+            FSelectedPaintIndex := -1;
+            if (Owner is TFreePDFZipList) and (GetFocus = Handle) then
+            begin
+              FSelectedPaintIndex := ListView_GetNextItem(Handle, -1,
+                LVNI_FOCUSED or LVNI_SELECTED);
+              if FSelectedPaintIndex < 0 then
+                FSelectedPaintIndex := ListView_GetNextItem(Handle, -1, LVNI_SELECTED);
+            end;
+          end
+          else if (CD^.nmcd.dwDrawStage = CDDS_ITEMPREPAINT) and
+                  (FSelectedPaintIndex >= 0) and
+                  (CD^.nmcd.dwItemSpec = NativeUInt(FSelectedPaintIndex)) and
+                  ((CD^.nmcd.uItemState and $1000) = 0) and
+                  (Owner is TFreePDFZipList) then
+            if TFreePDFZipList(Owner).DrawSelectedArchiveRow(CD) then
+            begin
+              Message.Result := CDRF_SKIPDEFAULT;
+              Exit;
+            end;
+        end;
+  end;
   if Owner is TFreePDFZipList then
     case Message.Msg of
       WM_KILLFOCUS, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
@@ -2563,6 +2619,127 @@ begin
       ClearMarkedEntries;
   end;
   if Assigned(FOnMouseDown) then FOnMouseDown(Sender, Button, Shift, X, Y);
+end;
+
+function TFreePDFZipList.DrawSelectedArchiveRow(CD: PNMLVCustomDraw): Boolean;
+var
+  I, Idx, ImageIndex, SavedDC, Pad, ColCount: Integer;
+  Wnd, Header: HWND;
+  Item: TListItem;
+  DC: HDC;
+  RowRect, IconRect, LabelRect, R: TRect;
+  Cells: array[0..3] of TRect;
+  Texts: array[0..3] of string;
+  Origin: TPoint;
+  Bg, Edge: HBRUSH;
+  Flags: Cardinal;
+  TextColor: COLORREF;
+  K: string;
+begin
+  Result := False;
+  // Nur die aktive Auswahlzeile selbst zeichnen. Alle anderen Zeilen
+  // (auch die inaktive Auswahl) weiterhin vom nativen ListView zeichnen.
+  if not Assigned(List) or not Assigned(Entries) or not Assigned(Images) then Exit;
+  Idx := Integer(CD^.nmcd.dwItemSpec);
+  if (Idx < 0) or (Idx >= Entries.Count) then Exit;
+  Wnd := List.Handle;
+  Header := ListView_GetHeader(Wnd);
+  if Header = 0 then Exit;
+  ColCount := List.Columns.Count;
+  if ColCount <> Length(Cells) then Exit;
+  RowRect.Left := LVIR_BOUNDS;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@RowRect)) = 0 then Exit;
+  IconRect.Left := LVIR_ICON;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@IconRect)) = 0 then Exit;
+  LabelRect.Left := LVIR_LABEL;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@LabelRect)) = 0 then Exit;
+  // Headerrechtecke beruecksichtigen horizontalen Scrollversatz und
+  // Spaltenbreiten; die Zeilenhoehe kommt direkt aus dem ListView.
+  Origin := Point(0, 0);
+  Winapi.Windows.ClientToScreen(Header, Origin);
+  Winapi.Windows.ScreenToClient(Wnd, Origin);
+  for I := 0 to ColCount - 1 do
+  begin
+    if SendMessage(Header, HDM_GETITEMRECT, I, LPARAM(@R)) = 0 then Exit;
+    Cells[I] := Rect(R.Left + Origin.X, RowRect.Top,
+      R.Right + Origin.X, RowRect.Bottom);
+    if I = 0 then
+    begin
+      RowRect.Left := Cells[I].Left;
+      RowRect.Right := Cells[I].Right;
+    end
+    else
+    begin
+      RowRect.Left := Min(RowRect.Left, Cells[I].Left);
+      RowRect.Right := Max(RowRect.Right, Cells[I].Right);
+    end;
+  end;
+  if (RowRect.Right <= RowRect.Left) or (RowRect.Bottom <= RowRect.Top) then Exit;
+
+  // Bereits vorhandene OwnerData-Anzeige (inkl. Symbol-Cache) verwenden,
+  // nur einmal fuer die tatsaechlich ausgewählte Zeile.
+  Item := List.Items[Idx];
+  if not Assigned(Item) then Exit;
+  Texts[0] := Item.Caption;
+  ImageIndex := Item.ImageIndex;
+  for I := 1 to ColCount - 1 do
+    if I - 1 < Item.SubItems.Count then Texts[I] := Item.SubItems[I - 1]
+    else Texts[I] := '';
+  TextColor := RGB(0, 0, 0);
+  if Assigned(FMarkedEntries) and (FMarkedEntries.Count <> 0) then
+  begin
+    K := MarkedKey(Idx);
+    if (K <> '') and FMarkedEntries.ContainsKey(K) then TextColor := RGB(255, 0, 0);
+  end;
+
+  DC := CD^.nmcd.hdc;
+  SavedDC := SaveDC(DC);
+  if SavedDC = 0 then Exit;
+  Bg := 0;
+  Edge := 0;
+  try
+    // Helles Auswahlblau mit durchgehendem Rand wie im Dateifenster.
+    Bg := CreateSolidBrush(RGB(204, 232, 255));
+    Edge := CreateSolidBrush(RGB(0, 120, 215));
+    if (Bg = 0) or (Edge = 0) then Exit;
+    Winapi.Windows.FillRect(DC, RowRect, Bg);
+    IntersectClipRect(DC, RowRect.Left + 1, RowRect.Top + 1,
+      RowRect.Right - 1, RowRect.Bottom - 1);
+    SelectObject(DC, List.Font.Handle);
+    SetBkMode(DC, TRANSPARENT);
+    SetTextColor(DC, TextColor);
+    Pad := Max(2, MulDiv(5, List.CurrentPPI, 96));
+    if (ImageIndex >= 0) and (ImageIndex < Images.Count) then
+      ImageList_Draw(Images.Handle, ImageIndex, DC, IconRect.Left,
+        RowRect.Top + (RowRect.Bottom - RowRect.Top - Images.Height) div 2,
+        ILD_TRANSPARENT);
+    for I := 0 to ColCount - 1 do
+    begin
+      R := Cells[I];
+      Inc(R.Left, Pad);
+      Dec(R.Right, Pad);
+      // Der native ListView beginnt den Namen 2 Pixel innerhalb von LVIR_LABEL.
+      // Nur in der Namensspalte an diesen Textursprung angleichen.
+      if I = 0 then R.Left := Max(R.Left, LabelRect.Left + 2);
+      if R.Right <= R.Left then Continue;
+      Flags := DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX or DT_END_ELLIPSIS;
+      case List.Columns[I].Alignment of
+        taRightJustify: Flags := Flags or DT_RIGHT;
+        taCenter: Flags := Flags or DT_CENTER;
+      else
+        Flags := Flags or DT_LEFT;
+      end;
+      Winapi.Windows.DrawText(DC, PChar(Texts[I]), Length(Texts[I]), R, Flags);
+    end;
+    RestoreDC(DC, SavedDC);
+    SavedDC := 0;
+    Winapi.Windows.FrameRect(DC, RowRect, Edge);
+    Result := True;
+  finally
+    if SavedDC <> 0 then RestoreDC(DC, SavedDC);
+    if Bg <> 0 then DeleteObject(Bg);
+    if Edge <> 0 then DeleteObject(Edge);
+  end;
 end;
 
 procedure TFreePDFZipList.ListCustomDrawItem(Sender: TCustomListView;

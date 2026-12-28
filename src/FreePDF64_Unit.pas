@@ -1092,6 +1092,9 @@ type
       function FolderTabDefaultCaption(const Path: string): string;
       function FolderTabAt(T: TTabControl; X, Y: Integer): Integer;
       function FolderTabEmptyAt(T: TTabControl; X, Y: Integer): Boolean;
+      procedure CancelFolderTabDrag(Side: Integer);
+      procedure FolderTabDragCancelled(Sender: TObject);
+      function FolderTabDragDistance(T: TTabControl; X, Y: Integer): Boolean;
       procedure FolderTabMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
       procedure FolderTabMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -1587,15 +1590,21 @@ type
   TFolderStripTabControl = class(TTabControl)
   private
     FOnLayoutChanged: TNotifyEvent;
+    FOnDragCancelled: TNotifyEvent;
     FLastLayoutWidth: Integer;
+    FInsertMarker: TPanel;
     procedure DrawTabSeparators(DC: HDC; RightEdge, BottomEdge: Integer);
   protected
     procedure WndProc(var Message: TMessage); override;
     procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
   public
+    destructor Destroy; override;
     function TabDisplayRight: Integer;
     function PartialTabAt(X, Y: Integer): Integer;
+    procedure ShowInsertMarker(FromIndex, TargetIndex: Integer);
+    procedure HideInsertMarker;
     property OnLayoutChanged: TNotifyEvent read FOnLayoutChanged write FOnLayoutChanged;
+    property OnDragCancelled: TNotifyEvent read FOnDragCancelled write FOnDragCancelled;
   end;
 
   // Eigenes FreePDF64-Menue: native ListBox-Navigation mit vertikalem
@@ -5121,6 +5130,8 @@ end;
 procedure TFreePDF64_Form.FavoriteApplicationDeactivate(Sender: TObject);
 begin
   CancelBackspace;
+  CancelFolderTabDrag(1);
+  CancelFolderTabDrag(2);
   if FormLoaded and (Application.ModalLevel = 0) then FavClose;
 end;
 
@@ -14789,6 +14800,29 @@ begin
       if Assigned(FZipViews[Side]) then FZipViews[Side].ResetShiftArrowMode;
     end;
   if Handled or TransferUIActive then Exit;
+  // Escape beendet nur einen begonnenen Tab-Ziehversuch. Eine normale
+  // Escape-Taste in der Dateiliste behaelt ihre bisherige Funktion.
+  if FormLoaded and (Screen.ActiveForm = Self) and
+     (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_ESCAPE) and
+     (GetKeyState(VK_LBUTTON) < 0) then
+    for Side := 1 to 2 do
+      if FFolderTabDragIndex[Side] >= 0 then
+      begin
+        CancelFolderTabDrag(1);
+        CancelFolderTabDrag(2);
+        Handled := True;
+        Exit;
+      end;
+  // Falls das native Control keinen Mausfang hatte, auch ein MouseUp
+  // ausserhalb der Tab-Leiste sicher bereinigen, ohne Tabs zu verschieben.
+  if Msg.message = WM_LBUTTONUP then
+    for Side := 1 to 2 do
+      if FFolderTabDragIndex[Side] >= 0 then
+      begin
+        T := FFolderTabs[Side];
+        if not Assigned(T) or not T.HandleAllocated or (Msg.hwnd <> T.Handle) then
+          CancelFolderTabDrag(Side);
+      end;
   // Alt+Pfeil runter oeffnet die History der aktiven Seite. Vor der
   // History-, LMD- und VCL-Tastenverarbeitung abfangen (auch in Archiven).
   if (Msg.message = WM_SYSKEYDOWN) and (Msg.wParam = VK_DOWN) and
@@ -15161,6 +15195,7 @@ begin
       if not (T is TFolderStripTabControl) or not T.HandleAllocated or
          not T.Showing or (Msg.hwnd <> T.Handle) then Continue;
       P := T.ScreenToClient(Msg.pt);
+      TFolderStripTabControl(T).HideInsertMarker;
       if T.MultiLine then
       begin
         FFolderTabDragIndex[Side] := FolderTabAt(T, P.X, P.Y);
@@ -15199,8 +15234,7 @@ begin
         // Doppelklick trotzdem den zuerst angeklickten Tab schliessen,
         // nicht eine andere Registerkarte an der neuen Bildschirmposition.
         PartialIndex := FFolderTabClickIndex[Side];
-        FFolderTabClickIndex[Side] := -1;
-        FFolderTabDragIndex[Side] := -1;
+        CancelFolderTabDrag(Side);
         Handled := True;
         if (T.Tabs.Count > 1) and not FolderTabLocked(Side, PartialIndex) then
         begin
@@ -15210,7 +15244,7 @@ begin
         Exit;
       end;
       if not FolderTabEmptyAt(T, P.X, P.Y) then Continue;
-      FFolderTabDragIndex[Side] := -1;
+      CancelFolderTabDrag(Side);
       Handled := True;
       if Msg.message = WM_RBUTTONUP then
         FolderTabMouseUp(T, mbRight, [], P.X, P.Y)
@@ -20942,6 +20976,82 @@ begin
     InvalidateRect(hWnd, nil, False);
 end;
 
+// Die schlanke Markierung ist ein eigenes, nicht fokussierbares
+// Kindfenster. Nur ihr alter/neuer Bereich wird beim Verschieben
+// betroffen; die native Tab-Leiste bleibt unveraendert.
+destructor TFolderStripTabControl.Destroy;
+begin
+  FOnDragCancelled := nil;
+  FreeAndNil(FInsertMarker);
+  inherited;
+end;
+
+procedure TFolderStripTabControl.HideInsertMarker;
+begin
+  if Assigned(FInsertMarker) and FInsertMarker.Visible then
+    FInsertMarker.Hide;
+end;
+
+procedure TFolderStripTabControl.ShowInsertMarker(FromIndex, TargetIndex: Integer);
+var R: TRect; RightEdge, Thickness, Inset, Boundary, X, Y, H: Integer;
+begin
+  if not HandleAllocated or (FromIndex < 0) or (TargetIndex < 0) or
+     (FromIndex >= Tabs.Count) or (TargetIndex >= Tabs.Count) or
+     (FromIndex = TargetIndex) then
+  begin
+    HideInsertMarker;
+    Exit;
+  end;
+  RightEdge := TabDisplayRight;
+  if (RightEdge <= 0) or
+     (SendMessage(Handle, TCM_GETITEMRECT, TargetIndex, LPARAM(@R)) = 0) or
+     (R.Right <= 0) or (R.Left >= RightEdge) then
+  begin
+    HideInsertMarker;
+    Exit;
+  end;
+  // TStringList.Move verschiebt nach rechts hinter das Ziel bzw. nach
+  // links vor das Ziel. Genau diese Position zeigt die Linie an.
+  if FromIndex < TargetIndex then Boundary := R.Right
+  else Boundary := R.Left;
+  Thickness := Min(RightEdge, Max(2, MulDiv(3, CurrentPPI, 96)));
+  Inset := Max(1, MulDiv(2, CurrentPPI, 96));
+  X := EnsureRange(Boundary - Thickness div 2, 0, RightEdge - Thickness);
+  Y := Max(0, R.Top + Inset);
+  H := Min(ClientHeight, R.Bottom - Inset) - Y;
+  if H <= 0 then
+  begin
+    HideInsertMarker;
+    Exit;
+  end;
+  if not Assigned(FInsertMarker) then
+  begin
+    // Nur bei der ersten wirklichen Drag-Geste erzeugen, nicht beim Start.
+    FInsertMarker := TPanel.Create(Self);
+    FInsertMarker.Visible := False;
+    FInsertMarker.Caption := '';
+    FInsertMarker.BevelOuter := bvNone;
+    FInsertMarker.BevelInner := bvNone;
+    FInsertMarker.ParentBackground := False;
+    FInsertMarker.ParentColor := False;
+    FInsertMarker.StyleElements := [];
+    FInsertMarker.Color := RGB(0, 120, 215);
+    FInsertMarker.TabStop := False;
+    FInsertMarker.Enabled := False;
+    FInsertMarker.Align := alNone;
+    FInsertMarker.Parent := Self;
+  end;
+  // Innerhalb desselben Zielbereichs keinerlei Positions-/Paint-Aufruf.
+  if (FInsertMarker.Left <> X) or (FInsertMarker.Top <> Y) or
+     (FInsertMarker.Width <> Thickness) or (FInsertMarker.Height <> H) then
+    FInsertMarker.SetBounds(X, Y, Thickness, H);
+  if not FInsertMarker.Visible then
+  begin
+    FInsertMarker.BringToFront;
+    FInsertMarker.Show;
+  end;
+end;
+
 // Rechts endet die nutzbare Registerkartenflaeche vor den nativen Pfeilen.
 function TFolderStripTabControl.TabDisplayRight: Integer;
 var
@@ -21166,6 +21276,31 @@ var
   MsgID: Cardinal;
 begin
   MsgID := Message.Msg;
+  // Beim normalen MouseUp kann Windows den Mausfang schon vor dem
+  // OnMouseUp freigeben. Dann nur die Linie ausblenden, nicht den Drop
+  // annullieren. Bei fremdem Mausfang mit gedrueckter Taste abbrechen.
+  if not (csDestroying in ComponentState) then
+    case MsgID of
+      WM_CANCELMODE:
+        begin
+          if Assigned(FOnDragCancelled) then FOnDragCancelled(Self);
+          HideInsertMarker;
+        end;
+      WM_CAPTURECHANGED:
+        begin
+          if Assigned(FInsertMarker) and FInsertMarker.Visible and
+             (GetKeyState(VK_LBUTTON) < 0) and Assigned(FOnDragCancelled) then
+            FOnDragCancelled(Self);
+          HideInsertMarker;
+        end;
+      WM_DESTROY:
+        begin
+          if Assigned(FOnDragCancelled) then FOnDragCancelled(Self);
+          HideInsertMarker;
+        end;
+      WM_MOUSELEAVE, CM_MOUSELEAVE, WM_SIZE:
+        HideInsertMarker;
+    end;
   inherited WndProc(Message);
   if not Assigned(FOnLayoutChanged) or (csDestroying in ComponentState) or
      not HandleAllocated then Exit;
@@ -21239,8 +21374,7 @@ var
   procedure ApplyMode(AMultiLine: Boolean);
   begin
     if T.MultiLine = AMultiLine then Exit;
-    FFolderTabDragIndex[Side] := -1;
-    FFolderTabClickIndex[Side] := -1;
+    CancelFolderTabDrag(Side);
     T.MultiLine := AMultiLine; // VCL erzeugt bei Bedarf das native HWND neu.
     // Native Shell-Bildliste und Auswahl nach einem HWND-Wechsel
     // wiederherstellen, ohne das Dateifenster erneut zu navigieren.
@@ -21371,6 +21505,7 @@ begin
       OnMouseUp := FolderTabMouseUp;
     end;
     TFolderStripTabControl(FFolderTabs[Side]).OnLayoutChanged := QueueFolderTabLayout;
+    TFolderStripTabControl(FFolderTabs[Side]).OnDragCancelled := FolderTabDragCancelled;
     FFolderTabMenu[Side] := TPopupMenu.Create(P);
     for Cmd := 1 to 9 do
     begin
@@ -22104,11 +22239,49 @@ begin
   Result := True;
 end;
 
+procedure TFreePDF64_Form.CancelFolderTabDrag(Side: Integer);
+begin
+  if not (Side in [1, 2]) then Exit;
+  FFolderTabDragIndex[Side] := -1;
+  FFolderTabClickIndex[Side] := -1;
+  if FFolderTabs[Side] is TFolderStripTabControl then
+    TFolderStripTabControl(FFolderTabs[Side]).HideInsertMarker;
+end;
+
+procedure TFreePDF64_Form.FolderTabDragCancelled(Sender: TObject);
+begin
+  if Sender is TTabControl then CancelFolderTabDrag(TTabControl(Sender).Tag);
+end;
+
+function TFreePDF64_Form.FolderTabDragDistance(T: TTabControl; X, Y: Integer): Boolean;
+var Threshold: Integer;
+begin
+  Threshold := Max(2, MulDiv(4, T.CurrentPPI, 96));
+  Result := (Abs(X - FFolderTabDragStart[T.Tag].X) >= Threshold) or
+            (Abs(Y - FFolderTabDragStart[T.Tag].Y) >= Threshold);
+end;
+
 procedure TFreePDF64_Form.FolderTabMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
-var T: TTabControl; I: Integer; H: string;
+var T: TTabControl; I, FromIndex: Integer; H: string;
 begin
   T := TTabControl(Sender);
   I := FolderTabAt(T, X, Y);
+  if T is TFolderStripTabControl then
+  begin
+    FromIndex := FFolderTabDragIndex[T.Tag];
+    if (ssLeft in Shift) and not FFolderTabBusy and not TransferUIActive and
+       (FromIndex >= 0) and FolderTabDragDistance(T, X, Y) then
+    begin
+      TFolderStripTabControl(T).ShowInsertMarker(FromIndex, I);
+      if T.Hint <> '' then
+      begin
+        Application.CancelHint;
+        T.Hint := '';
+      end;
+      Exit;
+    end;
+    TFolderStripTabControl(T).HideInsertMarker;
+  end;
   H := '';
   if (I >= 0) and (I < FFolderTabPaths[T.Tag].Count) then
     H := FFolderTabPaths[T.Tag][I];
@@ -22124,6 +22297,8 @@ procedure TFreePDF64_Form.FolderTabMouseDown(Sender: TObject; Button: TMouseButt
 var T: TTabControl;
 begin
   T := TTabControl(Sender);
+  if T is TFolderStripTabControl then
+    TFolderStripTabControl(T).HideInsertMarker;
   if T.MultiLine and (Button = mbLeft) and not (ssDouble in Shift) and
      (FFolderTabDragIndex[T.Tag] >= 0) then Exit;
   FFolderTabDragIndex[T.Tag] := -1;
@@ -22154,18 +22329,17 @@ procedure TFreePDF64_Form.FolderTabMouseUp(Sender: TObject; Button: TMouseButton
 var T: TTabControl; I, Side, FromIndex, Active: Integer; P: TPoint;
     Menu: TPopupMenu;
 begin
+  T := TTabControl(Sender);
+  if T is TFolderStripTabControl then
+    TFolderStripTabControl(T).HideInsertMarker;
   if Button = mbLeft then
   begin
-    T := TTabControl(Sender);
     Side := T.Tag;
     FromIndex := FFolderTabDragIndex[Side];
     FFolderTabDragIndex[Side] := -1;
-    if T.MultiLine then
-    begin
-      if (Abs(X - FFolderTabDragStart[Side].X) < Max(2, MulDiv(4, T.CurrentPPI, 96))) and
-         (Abs(Y - FFolderTabDragStart[Side].Y) < Max(2, MulDiv(4, T.CurrentPPI, 96))) then Exit;
-      FFolderTabClickIndex[Side] := -1;
-    end;
+    // Dieselbe Mindestbewegung wie bei der Einfuegelinie, auch einzeilig.
+    if not FolderTabDragDistance(T, X, Y) then Exit;
+    if T.MultiLine then FFolderTabClickIndex[Side] := -1;
     I := FolderTabAt(T, X, Y);
     if FFolderTabBusy or TransferUIActive or
        (FromIndex < 0) or (FromIndex >= T.Tabs.Count) or
