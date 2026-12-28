@@ -1275,6 +1275,8 @@ type
         StrictHistory: Boolean = False): Boolean;
       procedure RenameFavorite(Side: Integer);
       procedure InitFavoritePopups;
+      procedure FavoriteDrawItem(Control: TWinControl; Index: Integer;
+        Rect: TRect; State: TOwnerDrawState);
       function FavoritePopupVisible(Side: Integer): Boolean;
       procedure HideFavoritePopup(Side: Integer);
       procedure LayoutFavorites(Side: Integer);
@@ -4724,7 +4726,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '27.12.2026';
+  Datum := '28.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -13514,7 +13516,49 @@ begin
   SelectFavoriteAtPos(FavLbR, X, Y, False);
 end;
 
-// Die sortierte native Listbox enthaelt weiterhin nur echte Favoriten.
+// Nur die Darstellung der vorhandenen Listbox-Zeilen anpassen.
+procedure TFreePDF64_Form.FavoriteDrawItem(Control: TWinControl; Index: Integer;
+  Rect: TRect; State: TOwnerDrawState);
+var
+  Box: TListBox;
+  C: TCanvas;
+  TextRect: TRect;
+  S: string;
+  PPI, OldBk: Integer;
+begin
+  Box := TListBox(Control);
+  C := Box.Canvas;
+  C.Font.Assign(Box.Font);
+  C.Brush.Style := bsSolid;
+  if odSelected in State then
+  begin
+    C.Brush.Color := clHighlight;
+    C.Font.Color := clHighlightText;
+  end
+  else
+  begin
+    C.Brush.Color := Box.Color;
+    C.Font.Color := Box.Font.Color;
+  end;
+  C.FillRect(Rect);
+  if (Index < 0) or (Index >= Box.Items.Count) then Exit;
+
+  PPI := Box.CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  TextRect := Rect;
+  Inc(TextRect.Left, Max(1, MulDiv(2, PPI, 96)));
+  if TextRect.Right <= TextRect.Left then Exit;
+  S := Box.Items[Index];
+  OldBk := SetBkMode(C.Handle, TRANSPARENT);
+  try
+    Winapi.Windows.DrawText(C.Handle, PChar(S), Length(S), TextRect,
+      DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX);
+  finally
+    SetBkMode(C.Handle, OldBk);
+  end;
+end;
+
+// Die sortierte Listbox enthaelt weiterhin nur echte Favoriten.
 procedure TFreePDF64_Form.InitFavoritePopups;
 var
   Side: Integer;
@@ -13591,6 +13635,9 @@ begin
     else AddButton.OnClick := AddFavoriteRClick;
 
     // Die vorhandenen Favoritenlisten und deren Kontextmenues bleiben erhalten.
+    // Feste Zeilenhoehe mit vertikal zentrierter Textzeichnung.
+    Box.OnDrawItem := FavoriteDrawItem;
+    Box.Style := lbOwnerDrawFixed;
     Box.Parent := Popup;
     Box.BorderStyle := bsNone;
     Box.Align := alClient;
@@ -13615,8 +13662,9 @@ var
   FileList: TWinControl;
   Star, AddButton: TSpeedButton;
   Popup, Footer, Line, BottomLine: TPanel;
-  PPI, I, W, H, TextWidth, ListWidth, RowHeight, FooterHeight,
-    Border, VScroll, HScroll, MaxWidth, MaxHeight, RightX, DropTop,
+  PPI, I, W, H, TextWidth, ListWidth, RowHeight, BaseRowHeight,
+    DesiredRowHeight, FooterHeight, Border, VScroll, HScroll, MaxWidth,
+    MaxHeight, RightX, DropTop,
     ScrollHeight, VisibleRows, ExtraHeight, MissingHeight, MaxTop: Integer;
   Pt, DropPoint: TPoint;
   HasItems, NeedVScroll, NeedHScroll: Boolean;
@@ -13667,12 +13715,24 @@ begin
   TextWidth := Max(MulDiv(230, PPI, 96), Max(ListWidth,
     Box.Canvas.TextWidth(AddButton.Caption) + MulDiv(24, PPI, 96)));
 
-  // Die tatsaechliche Zeilenhoehe des nativen Listbox-Handles verwenden.
+  // Aus der aktuellen Schrift neu ableiten, damit sich der Abstand
+  // bei erneutem Oeffnen, Schrift- oder DPI-Wechsel nicht aufsummiert.
+  BaseRowHeight := Max(1, Box.Canvas.TextHeight('Ag'));
+  DesiredRowHeight := BaseRowHeight + MulDiv(4, PPI, 96);
+  // Auch die VCL-Eigenschaft setzen, damit die Hoehe bei einer
+  // Handle-Neuerstellung erhalten bleibt.
+  if Box.ItemHeight <> DesiredRowHeight then
+    Box.ItemHeight := DesiredRowHeight;
   RowHeight := Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0));
-  if RowHeight <= 0 then
-    RowHeight := Max(1, Box.Canvas.TextHeight('Ag') + MulDiv(2, PPI, 96));
-  FooterHeight := Max(RowHeight, Box.Canvas.TextHeight('Ag')) +
-    MulDiv(6, PPI, 96);
+  // Die tatsaechliche Zeilenhoehe nur bei Abweichung korrigieren.
+  if RowHeight <> DesiredRowHeight then
+  begin
+    SendMessage(Box.Handle, LB_SETITEMHEIGHT, 0, DesiredRowHeight);
+    RowHeight := Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0));
+  end;
+  if RowHeight <= 0 then RowHeight := DesiredRowHeight;
+  // Die Abschlusszeile erhaelt keinen zusaetzlichen Favoritenabstand.
+  FooterHeight := BaseRowHeight + MulDiv(6, PPI, 96);
   Line.Height := Max(1, MulDiv(1, PPI, 96));
   if HasItems then Inc(FooterHeight, Line.Height);
   BottomLine.Height := Max(1, MulDiv(1, PPI, 96));
@@ -23510,9 +23570,8 @@ begin
   LMDShellList1.Font.Size := 10;
   LMDShellList2.Font.Size := 10;
 
-  // Favoriten: native Textzeichnung mit Systemkontrast und passender Schrift.
-  FavLbL.Style := lbStandard;
-  FavLbR.Style := lbStandard;
+  // Favoriten: zentrierte Textzeichnung mit Systemkontrast und passender Schrift.
+  // Der Zeichenmodus wurde bereits in InitFavoritePopups eingerichtet.
   FavLbL.IntegralHeight := False;
   FavLbR.IntegralHeight := False;
   FavLbL.ParentFont := False;
