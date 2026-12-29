@@ -11,6 +11,7 @@ uses
   System.Classes, Vcl.Graphics, Vcl.Controls, System.IOUtils,
   Vcl.StdCtrls, Vcl.Forms, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.ComCtrls,
   Vcl.Buttons, Vcl.ImgList, Vcl.FileCtrl, IniFiles, Vcl.Menus, System.DateUtils,
+  Vcl.VirtualImageList, Vcl.BaseImageCollection, Vcl.ImageCollection,
   ShellAPI, Vcl.WinXCtrls, ShlObj, ActiveX, StrUtils, Types, Masks,
   LMDShBase, LMDShDlg, CommCtrl, MMSystem, LMDCustomComponent, Vcl.Samples.Spin;
 
@@ -85,6 +86,8 @@ type
     AnzeigenPanel: TPanel;
     TextLb: TLabel;
     PDFCB: TCheckBox;
+    SearchImageCollection: TImageCollection;
+    SearchButtonImages: TVirtualImageList;
     procedure ButtonHochClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure FormKeyPress(Sender: TObject; var Key: Char);
