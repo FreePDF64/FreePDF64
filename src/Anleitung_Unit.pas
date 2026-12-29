@@ -277,6 +277,7 @@ begin
     '@Verzeichnis-History' + #10 +
     'Pfeil neben Favoriten|Eigene History-Liste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
     'Alt+Pfeil runter|Verzeichnis-History des aktiven Dateifensters öffnen, auch im Archivmodus.' + #10 +
+    'Suchfeld|Beim Öffnen sofort einen Teil des Verzeichnispfads eingeben. Die History wird live gefiltert, ohne auf Laufwerke zuzugreifen. Mit den Pfeiltasten zum Treffer und mit Enter öffnen. Strg+F aktiviert das Suchfeld; leeres Suchfeld zeigt alle Einträge.' + #10 +
     'Linksklick oder Eingabetaste|Ein Verzeichnis aus der History im aktuellen Tab öffnen.' + #10 +
     'Strg+Linksklick|Das History-Verzeichnis in einer neuen Registerkarte desselben Dateifensters öffnen. Die bisherige Registerkarte bleibt erhalten, auch bei geöffnetem Archiv.' + #10 +
     'Rechtsklick|Kontextmenü öffnen, die History-Liste bleibt sichtbar. In neuer Registerkarte links öffnen oder In neuer Registerkarte rechts öffnen wählen. Die bisherigen Registerkarten bleiben erhalten, auch bei geöffnetem Archiv. Eintrag entfernen löscht nur den ausgewählten History-Eintrag, nicht das Verzeichnis.' + #10 +

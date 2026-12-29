@@ -760,7 +760,7 @@ begin
     // Nur beim expliziten endgueltigen Loeschen keine zweite Shell-Abfrage.
     // Normales Loeschen: Papierkorb bevorzugen, andernfalls Windows warnen lassen.
     if APermanent then fFlags := FOF_NOCONFIRMATION
-    else fFlags := FOF_ALLOWUNDO or $4000; // FOF_WANTNUKEWARNING
+    else fFlags := FOF_ALLOWUNDO or FOF_NOCONFIRMATION or $4000; // FOF_WANTNUKEWARNING
   end;
   Result := (SHFileOperation(sh) = 0) and not sh.fAnyOperationsAborted;
 end;
@@ -782,7 +782,7 @@ begin
   if FZipResults then
   begin
     if ListBox1.SelCount = 0 then Exit;
-    if MessageDlg('Markierte ZIP-Einträge einschließlich Unterverzeichnissen endgültig löschen?', mtWarning, [mbYes,mbNo],0,mbYes) <> mrYes then Exit;
+    if MessageDlg('Markierte ZIP-Einträge einschließlich Unterverzeichnissen endgültig löschen?', mtWarning, [mbOK,mbCancel],0,mbOK) <> mrOK then Exit;
     Paths := TStringList.Create;
     try
       for I := 0 to ListBox1.Count-1 do
@@ -877,13 +877,13 @@ begin
   begin
     if MessageDlg(Msg + sLineBreak + sLineBreak +
       'Endgültiges Löschen: Die Einträge werden nicht in den Papierkorb verschoben.',
-      mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
+      mtWarning, [mbOK, mbCancel], 0, mbOK) <> mrOK then Exit;
   end
   else if MessageDlgCenter(
        Msg,
        mtWarning,
-       [mbYes, mbNo], mbYes
-     ) <> mrYes then
+       [mbOK, mbCancel], mbOK
+     ) <> mrOK then
     Exit;
 
   // Von hinten nach vorne löschen.

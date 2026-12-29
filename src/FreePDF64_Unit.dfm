@@ -546,9 +546,9 @@
   end
   object PanelBottom: TPanel
     Left = 0
-    Top = 403
+    Top = 399
     Width = 1026
-    Height = 22
+    Height = 26
     Align = alBottom
     BevelOuter = bvLowered
     DoubleBuffered = False
@@ -556,13 +556,13 @@
     ParentShowHint = False
     ShowHint = True
     TabOrder = 1
-    ExplicitTop = 395
+    ExplicitTop = 391
     ExplicitWidth = 1024
     object Btn_View: TSpeedButton
       Left = 121
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Hint = 
         '- PDF-Dateien werden mit dem FreePDF64-Viewer angezeigt'#13#10'- PS-Da' +
         'teien werden mit Ghostscript angezeigt'#13#10'- Bilder werden im jewei' +
@@ -584,13 +584,13 @@
       OnMouseUp = Btn_ViewMouseUp
       ExplicitLeft = 120
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object Btn_NewFolder: TSpeedButton
       Left = 601
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F7 Neuer Ordner'
@@ -608,13 +608,13 @@
       OnMouseUp = Btn_NewFolderMouseUp
       ExplicitLeft = 600
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object Btn_Move: TSpeedButton
       Left = 481
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Hint = 
         'LMB: Verschieben in das andere Fenster'#13#10'RMB: Verschieben mit Dia' +
         'log'
@@ -633,13 +633,13 @@
       OnMouseUp = Btn_MoveMouseUp
       ExplicitLeft = 480
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object Btn_Delete: TSpeedButton
       Left = 721
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F8 L'#246'schen'
@@ -657,13 +657,13 @@
       OnMouseUp = Btn_DeleteMouseUp
       ExplicitLeft = 720
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object Btn_Rename: TSpeedButton
       Left = 1
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F2 Umbenennen'
@@ -682,13 +682,13 @@
       OnMouseUp = Btn_RenameMouseUp
       ExplicitLeft = 0
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object Btn_Copy: TSpeedButton
       Left = 361
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Hint = 'LMB: Kopieren in das andere Fenster'#13#10'RMB: Kopieren mit Dialog'
       Align = alLeft
       BiDiMode = bdLeftToRight
@@ -705,13 +705,13 @@
       OnMouseUp = Btn_CopyMouseUp
       ExplicitLeft = 360
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
     object BtnEditor: TSpeedButton
       Left = 241
       Top = 1
       Width = 120
-      Height = 20
+      Height = 24
       Hint = 'Markierte Datei(en) im Editor '#246'ffnen'
       Align = alLeft
       BiDiMode = bdLeftToRight
@@ -730,7 +730,7 @@
       OnMouseUp = BtnEditorMouseUp
       ExplicitLeft = 240
       ExplicitTop = 0
-      ExplicitHeight = 22
+      ExplicitHeight = 26
     end
   end
   object PDFPanel: TPanel

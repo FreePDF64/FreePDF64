@@ -711,6 +711,7 @@ type
       FFavoriteAdd: array[1..2] of TSpeedButton;
       FHistoryEntries: array[1..2] of TStringList;
       FHistoryLists: array[1..2] of TListBox;
+      FHistorySearch: array[1..2] of TEdit;
       FHistoryMenuActive, FHistoryReady: Boolean;
       FHistoryPressedSide: Integer;
       FHistoryPressedButton: UINT;
@@ -1263,6 +1264,7 @@ type
       procedure RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean = False);
       procedure ShowHistoryPopup(Side: Integer);
       procedure HideHistoryPopup(Side: Integer);
+      procedure HistorySearchChanged(Sender: TObject);
       procedure ClearHistoryHint(Side: Integer);
       function HistoryPopupVisible(Side: Integer): Boolean;
       procedure FocusHistoryPane(Side: Integer);
@@ -3012,17 +3014,25 @@ end;
 
 // MessageDlg zentriert
 function MessageDlgCenter(const Msg: string; DlgType: TMsgDlgType;
-  Buttons: TMsgDlgButtons): Integer;
+  Buttons: TMsgDlgButtons; ADefault: TMsgDlgBtn = mbOK): Integer;
 var
   R: TRect;
+  D: TForm;
 begin
   if not Assigned(Screen.ActiveForm) then
   begin
-    Result := MessageDlg(Msg, DlgType, Buttons, 0);
+    if ADefault in Buttons then
+      Result := MessageDlg(Msg, DlgType, Buttons, 0, ADefault)
+    else
+      Result := MessageDlg(Msg, DlgType, Buttons, 0);
   end
   else
   begin
-    with CreateMessageDialog(Msg, DlgType, Buttons) do
+    if ADefault in Buttons then
+      D := CreateMessageDialog(Msg, DlgType, Buttons, ADefault)
+    else
+      D := CreateMessageDialog(Msg, DlgType, Buttons);
+    with D do
       try
         GetWindowRect(Screen.ActiveForm.Handle, R);
         Left := R.Left + ((R.Right - R.Left) div 2) - (Width div 2);
@@ -4114,6 +4124,8 @@ procedure TFreePDF64_Form.FormKeyDown(Sender: TObject; var Key: Word;
 begin
   if StartBoxHasFocus then Exit;
   if MemoSearchOwnsFocus then Exit;
+  if ((FHistorySearch[1] <> nil) and (ActiveControl = FHistorySearch[1])) or
+     ((FHistorySearch[2] <> nil) and (ActiveControl = FHistorySearch[2])) then Exit;
   if Assigned(FQuickList) and (ActiveControl = FQuickEdit) then Exit;
   if FormLoaded and not TransferUIActive and (FActiveListSide in [1,2]) and
      ((ActiveControl = LMDShellList1) or (ActiveControl = LMDShellList2) or
@@ -10521,7 +10533,7 @@ begin
       end;
       if Paths.Count = 0 then Exit;
       if MessageDlg('Ausgewählte Einträge endgültig aus dem ZIP-Archiv löschen?',
-        mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
+        mtWarning, [mbOK, mbCancel], 0, mbOK) <> mrOK then Exit;
       try
         SearchZipRemove(Paths);
         RefreshBtClick(Sender);
@@ -10663,6 +10675,21 @@ begin
     Box.ParentFont := False;
     Box.Color := clBtnFace;
     Box.Font.Color := clBtnText;
+
+    FHistorySearch[Side] := TEdit.Create(Self);
+    with FHistorySearch[Side] do
+    begin
+      Visible := False;
+      Parent := Self;
+      Align := alNone;
+      Anchors := [akLeft, akTop];
+      ParentFont := False;
+      AutoSize := False;
+      TabStop := False;
+      Color := clBtnFace;
+      TextHint := 'Verzeichnis suchen...';
+      OnChange := HistorySearchChanged;
+    end;
   end;
   LoadDirectoryHistory;
 end;
@@ -10682,6 +10709,40 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.HistorySearchChanged(Sender: TObject);
+var
+  Side, I: Integer;
+  Box: TListBox;
+  Filter: string;
+begin
+  if Sender = FHistorySearch[1] then Side := 1
+  else if Sender = FHistorySearch[2] then Side := 2
+  else Exit;
+  if not HistoryPopupVisible(Side) then Exit;
+  Box := FHistoryLists[Side];
+  Filter := Trim(FHistorySearch[Side].Text);
+  ClearHistoryHint(Side);
+  FHistoryWheelDelta := 0;
+  FHistoryPressedSide := 0;
+  FHistoryPressedButton := 0;
+  FHistoryPressedCtrl := False;
+  FHistoryPressedEntry := '';
+  Box.Items.BeginUpdate;
+  try
+    Box.Items.Clear;
+    for I := 0 to FHistoryEntries[Side].Count - 1 do
+      if (Filter = '') or ContainsText(FHistoryEntries[Side][I], Filter) then
+        Box.Items.Add(FHistoryEntries[Side][I]);
+    if Box.Items.Count > 0 then
+    begin
+      Box.ItemIndex := 0;
+      Box.TopIndex := 0;
+    end;
+  finally
+    Box.Items.EndUpdate;
+  end;
+end;
+
 procedure TFreePDF64_Form.HideHistoryPopup(Side: Integer);
 begin
   if HistoryPopupVisible(Side) then
@@ -10690,6 +10751,7 @@ begin
     FHistoryWheelDelta := 0;
     FHistoryLists[Side].Visible := False;
   end;
+  if Assigned(FHistorySearch[Side]) then FHistorySearch[Side].Visible := False;
   if FHistoryPressedSide = Side then
   begin
     FHistoryPressedSide := 0;
@@ -10762,6 +10824,7 @@ end;
 procedure TFreePDF64_Form.ShowHistoryPopup(Side: Integer);
 var
   Box: TListBox;
+  Search: TEdit;
   FileList: TWinControl;
   Btn: TSpeedButton;
   Folder: TLMDShellFolder;
@@ -10769,7 +10832,7 @@ var
   Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
   Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
   PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
-    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW: Integer;
+    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW, SearchH: Integer;
   OpenAbove: Boolean;
   DC: HDC;
   ListFont, OldFont: HGDIOBJ;
@@ -10785,6 +10848,7 @@ begin
   FavClose;
   HideHistoryPopup(3 - Side);
   Box := FHistoryLists[Side];
+  Search := FHistorySearch[Side];
   if Side = 1 then
   begin
     Btn := HistoryBtnL;
@@ -10820,6 +10884,8 @@ begin
       RecordDirectoryHistory(Side, Entry);
   end;
 
+  Search.Text := '';
+  Search.Font.Assign(Box.Font);
   Box.Items.Assign(FHistoryEntries[Side]);
   PPI := CurrentPPI;
   if PPI <= 0 then PPI := 96;
@@ -10828,6 +10894,7 @@ begin
   RowH := Max(MulDiv(21, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
   Box.ItemHeight := RowH;
   RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
+  SearchH := Max(MulDiv(25, PPI, 96), RowH + MulDiv(5, PPI, 96));
   // Schnittmenge aus dem jeweiligen Dateifenster, dem FreePDF64-Clientbereich
   // und dem sichtbaren Monitor-Arbeitsbereich. Die History bleibt innerhalb
   // der linken bzw. rechten Dateiliste, auch bei asymmetrischem Splitter,
@@ -10854,13 +10921,13 @@ begin
   AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
   BelowH := Available.Bottom - BelowY;
   AboveH := AboveY - Available.Top;
-  DesiredH := Max(1, Box.Items.Count) * RowH + Border;
+  DesiredH := Max(1, Box.Items.Count) * RowH + Border + SearchH;
   // Erst unterhalb oeffnen; bei Platzmangel nach oben ausweichen, wenn
   // dadurch mehr vollstaendige Zeilen in den sichtbaren Bereich passen.
   OpenAbove := (DesiredH > BelowH) and (AboveH > BelowH);
   if OpenAbove then MaxH := AboveH else MaxH := BelowH;
-  if MaxH < RowH + Border then Exit;
-  Rows := Min(Max(1, Box.Items.Count), (MaxH - Border) div RowH);
+  if MaxH < RowH + Border + SearchH then Exit;
+  Rows := Min(Max(1, Box.Items.Count), (MaxH - Border - SearchH) div RowH);
   ScrollW := 0;
   if Box.Items.Count > Rows then
     ScrollW := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
@@ -10909,21 +10976,24 @@ begin
   DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border + ScrollW);
   W := Min(DesiredW, Available.Right - Available.Left);
   if W <= Border then Exit;
-  H := Min(Rows * RowH + Border, MaxH);
+  H := Min(Rows * RowH + Border + SearchH, MaxH);
   X := Max(Available.Left, Min(Pt.X, Available.Right - W));
   if OpenAbove then Y := AboveY - H else Y := BelowY;
   Y := Max(Available.Top, Min(Y, Available.Bottom - H));
-  Box.SetBounds(X, Y, W, H);
+  Box.SetBounds(X, Y, W, H - SearchH);
+  Search.SetBounds(X, Y + H - SearchH, W, SearchH);
   Box.ScrollWidth := 0;
   Box.BringToFront;
   Box.Visible := True;
+  Search.BringToFront;
+  Search.Visible := True;
   FHistoryWheelDelta := 0;
   if Box.Items.Count > 0 then
   begin
     Box.ItemIndex := 0;
     Box.TopIndex := 0;
   end;
-  if Box.CanFocus then Box.SetFocus;
+  if Search.CanFocus then Search.SetFocus;
 end;
 
 procedure TFreePDF64_Form.HistoryButtonClick(Sender: TObject);
@@ -10938,7 +11008,7 @@ var
   Popup: HMENU;
   Cmd, Flags: UINT;
   CursorPt: TPoint;
-  R: TRect;
+  R, SearchRect: TRect;
   Box: TListBox;
   Index, OldTop, PageRows: Integer;
 begin
@@ -10993,7 +11063,7 @@ begin
         Box.TopIndex := Min(OldTop, Max(0, Box.Items.Count - PageRows));
       end;
     end;
-    if Box.CanFocus then Box.SetFocus;
+    if FHistorySearch[Side].CanFocus then FHistorySearch[Side].SetFocus;
     Exit;
   end;
 
@@ -11004,7 +11074,9 @@ begin
     if (GetForegroundWindow <> Handle) or
        ((GetKeyState(VK_ESCAPE) >= 0) and GetCursorPos(CursorPt) and
         Winapi.Windows.GetWindowRect(FHistoryLists[Side].Handle, R) and
-        not Winapi.Windows.PtInRect(R, CursorPt)) then
+        not Winapi.Windows.PtInRect(R, CursorPt) and
+        (not Winapi.Windows.GetWindowRect(FHistorySearch[Side].Handle, SearchRect) or
+         not Winapi.Windows.PtInRect(SearchRect, CursorPt))) then
     begin
       HideHistoryPopup(Side);
       if GetForegroundWindow = Handle then FocusHistoryPane(Side);
@@ -11107,6 +11179,7 @@ function TFreePDF64_Form.HandleHistoryMessage(const Msg: TMsg;
 var
   Side, Index, OldTop, PageRows, RowH, Steps, Top: Integer;
   Box: TListBox;
+  Search: TEdit;
   Btn: TSpeedButton;
   P, P1, P2: TPoint;
   Entry: string;
@@ -11118,6 +11191,7 @@ begin
   else if HistoryPopupVisible(2) then Side := 2
   else Exit;
   Box := FHistoryLists[Side];
+  Search := FHistorySearch[Side];
   if Side = 1 then Btn := HistoryBtnL else Btn := HistoryBtnR;
 
   if (Msg.message = WM_MOUSEMOVE) and (Msg.hwnd = Box.Handle) and
@@ -11150,7 +11224,8 @@ begin
   if Msg.message = WM_MOUSEWHEEL then
   begin
     P := Box.ScreenToClient(Msg.pt);
-    if (Msg.hwnd = Box.Handle) or Winapi.Windows.PtInRect(Box.ClientRect, P) then
+    if (Msg.hwnd = Box.Handle) or (Msg.hwnd = Search.Handle) or
+       Winapi.Windows.PtInRect(Box.ClientRect, P) then
     begin
       ClearHistoryHint(Side);
       Inc(FHistoryWheelDelta, SmallInt(HiWord(DWORD(Msg.wParam))));
@@ -11198,6 +11273,11 @@ begin
     FHistoryPressedButton := 0;
     FHistoryPressedCtrl := False;
     FHistoryPressedEntry := '';
+    if Msg.hwnd = Search.Handle then
+    begin
+      Handled := False;
+      Exit(True);
+    end;
     if Msg.hwnd = Box.Handle then
     begin
       P := Box.ScreenToClient(Msg.pt);
@@ -11254,7 +11334,7 @@ begin
   // Aussenklicks auf Fensterrand, Menueleiste oder andere Seitenelemente.
   if ((Msg.message = WM_NCLBUTTONDOWN) or (Msg.message = WM_NCRBUTTONDOWN) or
       (Msg.message = WM_MBUTTONDOWN) or (Msg.message = WM_XBUTTONDOWN)) and
-     (Msg.hwnd <> Box.Handle) then
+     (Msg.hwnd <> Box.Handle) and (Msg.hwnd <> Search.Handle) then
   begin
     HideHistoryPopup(Side);
     Exit;
@@ -11262,6 +11342,31 @@ begin
 
   if (Msg.message = WM_KEYDOWN) and (Screen.ActiveForm = Self) then
   begin
+    if (Msg.wParam = Ord('F')) and (GetKeyState(VK_CONTROL) < 0) and
+       (GetKeyState(VK_MENU) >= 0) then
+    begin
+      if Search.CanFocus then Search.SetFocus;
+      Search.SelectAll;
+      Handled := True;
+      Exit(True);
+    end;
+    // Das Suchfeld bekommt normale Texteingaben, Zwischenablage und
+    // Cursorbewegungen. Die Verzeichnisliste bekommt nur Navigationstasten.
+    if Search.Focused and not (Msg.wParam in [VK_ESCAPE, VK_TAB, VK_RETURN,
+       VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT]) then
+    begin
+      // Pos1/Ende navigieren wie bisher in der ungefilterten Liste.
+      if not ((Search.Text = '') and (Msg.wParam in [VK_HOME, VK_END]) and
+        (GetKeyState(VK_CONTROL) >= 0)) then
+      begin
+        Handled := (Msg.wParam >= VK_F1) and (Msg.wParam <= VK_F24);
+        if (GetKeyState(VK_CONTROL) < 0) and (GetKeyState(VK_MENU) >= 0) then
+          Handled := Handled or not (Msg.wParam in [VK_CONTROL, VK_SHIFT,
+            VK_BACK, VK_DELETE, VK_INSERT, VK_LEFT, VK_RIGHT, VK_HOME, VK_END,
+            Ord('A'), Ord('C'), Ord('V'), Ord('X'), Ord('Z'), Ord('Y')]);
+        Exit(True);
+      end;
+    end;
     // Keine modifizierten Dateimanager-Shortcuts aus dieser Liste heraus.
     if (GetKeyState(VK_CONTROL) < 0) or (GetKeyState(VK_MENU) < 0) then
     begin
@@ -11289,7 +11394,6 @@ begin
         begin
           // Auch bei Form.KeyPreview ausschliesslich die History steuern.
           Handled := True;
-          if not Box.Focused and Box.CanFocus then Box.SetFocus;
           if Box.Items.Count > 0 then
           begin
             RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
@@ -11318,18 +11422,29 @@ begin
   end;
   // Alt alleine soll die History bei Alt+Pfeil runter nicht vorzeitig
   // schliessen. Beim Loslassen auch keine Hauptmenue-Aktivierung ausloesen.
-  if (Msg.wParam = VK_MENU) and Box.Focused and
+  if (Msg.wParam = VK_MENU) and (Box.Focused or Search.Focused) and
      ((Msg.message = WM_SYSKEYDOWN) or (Msg.message = WM_SYSKEYUP) or
       (Msg.message = WM_KEYUP)) then
   begin
     Handled := True;
     Exit(True);
   end;
-  if (Msg.message = WM_SYSKEYDOWN) and Box.Focused then
+  if (Msg.message = WM_SYSKEYDOWN) and Search.Focused and
+     (GetKeyState(VK_CONTROL) < 0) then
+  begin
+    Handled := False;
+    Exit(True);
+  end;
+  if (Msg.message = WM_SYSKEYDOWN) and (Box.Focused or Search.Focused) then
   begin
     HideHistoryPopup(Side);
     FocusHistoryPane(Side);
     Exit;
+  end;
+  if (Msg.message = WM_CHAR) and Search.Focused then
+  begin
+    Handled := False;
+    Exit(True);
   end;
   if (Msg.message = WM_CHAR) and Box.Focused then
   begin
@@ -12261,7 +12376,7 @@ begin
       // darf hier erst nach ausdruecklicher Warnung endgueltig loeschen.
       if (MessageDlg('Die ausgewählten Dateien und Verzeichnisse auf dem Netzlaufwerk endgültig löschen?' +
         sLineBreak + 'Sie werden nicht in den Windows-Papierkorb verschoben.',
-        mtWarning, [mbYes, mbNo], 0, mbNo) <> mrYes) or
+        mtWarning, [mbOK, mbCancel], 0, mbOK) <> mrOK) or
         not Assigned(Folder.ActiveFolder) or
         not SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FolderPath) then
       begin
@@ -12308,10 +12423,14 @@ begin
 
     if Multi = '' then Exit;
     BeginDeleteSelection(AList, Rows, CursorIndex);
-    if Permanent and
-       (MessageDlg('Die ausgewählten Dateien und Verzeichnisse endgültig löschen?' +
-         sLineBreak + 'Sie werden nicht in den Papierkorb verschoben.',
-         mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes) then
+    if Permanent then
+      P := 'Die ausgewählten Dateien und Verzeichnisse endgültig löschen?' +
+        sLineBreak + 'Sie werden nicht in den Papierkorb verschoben.'
+    else
+      P := 'Die ausgewählten Dateien und Verzeichnisse in den Papierkorb verschieben?';
+    if (MessageDlg(P, mtWarning, [mbOK, mbCancel], 0, mbOK) <> mrOK) or
+       not Assigned(Folder.ActiveFolder) or
+       not SameText(ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName), FolderPath) then
     begin
       FinishDeleteSelection(AList);
       FDeleteSelectionTimer.Enabled := False;
@@ -12338,7 +12457,7 @@ begin
     Op.wFunc := FO_DELETE;
     Op.pFrom := PChar(Multi);
     if Permanent then Op.fFlags := FOF_NOCONFIRMATION
-    else Op.fFlags := FOF_ALLOWUNDO or WarnPermanent;
+    else Op.fFlags := FOF_ALLOWUNDO or FOF_NOCONFIRMATION or WarnPermanent;
     try
       ErrorCode := SHFileOperation(Op);
       if (ErrorCode <> 0) and not Op.fAnyOperationsAborted then
@@ -14891,7 +15010,8 @@ begin
      not FFolderTabBusy and not FHistoryMenuActive and not FDriveMenuActive and
      not LMDShellList1.IsEditing and not LMDShellList2.IsEditing and
      not StartBoxHasFocus and not Memo1.Focused and not MemoSearchOwnsFocus and
-     not (ActiveControl is TCustomEdit) and not (ActiveControl is TCustomComboBox) then
+     (not (ActiveControl is TCustomEdit) or HistoryPopupVisible(1) or HistoryPopupVisible(2)) and
+     not (ActiveControl is TCustomComboBox) then
   begin
     Side := FActiveListSide;
     if HistoryPopupVisible(1) or FavoritePopupVisible(1) then Side := 1
@@ -15401,7 +15521,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
       // Back/Fwd haben nur eine LMD-Historie, keine Archiv-Unterordnerhistorie.
       // Favoriten, Verzeichnis-History und direkte Spruenge sind Navigation.
       if (C = HistoryBtnL) or (C = HistoryBtnR) or
-         (C = FHistoryLists[1]) or (C = FHistoryLists[2]) then Continue;
+         (C = FHistoryLists[1]) or (C = FHistoryLists[2]) or
+         (C = FHistorySearch[1]) or (C = FHistorySearch[2]) then Continue;
       if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
          (C = FFavoritePopup[2]) then Continue;
@@ -19226,7 +19347,7 @@ end;
 procedure TFreePDF64_Form.SuchenHistorylschen1Click(Sender: TObject);
 begin
   if MessageDlgCenter('Soll die Suchen nach-/Suchen in-/Textsuche-History im Suche-Fenster wirklich gelöscht werden?',
-    mtInformation, [mbYes, mbNo]) = mrYes then
+    mtInformation, [mbOK, mbCancel]) = mrOK then
   try ClearSearchHistory;
   except on E: Exception do MessageDlgCenter(E.Message, mtError, [mbOK]); end;
 end;
@@ -19237,7 +19358,7 @@ var
   Msg: String;
 begin
   Msg := 'Soll die linke und rechte Verzeichnis-History wirklich gelöscht werden?';
-  if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
+  if MessageDlgCenter(Msg, mtInformation, [mbOK, mbCancel]) = mrOK then
   begin
     HideHistoryPopup(1);
     HideHistoryPopup(2);
@@ -19556,7 +19677,7 @@ begin
         V.SelectedTransferPaths(Paths);
         if Paths.Count = 0 then Exit;
         if MessageDlg(Format('%d ausgewählte Einträge einschließlich Unterordner endgültig aus dem ZIP-Archiv löschen?', [Paths.Count]),
-          mtWarning, [mbYes, mbNo], 0, mbYes) <> mrYes then Exit;
+          mtWarning, [mbOK, mbCancel], 0, mbOK) <> mrOK then Exit;
         Action := 'ZIP-Einträge löschen';
       end;
       RunArchiveProgress(Self, Action, procedure
@@ -26149,7 +26270,7 @@ var
   Msg: String;
 begin
   Msg := 'Soll die Logdatei wirklich gelöscht werden?';
-  if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
+  if MessageDlgCenter(Msg, mtInformation, [mbOK, mbCancel]) = mrOK then
     if not DeleteFile(ExtractFilePath(Application.ExeName) + 'FreePDF64Log.txt') then
     begin
       if Einstellungen_Form.SystemklangCB.Checked then
@@ -26164,7 +26285,7 @@ var
   Msg: String;
 begin
   Msg := 'Soll die PortMonitor.log wirklich gelöscht werden?';
-  if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
+  if MessageDlgCenter(Msg, mtInformation, [mbOK, mbCancel]) = mrOK then
     if not DeleteFile(IncludeTrailingPathDelimiter(GetEnvironmentVariable('ProgramData')) + 'FreePDF64\PortMonitor.log') then
     begin
       if Einstellungen_Form.SystemklangCB.Checked then
@@ -26292,7 +26413,7 @@ var
   Msg: String;
 begin
   Msg := 'Soll die komplette Favoritenliste wirklich gelöscht werden?';
-  if MessageDlgCenter(Msg, mtInformation, [mbYes, mbNo]) = mrYes then
+  if MessageDlgCenter(Msg, mtInformation, [mbOK, mbCancel]) = mrOK then
   begin
     if FavoritePopupVisible(1) then
     begin
