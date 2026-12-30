@@ -169,7 +169,6 @@ object Suche_Form: TSuche_Form
       TabOrder = 0
       OnCloseUp = FileFieldCloseUp
       OnDropDown = FileFieldDropDown
-      ExplicitWidth = 637
     end
     object SearchField: TComboBox
       Left = 84
@@ -190,7 +189,6 @@ object Suche_Form: TSuche_Form
       ShowHint = True
       TabOrder = 1
       OnDropDown = SearchFieldDropDown
-      ExplicitWidth = 552
     end
     object StopSearchButton: TBitBtn
       Left = 730
@@ -504,10 +502,10 @@ object Suche_Form: TSuche_Form
       Height = 23
       Style = csDropDownList
       DoubleBuffered = False
-      ItemIndex = 1
+      ItemIndex = 0
       ParentDoubleBuffered = False
       TabOrder = 5
-      Text = 'Zeige nur Dateien'
+      Text = 'Zeige Dateien und Verzeichnisse'
       OnChange = FilesFoldersCBChange
       Items.Strings = (
         'Zeige Dateien und Verzeichnisse'
@@ -773,8 +771,6 @@ object Suche_Form: TSuche_Form
       OnDblClick = ListBox1DblClick
       OnDrawItem = ListBox1DrawItem
       OnMouseDown = ListBox1MouseDown
-      ExplicitWidth = 856
-      ExplicitHeight = 296
     end
     object SucheEdit: TEdit
       Left = 618

@@ -2054,7 +2054,7 @@ begin
     '•' + #9 + 'Beide Gruppen werden laufend ergänzt, ohne nachträgliches Umsortieren.' + #13 + #13 +
     'Im Suchergebnis suchen' + #13 +
     '•' + #9 + 'Die Checkbox "Suche im Suchergebnis" aktivieren (oder F2). ' +
-    'Den Suchbegriff unten links eingeben.' + #13 + #13 +
+    'Den Suchbegriff unten rechts eingeben.' + #13 + #13 +
     'Tastatur und Maus' + #13 +
     '•' + #9 + 'Alt+Linksklick: Öffnet die markierte Datei.' + #13 +
     '•' + #9 + 'Rechtsklick: Öffnet das Standard-Kontextmenü der markierten Datei oder des Verzeichnisses.' + #13 +
