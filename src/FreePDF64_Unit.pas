@@ -1272,6 +1272,7 @@ type
       procedure RecordDirectoryHistory(Side: Integer; const Entry: string);
       procedure RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean = False);
       procedure ShowHistoryPopup(Side: Integer);
+      function LayoutHistoryPopup(Side: Integer; WidthOnly: Boolean): Boolean;
       procedure HideHistoryPopup(Side: Integer);
       procedure HistorySearchChanged(Sender: TObject);
       procedure ClearHistoryHint(Side: Integer);
@@ -1626,6 +1627,13 @@ type
   protected
     procedure CreateParams(var Params: TCreateParams); override;
     procedure DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState); override;
+  end;
+
+  // Nativer flacher Rahmen, auch bei fokussiertem History-Suchfeld.
+  THistorySearchEdit = class(TEdit)
+  protected
+    procedure CreateParams(var Params: TCreateParams); override;
+    procedure CreateWnd; override;
   end;
 
   TShellListDragAccess = class(TLMDShellList);
@@ -4787,7 +4795,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '29.12.2026';
+  Datum := '30.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -10696,6 +10704,21 @@ begin
   end;
 end;
 
+procedure THistorySearchEdit.CreateParams(var Params: TCreateParams);
+begin
+  inherited;
+  Params.Style := Params.Style or WS_BORDER;
+  Params.ExStyle := Params.ExStyle and not WS_EX_CLIENTEDGE;
+end;
+
+procedure THistorySearchEdit.CreateWnd;
+begin
+  inherited;
+  // Das Windows-Edit-Theme kann den Fokusrahmen nur teilweise zeichnen.
+  // Nur dieses Suchfeld verwendet den umlaufenden nativen WS_BORDER.
+  FPSetListWindowTheme(Handle, PWideChar(#0), PWideChar(#0));
+end;
+
 // Die Datenliste ist die einzige Quelle fuer Speicherung und Navigation.
 // Die sichtbare ListBox ist nur eine Kopie; Rechtsklick und Popup-Lebensdauer
 // koennen die History-Daten nicht loeschen.
@@ -10725,7 +10748,7 @@ begin
     Box.Color := clBtnFace;
     Box.Font.Color := clBtnText;
 
-    FHistorySearch[Side] := TEdit.Create(Self);
+    FHistorySearch[Side] := THistorySearchEdit.Create(Self);
     with FHistorySearch[Side] do
     begin
       Visible := False;
@@ -10733,6 +10756,10 @@ begin
       Align := alNone;
       Anchors := [akLeft, akTop];
       ParentFont := False;
+      ParentCtl3D := False;
+      Ctl3D := False;
+      BorderStyle := bsSingle;
+      StyleElements := [];
       AutoSize := False;
       TabStop := False;
       Color := clBtnFace;
@@ -10874,18 +10901,10 @@ procedure TFreePDF64_Form.ShowHistoryPopup(Side: Integer);
 var
   Box: TListBox;
   Search: TEdit;
-  FileList: TWinControl;
   Btn: TSpeedButton;
   Folder: TLMDShellFolder;
   Entry: string;
-  Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
-  Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
-  PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
-    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW, SearchH: Integer;
-  OpenAbove: Boolean;
-  DC: HDC;
-  ListFont, OldFont: HGDIOBJ;
-  Extent: TSize;
+  PPI, RowH: Integer;
 begin
   if not FormLoaded or TransferUIActive or FFolderTabBusy or FHistoryMenuActive then Exit;
   if HistoryPopupVisible(Side) then
@@ -10902,21 +10921,15 @@ begin
   begin
     Btn := HistoryBtnL;
     Folder := LMDShellFolder1;
-    FileList := LMDShellList1;
     Box.Font.Assign(FavLbL.Font);
   end
   else
   begin
     Btn := HistoryBtnR;
     Folder := LMDShellFolder2;
-    FileList := LMDShellList2;
     Box.Font.Assign(FavLbR.Font);
   end;
   if not Btn.Visible or not Btn.Enabled then Exit;
-  // Im Archivmodus die tatsaechliche ZIP-Dateiliste als Begrenzung verwenden.
-  if Assigned(FZipViews[Side]) then FileList := FZipViews[Side].ListView;
-  if not Assigned(FileList) or not Assigned(FileList.Parent) or
-     (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
   Entry := '';
   if Assigned(FZipViews[Side]) then
     Entry := ExtractFileDir(FZipViews[Side].RootArchivePath)
@@ -10942,6 +10955,57 @@ begin
   // Einheitliche Menuezeilen, auf die aktuelle Schrift und DPI abgestimmt.
   RowH := Max(MulDiv(21, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
   Box.ItemHeight := RowH;
+  if not LayoutHistoryPopup(Side, False) then Exit;
+  Box.ScrollWidth := 0;
+  Box.BringToFront;
+  Box.Visible := True;
+  Search.BringToFront;
+  Search.Visible := True;
+  FHistoryWheelDelta := 0;
+  if Box.Items.Count > 0 then
+  begin
+    Box.ItemIndex := 0;
+    Box.TopIndex := 0;
+  end;
+  if Search.CanFocus then Search.SetFocus;
+end;
+
+// Gemeinsame Geometrie beim Oeffnen und nach manuellem Entfernen.
+function TFreePDF64_Form.LayoutHistoryPopup(Side: Integer; WidthOnly: Boolean): Boolean;
+var
+  Box: TListBox;
+  Search: TEdit;
+  FileList: TWinControl;
+  Btn: TSpeedButton;
+  Entry: string;
+  Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
+  Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
+  PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
+    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW, SearchH: Integer;
+  OpenAbove: Boolean;
+  DC: HDC;
+  ListFont, OldFont: HGDIOBJ;
+  Extent: TSize;
+begin
+  Result := False;
+  Box := FHistoryLists[Side];
+  Search := FHistorySearch[Side];
+  if Side = 1 then
+  begin
+    Btn := HistoryBtnL;
+    FileList := LMDShellList1;
+  end
+  else
+  begin
+    Btn := HistoryBtnR;
+    FileList := LMDShellList2;
+  end;
+  // Im Archivmodus die tatsaechliche ZIP-Dateiliste als Begrenzung verwenden.
+  if Assigned(FZipViews[Side]) then FileList := FZipViews[Side].ListView;
+  if not Assigned(FileList) or not Assigned(FileList.Parent) or
+     (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
+  PPI := CurrentPPI;
+  if PPI <= 0 then PPI := 96;
   RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
   SearchH := Max(MulDiv(25, PPI, 96), RowH + MulDiv(5, PPI, 96));
   // Schnittmenge aus dem jeweiligen Dateifenster, dem FreePDF64-Clientbereich
@@ -10966,19 +11030,26 @@ begin
   // Die vertikale Scrollleiste darf nicht als Rahmenhoehe eingehen.
   Border := Max(Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI)),
     Box.Height - Box.ClientHeight);
-  BelowY := Max(Available.Top, Min(Pt.Y, Available.Bottom));
-  AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
-  BelowH := Available.Bottom - BelowY;
-  AboveH := AboveY - Available.Top;
-  DesiredH := Max(1, Box.Items.Count) * RowH + Border + SearchH;
-  // Erst unterhalb oeffnen; bei Platzmangel nach oben ausweichen, wenn
-  // dadurch mehr vollstaendige Zeilen in den sichtbaren Bereich passen.
-  OpenAbove := (DesiredH > BelowH) and (AboveH > BelowH);
-  if OpenAbove then MaxH := AboveH else MaxH := BelowH;
-  if MaxH < RowH + Border + SearchH then Exit;
-  Rows := Min(Max(1, Box.Items.Count), (MaxH - Border - SearchH) div RowH);
+  if WidthOnly then
+    Rows := Max(1, Box.ClientHeight div RowH)
+  else
+  begin
+    BelowY := Max(Available.Top, Min(Pt.Y, Available.Bottom));
+    AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
+    BelowH := Available.Bottom - BelowY;
+    AboveH := AboveY - Available.Top;
+    DesiredH := Max(1, Box.Items.Count) * RowH + Border + SearchH;
+    // Erst unterhalb oeffnen; bei Platzmangel nach oben ausweichen, wenn
+    // dadurch mehr vollstaendige Zeilen in den sichtbaren Bereich passen.
+    OpenAbove := (DesiredH > BelowH) and (AboveH > BelowH);
+    if OpenAbove then MaxH := AboveH else MaxH := BelowH;
+    if MaxH < RowH + Border + SearchH then Exit;
+    Rows := Min(Max(1, Box.Items.Count), (MaxH - Border - SearchH) div RowH);
+  end;
   ScrollW := 0;
-  if Box.Items.Count > Rows then
+  // Die Breite orientiert sich an der gesamten verbleibenden History,
+  // damit auch nach Loeschen mit aktivem Suchfilter nichts abgeschnitten wird.
+  if FHistoryEntries[Side].Count > Rows then
     ScrollW := GetSystemMetricsForDpi(SM_CXVSCROLL, PPI);
   // Mit dem tatsaechlichen Windows-ListBox-Font in physischen Pixeln messen.
   // Die VCL-Canvas eines noch unsichtbaren Controls kann einen anderen Font
@@ -10997,9 +11068,9 @@ begin
       if ListFont = 0 then ListFont := Box.Font.Handle;
       OldFont := SelectObject(DC, ListFont);
     end;
-    for I := 0 to Box.Items.Count - 1 do
+    for I := 0 to FHistoryEntries[Side].Count - 1 do
     begin
-      Entry := Box.Items[I];
+      Entry := FHistoryEntries[Side][I];
       if (DC <> 0) and GetTextExtentPoint32(DC, PChar(Entry), Length(Entry), Extent) then
         MeasuredW := Extent.cx
       else
@@ -11025,24 +11096,22 @@ begin
   DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border + ScrollW);
   W := Min(DesiredW, Available.Right - Available.Left);
   if W <= Border then Exit;
-  H := Min(Rows * RowH + Border + SearchH, MaxH);
   X := Max(Available.Left, Min(Pt.X, Available.Right - W));
-  if OpenAbove then Y := AboveY - H else Y := BelowY;
-  Y := Max(Available.Top, Min(Y, Available.Bottom - H));
-  Box.SetBounds(X, Y, W, H - SearchH);
-  Search.SetBounds(X, Y + H - SearchH, W, SearchH);
-  Box.ScrollWidth := 0;
-  Box.BringToFront;
-  Box.Visible := True;
-  Search.BringToFront;
-  Search.Visible := True;
-  FHistoryWheelDelta := 0;
-  if Box.Items.Count > 0 then
+  if WidthOnly then
   begin
-    Box.ItemIndex := 0;
-    Box.TopIndex := 0;
+    // Suchtext, Fokus, Listenhoehe und Scrollposition unveraendert lassen.
+    Box.SetBounds(X, Box.Top, W, Box.Height);
+    Search.SetBounds(X, Search.Top, W, Search.Height);
+  end
+  else
+  begin
+    H := Min(Rows * RowH + Border + SearchH, MaxH);
+    if OpenAbove then Y := AboveY - H else Y := BelowY;
+    Y := Max(Available.Top, Min(Y, Available.Bottom - H));
+    Box.SetBounds(X, Y, W, H - SearchH);
+    Search.SetBounds(X, Y + H - SearchH, W, SearchH);
   end;
-  if Search.CanFocus then Search.SetFocus;
+  Result := True;
 end;
 
 procedure TFreePDF64_Form.HistoryButtonClick(Sender: TObject);
@@ -11104,6 +11173,9 @@ begin
     if Index >= 0 then
     begin
       Box.Items.Delete(Index);
+      // Einmalig neu messen, ohne die History zu schliessen oder den Filter
+      // zurueckzusetzen. Keine Datei-/Netzwerkzugriffe fuer die Breite.
+      LayoutHistoryPopup(Side, True);
       if Box.Items.Count > 0 then
       begin
         Box.ItemIndex := Min(Index, Box.Items.Count - 1);
