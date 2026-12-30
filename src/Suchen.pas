@@ -13,7 +13,8 @@ uses
   Vcl.Buttons, Vcl.ImgList, Vcl.FileCtrl, IniFiles, Vcl.Menus, System.DateUtils,
   Vcl.VirtualImageList, Vcl.BaseImageCollection, Vcl.ImageCollection,
   ShellAPI, Vcl.WinXCtrls, ShlObj, ActiveX, StrUtils, Types, Masks,
-  LMDShBase, LMDShDlg, CommCtrl, MMSystem, LMDCustomComponent, Vcl.Samples.Spin;
+  LMDShBase, LMDShDlg, CommCtrl, MMSystem, LMDCustomComponent, Vcl.Samples.Spin,
+  System.ImageList;
 
 type
   TZeit = (zCreation, zLastAccess, zLastWrite);
@@ -148,13 +149,18 @@ type
       { Private-Deklarationen }
       flbHorzScrollWidth: Integer;
       FHorzExtentPending: Boolean;
-      FLastLiveResultsUpdate: UInt64;
       BrowseHook: HHOOK;
       FLastPersistent: string;
       FWaitForm: TForm;
       FZipResults: Boolean;
       FSearchResults: TStringList;
       FSearchResultsLower: TStringList;
+      // Während der Suche stehen in FSearchResults die Verzeichnisse.
+      // Dateien wachsen getrennt, ohne Einfügen in eine große Stringliste.
+      FLiveFileResults: TStringList;
+      FLiveFileResultsLower: TStringList;
+      FLiveResultView: Boolean;
+      FPublishedDirCount, FPublishedFileCount: Integer;
       FSearchEditBusy: Boolean;
       FPreviewSuspended: Boolean;
       FClosePending: Boolean;
@@ -167,7 +173,9 @@ type
       FSearchDebounceTimer: TTimer;
       FPendingSearchText: string;
       procedure EnableResultBufferedPainting;
-      function PublishLiveSearchResults: Boolean;
+      procedure PublishLiveSearchResults;
+      procedure FinishLiveSearchResults;
+      function TryGetDisplayedSearchResult(Index: Integer; out S: string): Boolean;
       procedure WMApplySearchExtent(var Msg: TMessage); message WM_APP + 210;
       procedure ExecuteResultSearch;
       procedure SearchDebounceTimer(Sender: TObject);
@@ -266,6 +274,8 @@ begin
     ListBox1.OnDrawItem := nil;
     ListBox1.Count := 0;
   end;
+  FreeAndNil(FLiveFileResultsLower);
+  FreeAndNil(FLiveFileResults);
   FreeAndNil(FSearchResultsLower);
   FreeAndNil(FSearchResults);
   inherited;
@@ -438,20 +448,140 @@ begin
     SWP_NOZORDER or SWP_NOACTIVATE or SWP_FRAMECHANGED);
 end;
 
-// Die ersten Treffer weiter sofort bzw. in kurzen Intervallen anzeigen,
-// ohne für jeden einzelnen Treffer das virtuell gezeichnete ListBox-Fenster
-// neu aufzubauen.
-function TSuche_Form.PublishLiveSearchResults: Boolean;
+// Die virtuelle Ansicht zeigt zwei wachsende Gruppen: Verzeichnisse,
+// danach Dateien. Die Gruppengrenze wird nur im Status-Timer (100 ms)
+// oder beim letzten Publish aktualisiert, niemals pro gefundenem Eintrag.
+procedure TSuche_Form.PublishLiveSearchResults;
 var
-  NowTick: UInt64;
+  OldCount, OldTop, NewTop, NewCount, NewDirCount, NewFileCount: Integer;
+  DirDelta: Integer;
+  GroupShift, FreezePaint: Boolean;
 begin
+  if not FLiveResultView then Exit;
+  OldCount := ListBox1.Count;
+  NewDirCount := FSearchResults.Count;
+  NewFileCount := FLiveFileResults.Count;
+  NewCount := NewDirCount + NewFileCount;
+  if (OldCount = NewCount) and
+     (FPublishedDirCount = NewDirCount) and
+     (FPublishedFileCount = NewFileCount) then Exit;
+
+  OldTop := 0;
+  if OldCount > 0 then OldTop := Max(0, ListBox1.TopIndex);
+  DirDelta := NewDirCount - FPublishedDirCount;
+  GroupShift := (DirDelta > 0) and (FPublishedFileCount > 0);
+  NewTop := OldTop;
+
+  // Wer während der Suche nach unten zu den Dateien gescrollt hat,
+  // behält möglichst dieselbe sichtbare Datei als oberste Zeile.
+  // Steht die Liste am Anfang, bleiben die Verzeichnisse im Vordergrund.
+  if GroupShift and (OldTop > 0) and
+     (OldTop >= FPublishedDirCount) and (OldTop < OldCount) then
+    Inc(NewTop, DirDelta);
+
+  FreezePaint := (OldTop > 0) or GroupShift;
+  if FreezePaint then ListBox1.Perform(WM_SETREDRAW, 0, 0);
+  try
+    // Beide Grenzen vor der Count-Änderung setzen. OnData und DrawItem
+    // lesen exakt diese gemeinsam veröffentlichte Momentaufnahme.
+    FPublishedDirCount := NewDirCount;
+    FPublishedFileCount := NewFileCount;
+    if OldCount <> NewCount then ListBox1.Count := NewCount;
+
+    // Eine zwischenzeitliche Markierung einer Datei darf nicht auf einen
+    // anderen Treffer übergehen, wenn neue Verzeichnisse davor erscheinen.
+    if GroupShift and (ListBox1.SelCount > 0) then
+      ListBox1.Perform(LB_SETSEL, 0, LPARAM(-1));
+
+    if (NewCount > 0) and (NewTop < NewCount) and
+       (ListBox1.TopIndex <> NewTop) then
+      ListBox1.TopIndex := NewTop;
+  finally
+    if FreezePaint then
+    begin
+      ListBox1.Perform(WM_SETREDRAW, 1, 0);
+      RedrawWindow(ListBox1.Handle, nil, 0, RDW_INVALIDATE or RDW_FRAME);
+    end;
+  end;
+end;
+
+// Der Wechsel zur normalen Ergebnisliste erfolgt ohne Löschen, Sortieren
+// oder Änderung der sichtbaren Indizes. Die Dateien werden nur einmal
+// intern hinten an die bereits vorhandenen Verzeichnisse angefügt.
+procedure TSuche_Form.FinishLiveSearchResults;
+var
+  Total: Integer;
+  Temp: TStringList;
+begin
+  if not FLiveResultView then Exit;
+  try
+    PublishLiveSearchResults;
+    if FSearchResults.Count = 0 then
+    begin
+      // Nur Dateien gefunden: Listen übernehmen, nicht nochmals kopieren.
+      Temp := FSearchResults;
+      FSearchResults := FLiveFileResults;
+      FLiveFileResults := Temp;
+      Temp := FSearchResultsLower;
+      FSearchResultsLower := FLiveFileResultsLower;
+      FLiveFileResultsLower := Temp;
+    end
+    else if FLiveFileResults.Count > 0 then
+    begin
+      Total := FSearchResults.Count + FLiveFileResults.Count;
+      if FSearchResults.Capacity < Total then
+        FSearchResults.Capacity := Total;
+      if FSearchResultsLower.Capacity < Total then
+        FSearchResultsLower.Capacity := Total;
+
+      FSearchResults.AddStrings(FLiveFileResults);
+      FSearchResultsLower.AddStrings(FLiveFileResultsLower);
+    end;
+  finally
+    // Kein ProcessMessages zwischen Zusammenführen und Umschalten:
+    // die Daten und die vorberechneten Kleinschreibungen sind indexgleich.
+    FLiveResultView := False;
+    FPublishedDirCount := 0;
+    FPublishedFileCount := 0;
+    FLiveFileResults.Clear;
+    FLiveFileResultsLower.Clear;
+    // Im Normalfall identisch und daher keinerlei Neuinitialisierung.
+    // Auch nach einer Ausnahme nur tatsächlich vorhandene Treffer freigeben.
+    if ListBox1.Count <> FSearchResults.Count then
+      ListBox1.Count := FSearchResults.Count;
+  end;
+end;
+
+// Ein gemeinsamer Zugriff für die virtuelle ListBox und OwnerDraw.
+// Zwischen zwei Timer-Ticks noch nicht veröffentlichte Treffer können
+// die bereits sichtbare Gruppengrenze nicht verschieben.
+function TSuche_Form.TryGetDisplayedSearchResult(Index: Integer;
+  out S: string): Boolean;
+begin
+  S := '';
   Result := False;
-  if ListBox1.Count = FSearchResults.Count then Exit;
-  NowTick := GetTickCount64;
-  if (FLastLiveResultsUpdate <> 0) and
-     (NowTick - FLastLiveResultsUpdate < 100) then Exit;
-  FLastLiveResultsUpdate := NowTick;
-  ListBox1.Count := FSearchResults.Count;
+  if (Index < 0) or not Assigned(FSearchResults) then Exit;
+
+  if FLiveResultView then
+  begin
+    if Index < FPublishedDirCount then
+    begin
+      if Index >= FSearchResults.Count then Exit;
+      S := FSearchResults[Index];
+    end
+    else
+    begin
+      Dec(Index, FPublishedDirCount);
+      if not Assigned(FLiveFileResults) or (Index >= FPublishedFileCount) or
+         (Index >= FLiveFileResults.Count) then Exit;
+      S := FLiveFileResults[Index];
+    end;
+  end
+  else
+  begin
+    if Index >= FSearchResults.Count then Exit;
+    S := FSearchResults[Index];
+  end;
   Result := True;
 end;
 
@@ -481,6 +611,8 @@ begin
 
   FSearchResults := TStringList.Create;
   FSearchResultsLower := TStringList.Create;
+  FLiveFileResults := TStringList.Create;
+  FLiveFileResultsLower := TStringList.Create;
   ResetResultSearchCache;
 
   // Kurze Entprellung für die Suche im Suchergebnis.
@@ -1000,6 +1132,7 @@ end;
 
 procedure TSuche_Form.Markieren1Click(Sender: TObject);
 begin
+  if FSearchRunning or FSearchEditBusy or TransferUIActive then Exit;
   Suche_Form.Caption := 'Markieren gestartet. Bitte warten...';
 
   if ListBox1.Count = 0 then
@@ -1289,6 +1422,7 @@ end;
 
 procedure TSuche_Form.AnzeigenPanelClick(Sender: TObject);
 begin
+  if FSearchRunning or FSearchEditBusy or TransferUIActive then Exit;
   // Wie in der Originalversion: bei der Verarbeitung der
   // Suchergebnisse den Hinweis "Bitte warten..." anzeigen.
   try
@@ -1318,6 +1452,7 @@ var
   SelectedItems: TStringList;
   I: Integer;
 begin
+  if FSearchRunning or FSearchEditBusy or TransferUIActive then Exit;
   SelectedItems := TStringList.Create;
   try
     for I := 0 to ListBox.Count - 1 do
@@ -1777,11 +1912,16 @@ begin
   DTP.Date := Date;
   DTP.Time := Time;
 
+  ListBox1.Count := 0;
+  FLiveResultView := False;
+  FPublishedDirCount := 0;
+  FPublishedFileCount := 0;
   FSearchResults.Clear;
   FSearchResultsLower.Clear;
+  FLiveFileResults.Clear;
+  FLiveFileResultsLower.Clear;
   ResetResultSearchCache;
-  ListBox1.Count := 0;
-  FilesFoldersCB.ItemIndex := 1; // Zeige Dateien
+  FilesFoldersCB.ItemIndex := 0; // Zeige Dateien und Verzeichnisse
   FileSizeCombo.ItemIndex  := 1;
   FileSize.Value           := 1;
   SizeAuswahl.ItemIndex    := 1;
@@ -1882,7 +2022,7 @@ begin
     '- Läßt sich nur bei "Zeige nur Dateien" nutzen.' + #13 +
     '- Bei Auswahl "[X] inkl. PDF" werden auch PDF-Dateien durchsucht.' + #13 + #13 +
     'Suchergebnis:' + #13 +
-    '- Angezeigt werden sortiert Datei(en) zuerst, Verzeichnis(se) zuletzt.' + #13 +
+    '- Zuerst werden alle Verzeichnisse, danach alle Dateien aufgeführt. Bei Dateisystem-Suchen folgen Unterverzeichnisse direkt auf ihr Elternverzeichnis. Beide Gruppen werden laufend ergänzt; kein nachträgliches Umsortieren.' + #13 +
     '- Zur Suche die Checkbox "Suche im Suchergebnis" anklicken (oder F2) und dann einfach' + #13 +
     '  Suchbegriff in Suchfeld unten links eingeben.' + #13 +
     '- Alt+linker Mausklick öffnet markierte Datei des Suchergebnisses.' + #13 +
@@ -2409,7 +2549,7 @@ var
   at: String;
   fa: TFileAttributes;
 begin
-  if TransferUIActive then Exit;
+  if FSearchRunning or FSearchEditBusy or TransferUIActive then Exit;
   SucheEdit.Visible      := False;
   AnzeigenPanel.Visible  := False;
   SuchergebnisCB.Checked := False;
@@ -2523,12 +2663,15 @@ begin
   // SUCHE LÄUFT NOCH
   //
   // Der Start-Button ist während der Suche deaktiviert.
-  // In diesem Fall nur den aktuellen Pfad anzeigen.
+  // Treffer und Suchfortschritt gebündelt anzeigen.
   // =========================================================
   if not StartSearchButton.Enabled then
   begin
-    if StatusBar1.Panels[0].Text <> Anzeige then
-      StatusBar1.Panels[0].Text := Anzeige;
+    PublishLiveSearchResults;
+    StatusText := 'Suche läuft: ' + IntToStr(FPublishedDirCount + FPublishedFileCount) +
+      ' Treffer  |  ' + Anzeige;
+    if StatusBar1.Panels[0].Text <> StatusText then
+      StatusBar1.Panels[0].Text := StatusText;
 
     // Timer wieder aktivieren, damit der nächste
     // aktuelle Suchpfad angezeigt werden kann.
@@ -2581,24 +2724,12 @@ begin
     // =======================================================
     0:
       begin
-        if DateiCheckBox.Checked then
-        begin
-          // Nur Dateien
-          StatusText :=
-            '[' +
-            IntToStr(DateiAnzahl) +
-            ' Datei(en) gefunden]';
-        end
-        else
-        begin
-          // Dateien und Verzeichnisse
-          StatusText :=
-            '[' +
-            IntToStr(DateiAnzahl) +
-            ' Datei(en) und ' +
-            IntToStr(VerzeichnisAnzahl) +
-            ' Verzeichnis(se) gefunden]';
-        end;
+        StatusText :=
+          '[' +
+          IntToStr(DateiAnzahl) +
+          ' Datei(en) und ' +
+          IntToStr(VerzeichnisAnzahl) +
+          ' Verzeichnis(se) gefunden]';
       end;
 
     // =======================================================
@@ -2774,66 +2905,48 @@ end;
 // FindData: TWin32FindData; z.B. SR.FindData.cFileName
 // end;
 
+// Jeder Treffer wird innerhalb seiner Gruppe nur hinten angehängt.
+// Die Kleinbuchstaben-Version für die Suche im Suchergebnis entsteht
+// im selben Schritt. Die beiden Suchen-Gruppen werden live angezeigt.
+procedure StoreLiveSearchResult(Form: TSuche_Form; const S: string;
+  IsDirectory: Boolean; Seen: TDictionary<string, Byte>);
+var
+  Key, SeenKey: string;
+begin
+  if StopSuche then Exit;
+  Key := LowerCase(S);
+  // Bei mehreren (überlappenden) Suchmasken nur einen Treffer pro Pfad.
+  // ZIP-Einträge besitzen ihre eigene, case-sensitive Duplikatprüfung.
+  if Assigned(Seen) then
+  begin
+    if IsDirectory then SeenKey := S else SeenKey := Key;
+    if Seen.ContainsKey(SeenKey) then Exit;
+    Seen.Add(SeenKey, 0);
+  end;
+  if IsDirectory then
+  begin
+    Form.FSearchResults.Add(S);
+    Form.FSearchResultsLower.Add(Key);
+    Inc(Zaehler);
+  end
+  else
+  begin
+    Form.FLiveFileResults.Add(S);
+    Form.FLiveFileResultsLower.Add(Key);
+  end;
+end;
+
 // ============================================================================
 // SUCHE OHNE DATUMS- UND GRÖSSENABFRAGE
 // ============================================================================
 procedure GetFilesInDirectory(Directory: string; const Mask: string;
-  List: TStrings; WithSubDirs, ClearList: Boolean);
+  WithSubDirs: Boolean);
 var
-  DirectoryResults: TStringList;
-  FileResults: TStringList;
-
-  FirstResultsShown: Integer;
-  ResultsPublishedOnStop: Boolean;
+  Seen: TDictionary<string, Byte>;
 
   LastStatusUpdate: UInt64;
   LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
-
-  procedure PublishResults;
-  var
-    I: Integer;
-    TotalCount: Integer;
-    EstimatedBytes: NativeInt;
-  begin
-    TotalCount := DirectoryResults.Count + FileResults.Count;
-    EstimatedBytes := 0;
-
-    // Grobe Schätzung des benötigten Textspeichers für die ListBox.
-    // Die Suchlogik und die Reihenfolge der Ergebnisse bleiben unverändert.
-    for I := 0 to DirectoryResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(DirectoryResults[I])) * SizeOf(Char));
-
-    for I := 0 to FileResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(FileResults[I])) * SizeOf(Char));
-
-    List.BeginUpdate;
-    try
-      List.Clear;
-
-      // Windows vorab über die ungefähre Anzahl und Speichergröße informieren.
-      // List ist TStrings; deshalb wird die Windows-Nachricht direkt an die ListBox gesendet.
-      if (TotalCount > 0) and Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-        Suche_Form.ListBox1.Perform(LB_INITSTORAGE, TotalCount, EstimatedBytes);
-
-      for I := 0 to DirectoryResults.Count - 1 do
-        List.Add(DirectoryResults[I]);
-
-      for I := 0 to FileResults.Count - 1 do
-        List.Add(FileResults[I]);
-    finally
-      List.EndUpdate;
-    end;
-  end;
-
-  procedure PublishResultsOnStop;
-  begin
-    if ResultsPublishedOnStop then
-      Exit;
-
-    ResultsPublishedOnStop := True;
-    PublishResults;
-  end;
 
   procedure UpdateSearchStatus(const CurrentDirectory: string);
   var
@@ -2846,9 +2959,6 @@ var
     begin
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
-      Suche_Form.Timer1.Enabled := True;
-      if not ResultsPublishedOnStop then
-        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
@@ -2868,9 +2978,6 @@ var
     end;
 
     Result := StopSuche;
-
-    if Result then
-      PublishResultsOnStop;
   end;
 
   function FindFirstExW(const Path: string;
@@ -2896,26 +3003,6 @@ var
       Result := FullPath;
   end;
 
-  procedure ShowSearchResult(const S: string);
-  begin
-    if FirstResultsShown >= 100 then
-      Exit;
-
-    Inc(FirstResultsShown);
-
-    List.Add(S);
-
-    if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      if Suche_Form.PublishLiveSearchResults then
-      begin
-        LastMessagePump := GetTickCount64;
-        Application.ProcessMessages;
-      end;
-
-    if StopSuche then
-      PublishResultsOnStop;
-  end;
-
   procedure AddDirectoryResult(const FullPath: string);
   var
     S: string;
@@ -2925,11 +3012,7 @@ var
 
     S := FormatSearchResult(FullPath, True);
 
-    DirectoryResults.Add(S);
-
-    ShowSearchResult(S);
-
-    Inc(Zaehler);
+    StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
   procedure AddFileResult(const FullPath: string);
@@ -2941,9 +3024,7 @@ var
 
     S := FormatSearchResult(FullPath, False);
 
-    FileResults.Add(S);
-
-    ShowSearchResult(S);
+    StoreLiveSearchResult(Suche_Form, S, False, Seen);
   end;
 
   procedure ScanDir(const Dir: string);
@@ -2965,6 +3046,7 @@ var
     Maske: string;
 
     SubDirs: TStringList;
+    MatchedDirs: TDictionary<string, Byte>;
     I: Integer;
 
     DirectoryMatchesMask: Boolean;
@@ -2991,208 +3073,185 @@ var
       (Suche_Form.FilesFoldersCB.ItemIndex = 0) or
       (Suche_Form.FilesFoldersCB.ItemIndex = 1);
 
-    h := FindFirstExW(Dir + '*.*', fd);
-
-    if h <> INVALID_HANDLE_VALUE then
+    SubDirs := nil;
+    MatchedDirs := nil;
     try
-      repeat
-        if SearchShouldStop(Dir) then
-          Break;
-
-        NameStr := fd.cFileName;
-
-        if (NameStr <> '.') and
-           (NameStr <> '..') then
-        begin
-          Inc(SuchZaehler);
-
-          IsDir :=
-            (fd.dwFileAttributes and
-             FILE_ATTRIBUTE_DIRECTORY) <> 0;
-
-          FullPath := Dir + NameStr;
-
-          // --------------------------------------------------------------
-          // HIDDEN + SYSTEM
-          //
-          // cbUnchecked:
-          //   HIDDEN + SYSTEM gleichzeitig -> nicht anzeigen
-          //
-          // cbChecked:
-          //   alles anzeigen
-          //
-          // cbGrayed:
-          //   wie im Original ebenfalls alles anzeigen
-          // --------------------------------------------------------------
-          HiddenAndSystem :=
-            ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
-            ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
-
-          if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
-             HiddenAndSystem then
-          begin
-            // HIDDEN + SYSTEM wird nur bei cbUnchecked übersprungen.
-          end
-          else if IsDir and ShowDirs then
-          begin
-            DirectoryMatchesMask := False;
-
-            for Maske in MaskArray do
-            begin
-              if SearchShouldStop(Dir) then
-                Break;
-
-              if ExactMatch then
-                DirectoryMatchesMask := SameText(NameStr, Maske)
-              else
-                DirectoryMatchesMask := MatchesMask(NameStr, Maske);
-
-              if DirectoryMatchesMask then
-                Break;
-            end;
-
-            if DirectoryMatchesMask and
-               not StopSuche then
-            begin
-              if (not HasSearchText) or
-                 (Pos(
-                    SearchTextUpper,
-                    UpperCase(NameStr)
-                  ) > 0) then
-              begin
-                AddDirectoryResult(FullPath);
-              end;
-            end;
-          end
-          else if (not IsDir) and ShowFiles then
-          begin
-            for Maske in MaskArray do
-            begin
-              if SearchShouldStop(Dir) then
-                Break;
-
-
-              if ExactMatch then
-                MaskOK := SameText(NameStr, Maske)
-              else
-                MaskOK := MatchesMask(NameStr, Maske);
-
-              if not MaskOK then
-                Continue;
-
-              begin
-                if not HasSearchText then
-                begin
-                  AddFileResult(FullPath);
-                end
-                else
-                begin
-                  if StopSuche then
-                    Break;
-
-                  ScanResult :=
-                    ScanFile(
-                      FullPath,
-                      SearchText,
-                      False
-                    );
-
-                  if ScanResult = -2 then
-                  begin
-                    StopSuche := True;
-                    PublishResultsOnStop;
-                    Exit;
-                  end;
-
-                  if ScanResult >= 0 then
-                  begin
-                    if not StopSuche then
-                      AddFileResult(FullPath);
-                  end;
-                end;
-
-                Break;
-              end;
-            end;
-          end;
-        end;
-
-      until StopSuche or
-            not FindNextFileW(h, fd);
-
-    finally
-      CloseHandle(h);
-    end;
-
-    // ================================================================
-    // UNTERVERZEICHNISSE
-    // ================================================================
-    if WithSubDirs and
-       not StopSuche then
-    begin
-      SubDirs := TStringList.Create;
-      try
+      // Nur die direkten Unterverzeichnisse merken. Der gleiche
+      // Dateisystemdurchlauf liefert Dateien und die Verzeichnistreffer.
+      if WithSubDirs then
+      begin
+        SubDirs := TStringList.Create;
         SubDirs.CaseSensitive := False;
-        SubDirs.Sorted := True;
+      end;
 
-        h := FindFirstExW(Dir + '*.*', fd);
+      h := FindFirstExW(Dir + '*.*', fd);
 
-        if h <> INVALID_HANDLE_VALUE then
-        try
-          repeat
-            if SearchShouldStop(Dir) then
-              Break;
-
-            NameStr := fd.cFileName;
-
-            if ((fd.dwFileAttributes and
-                 FILE_ATTRIBUTE_DIRECTORY) <> 0) and
-               (NameStr <> '.') and
-               (NameStr <> '..') then
-            begin
-              // ----------------------------------------------------------
-              // Auch hier ausschließlich HIDDEN + SYSTEM prüfen.
-              //
-              // cbUnchecked -> H+S-Verzeichnis nicht durchsuchen
-              // cbChecked    -> H+S-Verzeichnis durchsuchen
-              // cbGrayed    -> H+S-Verzeichnis durchsuchen
-              // ----------------------------------------------------------
-              HiddenAndSystem :=
-                ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
-                ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
-
-              if (Suche_Form.HiddenCheckbox.State <> cbUnchecked) or
-                 not HiddenAndSystem then
-              begin
-                SubDirs.Add(NameStr);
-              end;
-            end;
-
-          until StopSuche or
-                not FindNextFileW(h, fd);
-
-        finally
-          CloseHandle(h);
-        end;
-
-        for I := 0 to SubDirs.Count - 1 do
-        begin
+      if h <> INVALID_HANDLE_VALUE then
+      try
+        repeat
           if SearchShouldStop(Dir) then
             Break;
 
-          ScanDir(
-            IncludeTrailingPathDelimiter(
-              Dir + SubDirs[I]
-            )
-          );
+          NameStr := fd.cFileName;
 
-          if StopSuche then
-            Break;
-        end;
+          if (NameStr <> '.') and
+             (NameStr <> '..') then
+          begin
+            Inc(SuchZaehler);
+
+            IsDir :=
+              (fd.dwFileAttributes and
+               FILE_ATTRIBUTE_DIRECTORY) <> 0;
+
+            FullPath := Dir + NameStr;
+
+            // --------------------------------------------------------------
+            // HIDDEN + SYSTEM
+            //
+            // cbUnchecked:
+            //   HIDDEN + SYSTEM gleichzeitig -> nicht anzeigen
+            //
+            // cbChecked:
+            //   alles anzeigen
+            //
+            // cbGrayed:
+            //   wie im Original ebenfalls alles anzeigen
+            // --------------------------------------------------------------
+            HiddenAndSystem :=
+              ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
+              ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
+
+            if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
+               HiddenAndSystem then
+            begin
+              // HIDDEN + SYSTEM wird nur bei cbUnchecked übersprungen.
+            end
+            else if IsDir then
+            begin
+              if Assigned(SubDirs) then SubDirs.Add(NameStr);
+              if not ShowDirs then Continue;
+
+              DirectoryMatchesMask := False;
+
+              for Maske in MaskArray do
+              begin
+                if SearchShouldStop(Dir) then
+                  Break;
+
+                if ExactMatch then
+                  DirectoryMatchesMask := SameText(NameStr, Maske)
+                else
+                  DirectoryMatchesMask := MatchesMask(NameStr, Maske);
+
+                if DirectoryMatchesMask then
+                  Break;
+              end;
+
+              if DirectoryMatchesMask and
+                 not StopSuche then
+              begin
+                if (not HasSearchText) or
+                   (Pos(
+                      SearchTextUpper,
+                      UpperCase(NameStr)
+                    ) > 0) then
+                begin
+                  if WithSubDirs then
+                  begin
+                    if not Assigned(MatchedDirs) then
+                      MatchedDirs := TDictionary<string, Byte>.Create;
+                    MatchedDirs.AddOrSetValue(NameStr, 0);
+                  end
+                  else
+                    AddDirectoryResult(FullPath);
+                end;
+              end;
+            end
+            else if (not IsDir) and ShowFiles then
+            begin
+              for Maske in MaskArray do
+              begin
+                if SearchShouldStop(Dir) then
+                  Break;
+
+
+                if ExactMatch then
+                  MaskOK := SameText(NameStr, Maske)
+                else
+                  MaskOK := MatchesMask(NameStr, Maske);
+
+                if not MaskOK then
+                  Continue;
+
+                begin
+                  if not HasSearchText then
+                  begin
+                    AddFileResult(FullPath);
+                  end
+                  else
+                  begin
+                    if StopSuche then
+                      Break;
+
+                    ScanResult :=
+                      ScanFile(
+                        FullPath,
+                        SearchText,
+                        False
+                      );
+
+                    if ScanResult = -2 then
+                    begin
+                      StopSuche := True;
+                      Exit;
+                    end;
+
+                    if ScanResult >= 0 then
+                    begin
+                      if not StopSuche then
+                        AddFileResult(FullPath);
+                    end;
+                  end;
+
+                  Break;
+                end;
+              end;
+            end;
+          end;
+
+        until StopSuche or
+              not FindNextFileW(h, fd);
 
       finally
-        SubDirs.Free;
+        Winapi.Windows.FindClose(h);
       end;
+
+      // Die Verzeichnisse in Tiefenreihenfolge ausgeben: zuerst das
+      // jeweilige Verzeichnis selbst, danach seinen ganzen Unterbaum.
+      // Es wird nur die kleine Liste der direkten Kinder sortiert.
+      if Assigned(SubDirs) and not StopSuche then
+      begin
+        SubDirs.Sort;
+        for I := 0 to SubDirs.Count - 1 do
+        begin
+          if SearchShouldStop(Dir) then Break;
+
+          FullPath := Dir + SubDirs[I];
+          if Assigned(MatchedDirs) and
+             MatchedDirs.ContainsKey(SubDirs[I]) then
+            AddDirectoryResult(FullPath);
+
+          // Auch ein nicht passendes Elternverzeichnis durchsuchen:
+          // Suchmaske/Datumsfilter bestimmen Treffer, nicht die Rekursion.
+          if not StopSuche then
+            ScanDir(IncludeTrailingPathDelimiter(FullPath));
+
+          if StopSuche then Break;
+        end;
+      end;
+    finally
+      MatchedDirs.Free;
+      SubDirs.Free;
     end;
 
     UpdateSearchStatus(Dir);
@@ -3203,42 +3262,22 @@ var
 begin
   Zaehler := 0;
 
-  FirstResultsShown := 0;
-  ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
   LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := nil;
-  FileResults := nil;
+  if Directory = '\' then Exit;
 
+  Seen := TDictionary<string, Byte>.Create;
   try
-    DirectoryResults := TStringList.Create;
-    FileResults := TStringList.Create;
-    FileResults.CaseSensitive := False;
-    FileResults.Sorted := True;
-    FileResults.Duplicates := dupIgnore;
-
-    DirectoryResults.CaseSensitive := False;
-    DirectoryResults.Duplicates := dupIgnore;
-
-    if ClearList then
-      List.Clear;
-
-    if Directory = '\' then
-      Exit;
 
     RootDirectory :=
       IncludeTrailingPathDelimiter(Directory);
 
     ScanDir(RootDirectory);
 
-    // Falls noch kein sofortiger Abbruch-Publish erfolgt ist:
-    PublishResults;
-
   finally
-    DirectoryResults.Free;
-    FileResults.Free;
+    Seen.Free;
   end;
 end;
 
@@ -3246,62 +3285,13 @@ end;
 // DATE / SIZE
 // ============================================================================
 procedure GetFilesInDirectory_DateSize(Directory: string; const Mask: string;
-  List: TStrings; MinMaxFileSize: Int64; WithSubDirs, ClearList: Boolean);
+  MinMaxFileSize: Int64; WithSubDirs: Boolean);
 var
-  DirectoryResults: TStringList;
-  FileResults: TStringList;
-
-  FirstResultsShown: Integer;
-  ResultsPublishedOnStop: Boolean;
+  Seen: TDictionary<string, Byte>;
 
   LastStatusUpdate: UInt64;
   LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
-
-  procedure PublishResults;
-  var
-    I: Integer;
-    TotalCount: Integer;
-    EstimatedBytes: NativeInt;
-  begin
-    TotalCount := DirectoryResults.Count + FileResults.Count;
-    EstimatedBytes := 0;
-
-    // Grobe Schätzung des benötigten Textspeichers für die ListBox.
-    // Die Suchlogik und die Reihenfolge der Ergebnisse bleiben unverändert.
-    for I := 0 to DirectoryResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(DirectoryResults[I])) * SizeOf(Char));
-
-    for I := 0 to FileResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(FileResults[I])) * SizeOf(Char));
-
-    List.BeginUpdate;
-    try
-      List.Clear;
-
-      // Windows vorab über die ungefähre Anzahl und Speichergröße informieren.
-      // List ist TStrings; deshalb wird die Windows-Nachricht direkt an die ListBox gesendet.
-      if (TotalCount > 0) and Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-        Suche_Form.ListBox1.Perform(LB_INITSTORAGE, TotalCount, EstimatedBytes);
-
-      for I := 0 to DirectoryResults.Count - 1 do
-        List.Add(DirectoryResults[I]);
-
-      for I := 0 to FileResults.Count - 1 do
-        List.Add(FileResults[I]);
-    finally
-      List.EndUpdate;
-    end;
-  end;
-
-  procedure PublishResultsOnStop;
-  begin
-    if ResultsPublishedOnStop then
-      Exit;
-
-    ResultsPublishedOnStop := True;
-    PublishResults;
-  end;
 
   procedure UpdateSearchStatus(const CurrentDirectory: string);
   var
@@ -3314,9 +3304,6 @@ var
     begin
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
-      Suche_Form.Timer1.Enabled := True;
-      if not ResultsPublishedOnStop then
-        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
@@ -3336,9 +3323,6 @@ var
     end;
 
     Result := StopSuche;
-
-    if Result then
-      PublishResultsOnStop;
   end;
 
   function FindFirstExW(const Path: string;
@@ -3395,26 +3379,6 @@ var
       Int64(Data.nFileSizeLow);
   end;
 
-  procedure ShowSearchResult(const S: string);
-  begin
-    if FirstResultsShown >= 100 then
-      Exit;
-
-    Inc(FirstResultsShown);
-
-    List.Add(S);
-
-    if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      if Suche_Form.PublishLiveSearchResults then
-      begin
-        LastMessagePump := GetTickCount64;
-        Application.ProcessMessages;
-      end;
-
-    if StopSuche then
-      PublishResultsOnStop;
-  end;
-
   procedure AddDirectoryResult(const FullPath: string);
   var
     S: string;
@@ -3424,11 +3388,7 @@ var
 
     S := FormatSearchResult(FullPath, True);
 
-    DirectoryResults.Add(S);
-
-    ShowSearchResult(S);
-
-    Inc(Zaehler);
+    StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
   procedure AddFileResult(const FullPath: string);
@@ -3440,9 +3400,7 @@ var
 
     S := FormatSearchResult(FullPath, False);
 
-    FileResults.Add(S);
-
-    ShowSearchResult(S);
+    StoreLiveSearchResult(Suche_Form, S, False, Seen);
   end;
 
   procedure ScanDir(const Dir: string);
@@ -3475,6 +3433,7 @@ var
     DirectoryMatchesMask: Boolean;
 
     SubDirs: TStringList;
+    MatchedDirs: TDictionary<string, Byte>;
     I: Integer;
 
     DateOK: Boolean;
@@ -3511,52 +3470,129 @@ var
       (Suche_Form.FilesFoldersCB.ItemIndex = 0) or
       (Suche_Form.FilesFoldersCB.ItemIndex = 1);
 
-    h := FindFirstExW(Dir + '*.*', fd);
-
-    if h <> INVALID_HANDLE_VALUE then
+    SubDirs := nil;
+    MatchedDirs := nil;
     try
-      repeat
-        if SearchShouldStop(Dir) then
-          Break;
+      // Nur die direkten Unterverzeichnisse merken. Der gleiche
+      // Dateisystemdurchlauf liefert Dateien und die Verzeichnistreffer.
+      if WithSubDirs then
+      begin
+        SubDirs := TStringList.Create;
+        SubDirs.CaseSensitive := False;
+      end;
 
-        NameStr := fd.cFileName;
+      h := FindFirstExW(Dir + '*.*', fd);
 
-        if (NameStr = '.') or
-           (NameStr = '..') then
-          Continue;
+      if h <> INVALID_HANDLE_VALUE then
+      try
+        repeat
+          if SearchShouldStop(Dir) then
+            Break;
 
-        Inc(SuchZaehler);
+          NameStr := fd.cFileName;
 
-        IsDir :=
-          (fd.dwFileAttributes and
-           FILE_ATTRIBUTE_DIRECTORY) <> 0;
+          if (NameStr = '.') or
+             (NameStr = '..') then
+            Continue;
 
-        FullPath := Dir + NameStr;
+          Inc(SuchZaehler);
 
-        // --------------------------------------------------------------
-        // HIDDEN + SYSTEM
-        // --------------------------------------------------------------
-        HiddenAndSystem :=
-          ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
-          ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
+          IsDir :=
+            (fd.dwFileAttributes and
+             FILE_ATTRIBUTE_DIRECTORY) <> 0;
 
-        // Nur cbUnchecked blendet H+S aus.
-        // cbChecked und cbGrayed zeigen alles.
-        if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
-           HiddenAndSystem then
-        begin
-          Continue;
-        end;
+          FullPath := Dir + NameStr;
 
-        // ===================================================
-        // VERZEICHNIS
-        // ===================================================
-        if IsDir then
-        begin
-          if ShowDirs then
+          // --------------------------------------------------------------
+          // HIDDEN + SYSTEM
+          // --------------------------------------------------------------
+          HiddenAndSystem :=
+            ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
+            ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
+
+          // Nur cbUnchecked blendet H+S aus.
+          // cbChecked und cbGrayed zeigen alles.
+          if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
+             HiddenAndSystem then
           begin
-            DateOK := True;
+            Continue;
+          end;
 
+          // ===================================================
+          // VERZEICHNIS
+          // ===================================================
+          if IsDir then
+          begin
+            if Assigned(SubDirs) then SubDirs.Add(NameStr);
+            if ShowDirs then
+            begin
+              DateOK := True;
+
+              if CheckDate then
+              begin
+                CurrentFileDate :=
+                  FileTimeToDateTimeValue(
+                    fd.ftLastWriteTime
+                  );
+
+                DateOK :=
+                  (CompareDateTime(
+                     CurrentFileDate,
+                     MinDate
+                   ) >= 0) and
+                  (CompareDateTime(
+                     CurrentFileDate,
+                     MaxDate
+                   ) <= 0);
+              end;
+
+              if DateOK and
+                 not SearchShouldStop(Dir) then
+              begin
+                DirectoryMatchesMask := False;
+
+                for Maske in MaskArray do
+                begin
+                  if SearchShouldStop(Dir) then
+                    Break;
+
+                  if ExactMatch then
+                    DirectoryMatchesMask := SameText(NameStr, Maske)
+                  else
+                    DirectoryMatchesMask := MatchesMask(NameStr, Maske);
+
+                  if DirectoryMatchesMask then
+                    Break;
+                end;
+
+                if DirectoryMatchesMask and
+                   not StopSuche then
+                begin
+                  if (not CheckText) or
+                     (Pos(
+                        SearchTextUpper,
+                         UpperCase(NameStr)
+                      ) > 0) then
+                  begin
+                    if WithSubDirs then
+                    begin
+                      if not Assigned(MatchedDirs) then
+                        MatchedDirs := TDictionary<string, Byte>.Create;
+                      MatchedDirs.AddOrSetValue(NameStr, 0);
+                    end
+                    else
+                      AddDirectoryResult(FullPath);
+                  end;
+                end;
+              end;
+            end;
+          end
+
+          // ===================================================
+          // DATEI
+          // ===================================================
+          else if ShowFiles then
+          begin
             if CheckDate then
             begin
               CurrentFileDate :=
@@ -3573,220 +3609,123 @@ var
                    CurrentFileDate,
                    MaxDate
                  ) <= 0);
+
+              if not DateOK then
+                Continue;
             end;
 
-            if DateOK and
-               not SearchShouldStop(Dir) then
+            if CheckSize then
             begin
-              DirectoryMatchesMask := False;
+              CurrentFileSize :=
+                GetFileSize64(fd);
 
-              for Maske in MaskArray do
-              begin
-                if SearchShouldStop(Dir) then
-                  Break;
+              case FileSizeMode of
+                0:
+                  SizeOK :=
+                    CurrentFileSize = MinMaxFileSize;
 
-                if ExactMatch then
-                  DirectoryMatchesMask := SameText(NameStr, Maske)
-                else
-                  DirectoryMatchesMask := MatchesMask(NameStr, Maske);
+                1:
+                  SizeOK :=
+                    CurrentFileSize > MinMaxFileSize;
 
-                if DirectoryMatchesMask then
-                  Break;
+                2:
+                  SizeOK :=
+                    CurrentFileSize < MinMaxFileSize;
+              else
+                SizeOK := True;
               end;
 
-              if DirectoryMatchesMask and
-                 not StopSuche then
-              begin
-                if (not CheckText) or
-                   (Pos(
-                      SearchTextUpper,
-                       UpperCase(NameStr)
-                    ) > 0) then
-                begin
-                  AddDirectoryResult(FullPath);
-                end;
-              end;
-            end;
-          end;
-        end
-
-        // ===================================================
-        // DATEI
-        // ===================================================
-        else if ShowFiles then
-        begin
-          if CheckDate then
-          begin
-            CurrentFileDate :=
-              FileTimeToDateTimeValue(
-                fd.ftLastWriteTime
-              );
-
-            DateOK :=
-              (CompareDateTime(
-                 CurrentFileDate,
-                 MinDate
-               ) >= 0) and
-              (CompareDateTime(
-                 CurrentFileDate,
-                 MaxDate
-               ) <= 0);
-
-            if not DateOK then
-              Continue;
-          end;
-
-          if CheckSize then
-          begin
-            CurrentFileSize :=
-              GetFileSize64(fd);
-
-            case FileSizeMode of
-              0:
-                SizeOK :=
-                  CurrentFileSize = MinMaxFileSize;
-
-              1:
-                SizeOK :=
-                  CurrentFileSize > MinMaxFileSize;
-
-              2:
-                SizeOK :=
-                  CurrentFileSize < MinMaxFileSize;
-            else
-              SizeOK := True;
+              if not SizeOK then
+                Continue;
             end;
 
-            if not SizeOK then
-              Continue;
-          end;
-
-          if SearchShouldStop(Dir) then
-            Break;
-
-          MaskOK := False;
-
-          for Maske in MaskArray do
-          begin
             if SearchShouldStop(Dir) then
               Break;
 
-            if ExactMatch then
-              MaskOK := SameText(NameStr, Maske)
-            else
-              MaskOK := MatchesMask(NameStr, Maske);
+            MaskOK := False;
 
-            if MaskOK then
-              Break;
-          end;
+            for Maske in MaskArray do
+            begin
+              if SearchShouldStop(Dir) then
+                Break;
 
-          if StopSuche then
-            Break;
+              if ExactMatch then
+                MaskOK := SameText(NameStr, Maske)
+              else
+                MaskOK := MatchesMask(NameStr, Maske);
 
-          if not MaskOK then
-            Continue;
+              if MaskOK then
+                Break;
+            end;
 
-          if CheckText then
-          begin
             if StopSuche then
               Break;
 
-            ScanResult :=
-              ScanFile(
-                FullPath,
-                SearchText,
-                False
-              );
-
-            if ScanResult = -2 then
-            begin
-              StopSuche := True;
-              PublishResultsOnStop;
-              Exit;
-            end;
-
-            if ScanResult < 0 then
+            if not MaskOK then
               Continue;
 
-            if StopSuche then
-              Break;
-          end;
-
-          if not StopSuche then
-            AddFileResult(FullPath);
-        end;
-
-      until StopSuche or
-            not FindNextFileW(h, fd);
-
-    finally
-      CloseHandle(h);
-    end;
-
-    // ===================================================
-    // UNTERVERZEICHNISSE
-    // ===================================================
-    if WithSubDirs and
-       not StopSuche then
-    begin
-      SubDirs := TStringList.Create;
-      try
-        SubDirs.CaseSensitive := False;
-        SubDirs.Sorted := True;
-
-        h := FindFirstExW(Dir + '*.*', fd);
-
-        if h <> INVALID_HANDLE_VALUE then
-        try
-          repeat
-            if SearchShouldStop(Dir) then
-              Break;
-
-            NameStr := fd.cFileName;
-
-            if ((fd.dwFileAttributes and
-                 FILE_ATTRIBUTE_DIRECTORY) <> 0) and
-               (NameStr <> '.') and
-               (NameStr <> '..') then
+            if CheckText then
             begin
-              // Nur HIDDEN + SYSTEM gemeinsam wird bei cbUnchecked
-              // vom rekursiven Durchsuchen ausgeschlossen.
-              HiddenAndSystem :=
-                ((fd.dwFileAttributes and FILE_ATTRIBUTE_HIDDEN) <> 0) and
-                ((fd.dwFileAttributes and FILE_ATTRIBUTE_SYSTEM) <> 0);
+              if StopSuche then
+                Break;
 
-              if (Suche_Form.HiddenCheckbox.State <> cbUnchecked) or
-                 not HiddenAndSystem then
+              ScanResult :=
+                ScanFile(
+                  FullPath,
+                  SearchText,
+                  False
+                );
+
+              if ScanResult = -2 then
               begin
-                SubDirs.Add(NameStr);
+                StopSuche := True;
+                Exit;
               end;
+
+              if ScanResult < 0 then
+                Continue;
+
+              if StopSuche then
+                Break;
             end;
 
-          until StopSuche or
-                not FindNextFileW(h, fd);
+            if not StopSuche then
+              AddFileResult(FullPath);
+          end;
 
-        finally
-          CloseHandle(h);
-        end;
-
-        for I := 0 to SubDirs.Count - 1 do
-        begin
-          if SearchShouldStop(Dir) then
-            Break;
-
-          ScanDir(
-            IncludeTrailingPathDelimiter(
-              Dir + SubDirs[I]
-            )
-          );
-
-          if StopSuche then
-            Break;
-        end;
+        until StopSuche or
+              not FindNextFileW(h, fd);
 
       finally
-        SubDirs.Free;
+        Winapi.Windows.FindClose(h);
       end;
+
+      // Die Verzeichnisse in Tiefenreihenfolge ausgeben: zuerst das
+      // jeweilige Verzeichnis selbst, danach seinen ganzen Unterbaum.
+      // Es wird nur die kleine Liste der direkten Kinder sortiert.
+      if Assigned(SubDirs) and not StopSuche then
+      begin
+        SubDirs.Sort;
+        for I := 0 to SubDirs.Count - 1 do
+        begin
+          if SearchShouldStop(Dir) then Break;
+
+          FullPath := Dir + SubDirs[I];
+          if Assigned(MatchedDirs) and
+             MatchedDirs.ContainsKey(SubDirs[I]) then
+            AddDirectoryResult(FullPath);
+
+          // Auch ein nicht passendes Elternverzeichnis durchsuchen:
+          // Suchmaske/Datumsfilter bestimmen Treffer, nicht die Rekursion.
+          if not StopSuche then
+            ScanDir(IncludeTrailingPathDelimiter(FullPath));
+
+          if StopSuche then Break;
+        end;
+      end;
+    finally
+      MatchedDirs.Free;
+      SubDirs.Free;
     end;
 
     UpdateSearchStatus(Dir);
@@ -3797,41 +3736,22 @@ var
 begin
   Zaehler := 0;
 
-  FirstResultsShown := 0;
-  ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
   LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := nil;
-  FileResults := nil;
+  if Directory = '\' then Exit;
 
+  Seen := TDictionary<string, Byte>.Create;
   try
-    DirectoryResults := TStringList.Create;
-    FileResults := TStringList.Create;
-    FileResults.CaseSensitive := False;
-    FileResults.Sorted := True;
-    FileResults.Duplicates := dupIgnore;
-
-    DirectoryResults.CaseSensitive := False;
-    DirectoryResults.Duplicates := dupIgnore;
-
-    if ClearList then
-      List.Clear;
-
-    if Directory = '\' then
-      Exit;
 
     RootDirectory :=
       IncludeTrailingPathDelimiter(Directory);
 
     ScanDir(RootDirectory);
 
-    PublishResults;
-
   finally
-    DirectoryResults.Free;
-    FileResults.Free;
+    Seen.Free;
   end;
 end;
 
@@ -3839,62 +3759,13 @@ end;
 // AGE
 // ============================================================================
 procedure GetFilesInDirectory_Age(Directory: string; const Mask: string;
-  List: TStrings; MinMaxFileSize: Int64; WithSubDirs, ClearList: Boolean);
+  MinMaxFileSize: Int64; WithSubDirs: Boolean);
 var
-  DirectoryResults: TStringList;
-  FileResults: TStringList;
-
-  FirstResultsShown: Integer;
-  ResultsPublishedOnStop: Boolean;
+  Seen: TDictionary<string, Byte>;
 
   LastStatusUpdate: UInt64;
   LastMessagePump: UInt64;
   MaskArray: TStringDynArray;
-
-  procedure PublishResults;
-  var
-    I: Integer;
-    TotalCount: Integer;
-    EstimatedBytes: NativeInt;
-  begin
-    TotalCount := DirectoryResults.Count + FileResults.Count;
-    EstimatedBytes := 0;
-
-    // Grobe Schätzung des benötigten Textspeichers für die ListBox.
-    // Die Suchlogik und die Reihenfolge der Ergebnisse bleiben unverändert.
-    for I := 0 to DirectoryResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(DirectoryResults[I])) * SizeOf(Char));
-
-    for I := 0 to FileResults.Count - 1 do
-      Inc(EstimatedBytes, NativeInt(Length(FileResults[I])) * SizeOf(Char));
-
-    List.BeginUpdate;
-    try
-      List.Clear;
-
-      // Windows vorab über die ungefähre Anzahl und Speichergröße informieren.
-      // List ist TStrings; deshalb wird die Windows-Nachricht direkt an die ListBox gesendet.
-      if (TotalCount > 0) and Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-        Suche_Form.ListBox1.Perform(LB_INITSTORAGE, TotalCount, EstimatedBytes);
-
-      for I := 0 to DirectoryResults.Count - 1 do
-        List.Add(DirectoryResults[I]);
-
-      for I := 0 to FileResults.Count - 1 do
-        List.Add(FileResults[I]);
-    finally
-      List.EndUpdate;
-    end;
-  end;
-
-  procedure PublishResultsOnStop;
-  begin
-    if ResultsPublishedOnStop then
-      Exit;
-
-    ResultsPublishedOnStop := True;
-    PublishResults;
-  end;
 
   procedure UpdateSearchStatus(const CurrentDirectory: string);
   var
@@ -3907,9 +3778,6 @@ var
     begin
       LastStatusUpdate := NowTick;
       Anzeige := CurrentDirectory;
-      Suche_Form.Timer1.Enabled := True;
-      if not ResultsPublishedOnStop then
-        Suche_Form.PublishLiveSearchResults;
     end;
   end;
 
@@ -3929,9 +3797,6 @@ var
     end;
 
     Result := StopSuche;
-
-    if Result then
-      PublishResultsOnStop;
   end;
 
   function FormatSearchResult(const FullPath: string;
@@ -3943,26 +3808,6 @@ var
       Result := FullPath;
   end;
 
-  procedure ShowSearchResult(const S: string);
-  begin
-    if FirstResultsShown >= 100 then
-      Exit;
-
-    Inc(FirstResultsShown);
-
-    List.Add(S);
-
-    if Assigned(Suche_Form) and Assigned(Suche_Form.ListBox1) then
-      if Suche_Form.PublishLiveSearchResults then
-      begin
-        LastMessagePump := GetTickCount64;
-        Application.ProcessMessages;
-      end;
-
-    if StopSuche then
-      PublishResultsOnStop;
-  end;
-
   procedure AddDirectoryResult(const FullPath: string);
   var
     S: string;
@@ -3972,11 +3817,7 @@ var
 
     S := FormatSearchResult(FullPath, True);
 
-    DirectoryResults.Add(S);
-
-    ShowSearchResult(S);
-
-    Inc(Zaehler);
+    StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
   procedure AddFileResult(const FullPath: string);
@@ -3988,9 +3829,7 @@ var
 
     S := FormatSearchResult(FullPath, False);
 
-    FileResults.Add(S);
-
-    ShowSearchResult(S);
+    StoreLiveSearchResult(Suche_Form, S, False, Seen);
   end;
 
   procedure ScanDir(const CurrentDirectory: string);
@@ -4019,6 +3858,7 @@ var
     FullPath: string;
 
     SubDirs: TStringList;
+    MatchedDirs: TDictionary<string, Byte>;
     I: Integer;
 
     ScanResult: Longint;
@@ -4054,206 +3894,23 @@ const
     AgeDateOnly :=
       Suche_Form.DTP.Date;
 
-    // ===================================================
-    // AKTUELLES VERZEICHNIS
-    // ===================================================
-    for Maske in MaskArray do
-    begin
-      if SearchShouldStop(CurrentDirectory) then
-        Exit;
+    MatchedDirs := nil;
+    try
+      // Alterssuche behält die maskenbezogene Dateisystemabfrage.
+      // Passende Verzeichnisse werden erst beim Betreten veröffentlicht.
+      // ===================================================
+      // AKTUELLES VERZEICHNIS
+      // ===================================================
+      for Maske in MaskArray do
+      begin
+        if SearchShouldStop(CurrentDirectory) then
+          Exit;
 
-      // Immer mit faAnyFile suchen.
-      // Die HIDDEN+SYSTEM-Entscheidung erfolgt anschließend
-      // ausdrücklich über HiddenCheckbox.State.
-      if FindFirst(
-        CurrentDirectory + Maske,
-        faAnyFile,
-        SR
-      ) = 0 then
-      try
-        repeat
-          if SearchShouldStop(CurrentDirectory) then
-            Break;
-
-          if (SR.Name = '.') or
-             (SR.Name = '..') then
-            Continue;
-
-          Inc(SuchZaehler);
-
-          FullPath :=
-            CurrentDirectory +
-            SR.FindData.cFileName;
-
-          // --------------------------------------------------------------
-          // HIDDEN + SYSTEM
-          //
-          // cbUnchecked -> nur H+S ausblenden
-          // cbChecked    -> alles anzeigen
-          // cbGrayed    -> alles anzeigen
-          // --------------------------------------------------------------
-          HiddenAndSystem :=
-            ((SR.Attr and faHidden) <> 0) and
-            ((SR.Attr and faSysFile) <> 0);
-
-          if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
-             HiddenAndSystem then
-          begin
-            Continue;
-          end;
-
-          // =================================================
-          // VERZEICHNIS
-          // =================================================
-          if ((SR.Attr and faDirectory) <> 0) then
-          begin
-            if (FilesFoldersIdx = 0) or
-               (FilesFoldersIdx = 2) then
-            begin
-              if UseAge then
-              begin
-                r1 :=
-                  CompareDate(
-                    SR.TimeStamp,
-                    AgeDateOnly
-                  );
-
-                if (r1 = 0) or
-                   (r1 = 1) then
-                begin
-                if ExactMatch then
-                  MaskOK := SameText(
-                  String(SR.FindData.cFileName),
-                  Maske
-                  )
-               else
-                 MaskOK := MatchesMask(
-                 String(SR.FindData.cFileName),
-                 Maske
-                 );
-                  if MaskOK and
-                     not StopSuche then
-                  begin
-                    AddDirectoryResult(FullPath);
-                  end;
-                end;
-              end;
-            end;
-          end
-
-          // =================================================
-          // DATEI
-          // =================================================
-          else if (FilesFoldersIdx = 0) or
-                  (FilesFoldersIdx = 1) then
-          begin
-            if UseAge then
-            begin
-              r1 :=
-                CompareDateTime(
-                  SR.TimeStamp,
-                  AgeDateTime
-                );
-
-              if (r1 <> 0) and
-                 (r1 <> 1) then
-                Continue;
-            end;
-
-            if SearchShouldStop(CurrentDirectory) then
-              Break;
-
-            if UseSize then
-            begin
-              case FileSizeMode of
-                0:
-                  SizeOK :=
-                    SR.Size = MinMaxFileSize;
-
-                1:
-                  SizeOK :=
-                    SR.Size > MinMaxFileSize;
-
-                2:
-                  SizeOK :=
-                    SR.Size < MinMaxFileSize;
-              else
-                SizeOK := True;
-              end;
-
-              if not SizeOK then
-                Continue;
-            end;
-
-            if SearchShouldStop(CurrentDirectory) then
-              Break;
-
-            if ExactMatch then
-               MaskOK := SameText(
-               String(SR.FindData.cFileName),
-               Maske
-               )
-            else
-              MaskOK := MatchesMask(
-
-               String(SR.FindData.cFileName),
-               Maske
-             );
-
-            if not MaskOK then
-              Continue;
-
-            if UseText then
-            begin
-              if StopSuche then
-                Break;
-
-              ScanResult :=
-                ScanFile(
-                  FullPath,
-                  TextSearch,
-                  False
-                );
-
-              if ScanResult = -2 then
-              begin
-                StopSuche := True;
-                PublishResultsOnStop;
-                Exit;
-              end;
-
-              if ScanResult < 0 then
-                Continue;
-
-              if StopSuche then
-                Break;
-            end;
-
-            if not StopSuche then
-              AddFileResult(FullPath);
-          end;
-
-        until StopSuche or
-              (FindNext(SR) <> 0);
-
-      finally
-        FindClose(SR);
-      end;
-    end;
-
-    // ===================================================
-    // UNTERVERZEICHNISSE
-    // ===================================================
-    if WithSubDirs and
-       not StopSuche then
-    begin
-      SubDirs := TStringList.Create;
-      try
-        SubDirs.CaseSensitive := False;
-        SubDirs.Sorted := True;
-
+        // Immer mit faAnyFile suchen.
+        // Die HIDDEN+SYSTEM-Entscheidung erfolgt anschließend
+        // ausdrücklich über HiddenCheckbox.State.
         if FindFirst(
-          CurrentDirectory + '*.*',
+          CurrentDirectory + Maske,
           faAnyFile,
           SR
         ) = 0 then
@@ -4262,26 +3919,168 @@ const
             if SearchShouldStop(CurrentDirectory) then
               Break;
 
-            if ((SR.Attr and faDirectory) = faDirectory) and
-               (SR.Name <> '.') and
-               (SR.Name <> '..') then
-            begin
-              // ----------------------------------------------------------
-              // Auch hier nur HIDDEN + SYSTEM gemeinsam ausschließen.
-              //
-              // cbUnchecked -> H+S-Verzeichnis nicht durchsuchen
-              // cbChecked    -> durchsuchen
-              // cbGrayed    -> durchsuchen
-              // ----------------------------------------------------------
-              HiddenAndSystem :=
-                ((SR.Attr and faHidden) <> 0) and
-                ((SR.Attr and faSysFile) <> 0);
+            if (SR.Name = '.') or
+               (SR.Name = '..') then
+              Continue;
 
-              if (Suche_Form.HiddenCheckbox.State <> cbUnchecked) or
-                 not HiddenAndSystem then
+            Inc(SuchZaehler);
+
+            FullPath :=
+              CurrentDirectory +
+              SR.FindData.cFileName;
+
+            // --------------------------------------------------------------
+            // HIDDEN + SYSTEM
+            //
+            // cbUnchecked -> nur H+S ausblenden
+            // cbChecked    -> alles anzeigen
+            // cbGrayed    -> alles anzeigen
+            // --------------------------------------------------------------
+            HiddenAndSystem :=
+              ((SR.Attr and faHidden) <> 0) and
+              ((SR.Attr and faSysFile) <> 0);
+
+            if (Suche_Form.HiddenCheckbox.State = cbUnchecked) and
+               HiddenAndSystem then
+            begin
+              Continue;
+            end;
+
+            // =================================================
+            // VERZEICHNIS
+            // =================================================
+            if ((SR.Attr and faDirectory) <> 0) then
+            begin
+              if (FilesFoldersIdx = 0) or
+                 (FilesFoldersIdx = 2) then
               begin
-                SubDirs.Add(SR.Name);
+                if UseAge then
+                begin
+                  r1 :=
+                    CompareDate(
+                      SR.TimeStamp,
+                      AgeDateOnly
+                    );
+
+                  if (r1 = 0) or
+                     (r1 = 1) then
+                  begin
+                  if ExactMatch then
+                    MaskOK := SameText(
+                    String(SR.FindData.cFileName),
+                    Maske
+                    )
+                 else
+                   MaskOK := MatchesMask(
+                   String(SR.FindData.cFileName),
+                   Maske
+                   );
+                    if MaskOK and
+                       not StopSuche then
+                    begin
+                      if WithSubDirs then
+                      begin
+                        if not Assigned(MatchedDirs) then
+                          MatchedDirs := TDictionary<string, Byte>.Create;
+                        MatchedDirs.AddOrSetValue(String(SR.FindData.cFileName), 0);
+                      end
+                      else
+                        AddDirectoryResult(FullPath);
+                    end;
+                  end;
+                end;
               end;
+            end
+
+            // =================================================
+            // DATEI
+            // =================================================
+            else if (FilesFoldersIdx = 0) or
+                    (FilesFoldersIdx = 1) then
+            begin
+              if UseAge then
+              begin
+                r1 :=
+                  CompareDateTime(
+                    SR.TimeStamp,
+                    AgeDateTime
+                  );
+
+                if (r1 <> 0) and
+                   (r1 <> 1) then
+                  Continue;
+              end;
+
+              if SearchShouldStop(CurrentDirectory) then
+                Break;
+
+              if UseSize then
+              begin
+                case FileSizeMode of
+                  0:
+                    SizeOK :=
+                      SR.Size = MinMaxFileSize;
+
+                  1:
+                    SizeOK :=
+                      SR.Size > MinMaxFileSize;
+
+                  2:
+                    SizeOK :=
+                      SR.Size < MinMaxFileSize;
+                else
+                  SizeOK := True;
+                end;
+
+                if not SizeOK then
+                  Continue;
+              end;
+
+              if SearchShouldStop(CurrentDirectory) then
+                Break;
+
+              if ExactMatch then
+                 MaskOK := SameText(
+                 String(SR.FindData.cFileName),
+                 Maske
+                 )
+              else
+                MaskOK := MatchesMask(
+
+                 String(SR.FindData.cFileName),
+                 Maske
+               );
+
+              if not MaskOK then
+                Continue;
+
+              if UseText then
+              begin
+                if StopSuche then
+                  Break;
+
+                ScanResult :=
+                  ScanFile(
+                    FullPath,
+                    TextSearch,
+                    False
+                  );
+
+                if ScanResult = -2 then
+                begin
+                  StopSuche := True;
+                  Exit;
+                end;
+
+                if ScanResult < 0 then
+                  Continue;
+
+                if StopSuche then
+                  Break;
+              end;
+
+              if not StopSuche then
+                AddFileResult(FullPath);
             end;
 
           until StopSuche or
@@ -4290,25 +4089,83 @@ const
         finally
           FindClose(SR);
         end;
-
-        for I := 0 to SubDirs.Count - 1 do
-        begin
-          if SearchShouldStop(CurrentDirectory) then
-            Break;
-
-          ScanDir(
-            IncludeTrailingPathDelimiter(
-              CurrentDirectory + SubDirs[I]
-            )
-          );
-
-          if StopSuche then
-            Break;
-        end;
-
-      finally
-        SubDirs.Free;
       end;
+
+      // ===================================================
+      // UNTERVERZEICHNISSE
+      // ===================================================
+      if WithSubDirs and
+         not StopSuche then
+      begin
+        SubDirs := TStringList.Create;
+        try
+          SubDirs.CaseSensitive := False;
+          // Einmal nach dem Sammeln sortieren, nicht bei jedem Add.
+
+          if FindFirst(
+            CurrentDirectory + '*.*',
+            faAnyFile,
+            SR
+          ) = 0 then
+          try
+            repeat
+              if SearchShouldStop(CurrentDirectory) then
+                Break;
+
+              if ((SR.Attr and faDirectory) = faDirectory) and
+                 (SR.Name <> '.') and
+                 (SR.Name <> '..') then
+              begin
+                // ----------------------------------------------------------
+                // Auch hier nur HIDDEN + SYSTEM gemeinsam ausschließen.
+                //
+                // cbUnchecked -> H+S-Verzeichnis nicht durchsuchen
+                // cbChecked    -> durchsuchen
+                // cbGrayed    -> durchsuchen
+                // ----------------------------------------------------------
+                HiddenAndSystem :=
+                  ((SR.Attr and faHidden) <> 0) and
+                  ((SR.Attr and faSysFile) <> 0);
+
+                if (Suche_Form.HiddenCheckbox.State <> cbUnchecked) or
+                   not HiddenAndSystem then
+                begin
+                  SubDirs.Add(String(SR.FindData.cFileName));
+                end;
+              end;
+
+            until StopSuche or
+                  (FindNext(SR) <> 0);
+
+          finally
+            FindClose(SR);
+          end;
+
+          SubDirs.Sort;
+          for I := 0 to SubDirs.Count - 1 do
+          begin
+            if SearchShouldStop(CurrentDirectory) then
+              Break;
+
+            FullPath := CurrentDirectory + SubDirs[I];
+            if Assigned(MatchedDirs) and
+               MatchedDirs.ContainsKey(SubDirs[I]) then
+              AddDirectoryResult(FullPath);
+
+            if not StopSuche then
+              ScanDir(IncludeTrailingPathDelimiter(FullPath));
+
+            if StopSuche then
+              Break;
+          end;
+
+        finally
+          SubDirs.Free;
+        end;
+      end;
+
+    finally
+      MatchedDirs.Free;
     end;
 
     UpdateSearchStatus(CurrentDirectory);
@@ -4319,30 +4176,14 @@ var
 begin
   Zaehler := 0;
 
-  FirstResultsShown := 0;
-  ResultsPublishedOnStop := False;
   LastStatusUpdate := 0;
   LastMessagePump := 0;
   MaskArray := SplitString(Mask, '|');
 
-  DirectoryResults := nil;
-  FileResults := nil;
+  if Directory = '\' then Exit;
 
+  Seen := TDictionary<string, Byte>.Create;
   try
-    DirectoryResults := TStringList.Create;
-    FileResults := TStringList.Create;
-    FileResults.CaseSensitive := False;
-    FileResults.Sorted := True;
-    FileResults.Duplicates := dupIgnore;
-
-    DirectoryResults.CaseSensitive := False;
-    DirectoryResults.Duplicates := dupIgnore;
-
-    if ClearList then
-      List.Clear;
-
-    if Directory = '\' then
-      Exit;
 
     RootDirectory :=
       IncludeTrailingPathDelimiter(
@@ -4351,11 +4192,8 @@ begin
 
     ScanDir(RootDirectory);
 
-    PublishResults;
-
   finally
-    DirectoryResults.Free;
-    FileResults.Free;
+    Seen.Free;
   end;
 end;
 
@@ -4379,11 +4217,10 @@ begin
 end;
 
 procedure SearchZipEntries(const Archive, Prefix, Mask: string; MinSize: Int64;
-  Form: TSuche_Form; Results: TStrings);
+  Form: TSuche_Form);
 var
   Z: TZipFile; Names: TArray<string>; H: TZipHeader;
   Dirs, SeenFiles: TDictionary<string, Byte>;
-  DirResults, FileResults: TStringList;
   I: Integer; N, D, TempRoot, TempFile: string;
   Stamp: TDateTime; IsDir: Boolean; LastPump: UInt64;
   Patterns: TStringDynArray;
@@ -4428,7 +4265,7 @@ var
     if Dirs.ContainsKey(Entry) then Exit;
     Dirs.Add(Entry,0);
     if MatchesEntry(Entry,True,0,Modified) then
-      DirResults.Add('['+Archive+'\'+Entry+']');
+      StoreLiveSearchResult(Form, '['+Archive+'\'+Entry+']', True, nil);
   end;
 
   function SafeEntry(const Entry: string): Boolean;
@@ -4466,14 +4303,11 @@ var
 
 begin
   Z := nil; Dirs := nil; SeenFiles := nil;
-  DirResults := nil; FileResults := nil;
   TempRoot := '';
   try
     Z := TZipFile.Create;
     Dirs := TDictionary<string,Byte>.Create;
     SeenFiles := TDictionary<string,Byte>.Create;
-    DirResults := TStringList.Create;
-    FileResults := TStringList.Create;
     Patterns := SplitString(Mask,'|');
     if Form.TextCB.Text<>'' then
     begin
@@ -4507,14 +4341,19 @@ begin
       begin
         SeenFiles.Add(N,0);
         if MatchesEntry(N,False,Int64(H.UncompressedSize64),Stamp) then
-          if TextMatches(I,N) and not StopSuche then FileResults.Add(Archive+'\'+N);
+          if TextMatches(I,N) and not StopSuche then
+            StoreLiveSearchResult(Form, Archive+'\'+N, False, nil);
       end;
     end;
     // Implizite Verzeichnisse ohne eigenen ZIP-Eintrag ergänzen.
     if not StopSuche then
       for I := 0 to High(Names) do
       begin
-        if (I mod 256)=0 then Application.ProcessMessages;
+        if (I mod 256)=0 then
+        begin
+          Anzeige := Archive+'\'+Prefix;
+          Application.ProcessMessages;
+        end;
         if StopSuche then Break;
         N := ExcludeTrailingPathDelimiter(StringReplace(Names[I], '/', '\', [rfReplaceAll]));
         if not SafeEntry(N) then Continue;
@@ -4525,11 +4364,8 @@ begin
           D := ExtractFileDir(D);
         end;
       end;
-    Results.AddStrings(DirResults);
-    Results.AddStrings(FileResults);
-    Zaehler := DirResults.Count;
   finally
-    Z.Free; Dirs.Free; SeenFiles.Free; DirResults.Free; FileResults.Free;
+    Z.Free; Dirs.Free; SeenFiles.Free;
     SearchZipCleanup(TempRoot);
     Form.Timer1.Enabled := True;
   end;
@@ -4538,7 +4374,7 @@ end;
 procedure TSuche_Form.StartSearchButtonClick(Sender: TObject);
 var
   Path, Mask, ZipArchive, ZipPrefix: String;
-  IsZip, UseWaitWindow: Boolean;
+  IsZip: Boolean;
   MinMaxFileSize: Int64;
   i: Integer;
 begin
@@ -4553,7 +4389,6 @@ begin
   // Ende: wird später im Timer1Timer behandelt
   // =========================================================
   SearchStopwatch := TStopwatch.StartNew;
-  FLastLiveResultsUpdate := 0;
 
   // Horizontaler Scrollbalken wird entfernt...
   flbHorzScrollWidth := 0;
@@ -4591,15 +4426,18 @@ begin
   Suche_Form.Constraints.MaxHeight := 0;
 
   PanelBottom.Visible    := True;
+  PanelBottom.Enabled    := False;
   StatusBar1.Visible     := True;
   SucheEdit.Visible      := False;
   SuchergebnisCB.Checked := False;
+  SuchergebnisCB.Enabled := False;
+  SuchergebnisBtn.Enabled := False;
   AnzeigenPanel.Visible  := False;
 
   // PanelBottom mit den Buttons soll immer über der StatusBar erscheinen
   StatusBar1.Top := PanelBottom.Top + PanelBottom.Height + 1;
 
-  StatusBar1.Panels[0].Text := '...';
+  StatusBar1.Panels[0].Text := 'Suche läuft...';
   StatusBar1.Panels[1].Text := 'Markiert: ';
 
   StatusBar1.Canvas.Font := StatusBar1.Font;
@@ -4609,10 +4447,15 @@ begin
   Zaehler := 0;
   SuchZaehler := 0;
   FZipResults := IsZip;
+  ListBox1.Count := 0;
   FSearchResults.Clear;
   FSearchResultsLower.Clear;
+  FLiveFileResults.Clear;
+  FLiveFileResultsLower.Clear;
+  FPublishedDirCount := 0;
+  FPublishedFileCount := 0;
+  FLiveResultView := True;
   ResetResultSearchCache;
-  ListBox1.Count := 0;
   StatusBar1.Panels[1].Text := '';
 
   FileField.Text   := Trim(FileField.Text);
@@ -4638,6 +4481,8 @@ begin
 
   StopSuche := False;
   StartSearchButton.Enabled := False;
+  Anzeige := Path;
+  Timer1.Enabled := True;
 
   // Der Stop-Button bekommt den Fokus nach Start der Suche
   StopSearchButton.SetFocus;
@@ -4732,9 +4577,8 @@ begin
   // =========================================================
   if Path <> '' then
   begin
-    // Die eigentliche Dateisuche läuft zunächst ohne Wartehinweis.
-    // Der Hinweis wird erst nach Abschluss der Dateisuche bei der
-    // Aufbereitung und Anzeige des Suchergebnisses eingeblendet.
+    // Verzeichnisse und Dateien wachsen jeweils in ihrer eigenen Gruppe.
+    // Der Suchlauf und die Statusanzeige bleiben jederzeit abbrechbar.
 
     if Mask = '' then
       Mask := '*.*';
@@ -4788,7 +4632,7 @@ begin
         if IsZip then
         begin
           try
-            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self);
           except
             on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
           end;
@@ -4797,10 +4641,8 @@ begin
         GetFilesInDirectory_Age(
           Path,
           Mask,
-          FSearchResults,
           MinMaxFileSize,
-          DirCheckbox.Checked,
-          True
+          DirCheckbox.Checked
         );
       end
 
@@ -4813,7 +4655,7 @@ begin
         if IsZip then
         begin
           try
-            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self);
           except
             on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
           end;
@@ -4822,10 +4664,8 @@ begin
         GetFilesInDirectory_DateSize(
           Path,
           Mask,
-          FSearchResults,
           MinMaxFileSize,
-          DirCheckbox.Checked,
-          True
+          DirCheckbox.Checked
         );
       end
 
@@ -4837,7 +4677,7 @@ begin
         if IsZip then
         begin
           try
-            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self, FSearchResults);
+            SearchZipEntries(ZipArchive, ZipPrefix, Mask, MinMaxFileSize, Self);
           except
             on E: Exception do MessageDlgCenter('ZIP-Suchfehler: ' + E.Message, mtError, [mbOk]);
           end;
@@ -4846,37 +4686,24 @@ begin
         GetFilesInDirectory(
           Path,
           Mask,
-          FSearchResults,
-          DirCheckbox.Checked,
-          True
+          DirCheckbox.Checked
         );
       end;
 
     finally
       // -------------------------------------------------------
-      // Dateisuche beendet
+      // Dateisuche beendet oder abgebrochen: letzte Treffer freigeben
+      // und beide Gruppen intern in derselben Anzeigeordnung übernehmen.
+      // Keine erneute Sortierung oder sichtbare Neuinitialisierung.
       // -------------------------------------------------------
-      // Erst jetzt darf der Hinweis erscheinen. Die eigentliche
-      // Dateisuche ist bereits abgeschlossen; der Hinweis gilt nur
-      // noch für die Aufbereitung und Anzeige des Ergebnisses.
-      // Bei kleinen Listen ist die Aufbereitung praktisch sofort beendet.
-      // Kein kurz aufblitzendes Wartefenster für diese Suchen.
-      UseWaitWindow := FSearchResults.Count >= 50000;
-      if UseWaitWindow then ShowSearchWait;
       try
-        // Die Kleinbuchstaben-Versionen werden einmalig erzeugt.
-        // Dadurch muss SucheEditChange nicht bei jedem Tastendruck
-        // für jeden Treffer erneut LowerCase() ausführen.
-        RebuildSearchLowerCache;
-        if ListBox1.Count <> FSearchResults.Count then
-          ListBox1.Count := FSearchResults.Count;
-        // Auch bei gleicher Anzahl kann sich die endgültige Reihenfolge
-        // geändert haben. Nur invalidieren, nicht sofort wieder zeichnen.
-        ListBox1.Invalidate;
-        StartSearchButton.Enabled := True;
-        StopSearchButton.Caption  := 'Abbrechen';
+        FinishLiveSearchResults;
       finally
-        if UseWaitWindow then HideSearchWait;
+        StartSearchButton.Enabled := True;
+        StopSearchButton.Caption := 'Abbrechen';
+        PanelBottom.Enabled := True;
+        // Finalen Status synchron setzen (auch bei sehr kurzen / leeren Suchen).
+        Timer1Timer(nil);
       end;
     end;
   end
@@ -4890,23 +4717,6 @@ begin
     PlaySoundFile(
       ExtractFilePath(Application.ExeName) + 'sounds\standard.wav'
     );
-
-  // =========================================================
-  // ABGEBROCHEN
-  // =========================================================
-  if StopSuche then
-    Suche_Form.StatusBar1.Panels[0].Text :=
-      Suche_Form.StatusBar1.Panels[0].Text +
-      ' - Suche abgebrochen';
-
-  // =========================================================
-  // KEINE ERGEBNISSE
-  // =========================================================
-  if ListBox1.Count = 0 then
-  begin
-    StatusBar1.Panels[0].Text := '';
-    StatusBar1.Panels[1].Text := '';
-  end;
 
   // =========================================================
   // ERGEBNISSE VORHANDEN
@@ -4938,10 +4748,15 @@ begin
         FileField.SetFocus;
     end else
     begin
-      ListBox1.Selected[0] := True;
-
+      i := EnsureRange(ListBox1.TopIndex, 0, ListBox1.Count - 1);
+      if ListBox1.SelCount = 0 then
+      begin
+        ListBox1.Selected[i] := True;
+        ListBox1.Perform(LB_SETCARETINDEX, i, 0);
+      end;
       if ListBox1.CanFocus then
         ListBox1.SetFocus;
+      if ListBox1.TopIndex <> i then ListBox1.TopIndex := i;
     end;
   end;
 
@@ -4954,12 +4769,20 @@ begin
   // Nicht mehr benötigte Speicherseiten aus dem Working Set entfernen.
   EmptyWorkingSet(GetCurrentProcess);
   finally
-    FSearchRunning := False;
-    if FClosePending then
-    begin
-      FClosePending := False;
+    try
+      if FLiveResultView then FinishLiveSearchResults;
+    finally
+      Timer1.Enabled := False;
+      if SearchStopwatch.IsRunning then SearchStopwatch.Stop;
       StartSearchButton.Enabled := True;
-      PostMessage(Handle, WM_CLOSE, 0, 0);
+      StopSearchButton.Caption := 'Abbrechen';
+      PanelBottom.Enabled := True;
+      FSearchRunning := False;
+      if FClosePending then
+      begin
+        FClosePending := False;
+        PostMessage(Handle, WM_CLOSE, 0, 0);
+      end;
     end;
   end;
 end;
@@ -5062,6 +4885,7 @@ procedure TSuche_Form.ListBox1MouseDown(Sender: TObject; Button: TMouseButton;
 var
   s: String;
 begin
+  if FSearchRunning or FSearchEditBusy or TransferUIActive then Exit;
   if FZipResults then Exit;
   if ListBox1.SelCount = 0 then
     Exit;
@@ -5154,10 +4978,7 @@ end;
 procedure TSuche_Form.ListBox1Data(Control: TWinControl; Index: Integer;
   var Data: string);
 begin
-  if (Index >= 0) and (Index < FSearchResults.Count) then
-    Data := FSearchResults[Index]
-  else
-    Data := '';
+  TryGetDisplayedSearchResult(Index, Data);
 end;
 
 function TSuche_Form.ListBox1DataFind(Control: TWinControl; FindString: string): Integer;
@@ -5165,6 +4986,7 @@ var
   I: Integer;
 begin
   Result := -1;
+  if FSearchRunning then Exit;
   for I := 0 to FSearchResults.Count - 1 do
     if SameText(FSearchResults[I], FindString) then
       Exit(I);
@@ -5195,14 +5017,12 @@ var
   TextPx: Integer;
   Len: Integer;
 begin
-  if not Assigned(FSearchResults) or (Index < 0) or
-     (Index >= FSearchResults.Count) then
+  if not TryGetDisplayedSearchResult(Index, S) then
   begin
     ListBox1.Canvas.Brush.Color := clWindow;
     ListBox1.Canvas.FillRect(Rect);
     Exit;
   end;
-  S := FSearchResults[Index];
   Scale := ListBox1.CurrentPPI / 96;
 
   with ListBox1.Canvas do

@@ -362,7 +362,7 @@ begin
     'Vorteile: Auch bei umfangreichen Suchvorgängen kann im Dateimanager uneingeschränkt weitergearbeitet werden. Mehrere Suchfenster können gleichzeitig mit unterschiedlichen Suchaufträgen laufen.' + #10 +
     'Jedes Suchfenster ist unabhängig über Alt+Tab erreichbar und bleibt auch beim Beenden des Hauptprogramms geöffnet. F3 (Textvorschau), F9 (Datei-Informationen) und F10 (Gehe zu) benötigen ein geöffnetes Hauptprogramm.' + #10 +
     'Bei der Inhaltssuche mit aktivierter Option inkl. PDF werden PDF-Dateien direkt mit PDFium durchsucht (auch in ZIP-Archiven). Reine Bildscans ohne Textebene benötigen weiterhin OCR.' + #10 +
-    'Zwischentreffer werden während der Suche gebündelt dargestellt; bei großen Ergebnismengen erscheint ein Wartehinweis zur Aufbereitung.' + #10 +
+    'Das Suchfenster klappt erst beim Suchstart auf. Treffer werden während der Suche in zwei Gruppen ergänzt: zuerst alle Verzeichnisse, darunter alle Dateien. Bei Dateisystem-Suchen folgen die Unterverzeichnisse direkt auf ihr Elternverzeichnis; erst danach folgt der nächste Verzeichniszweig. Die Statuszeile zeigt die Trefferanzahl und den aktuellen Suchpfad. Nach Ende oder Abbruch wird die Liste nicht erneut umsortiert.' + #10 +
     '@Schnellsuche in der Dateiliste' + #10 +
     'Strg+Umschalt+F|Schnellsuche in der Dateiliste.' + #10 +
     'F3|Nächster Treffer bei aktiver Schnellsuche.' + #10 +
