@@ -2022,7 +2022,7 @@ begin
     '- Läßt sich nur bei "Zeige nur Dateien" nutzen.' + #13 +
     '- Bei Auswahl "[X] inkl. PDF" werden auch PDF-Dateien durchsucht.' + #13 + #13 +
     'Suchergebnis:' + #13 +
-    '- Zuerst werden alle Verzeichnisse, danach alle Dateien aufgeführt. Bei Dateisystem-Suchen folgen Unterverzeichnisse direkt auf ihr Elternverzeichnis. Beide Gruppen werden laufend ergänzt; kein nachträgliches Umsortieren.' + #13 +
+    '- Zuerst werden alle Verzeichnisse, danach alle Dateien aufgeführt. Bei Dateisystem-Suchen folgen Unterverzeichnisse direkt auf ihr Elternverzeichnis. Dateien eines Verzeichnisses erscheinen nach den Dateien seiner Unterverzeichnisse. Beide Gruppen werden laufend ergänzt; kein nachträgliches Umsortieren.' + #13 +
     '- Zur Suche die Checkbox "Suche im Suchergebnis" anklicken (oder F2) und dann einfach' + #13 +
     '  Suchbegriff in Suchfeld unten links eingeben.' + #13 +
     '- Alt+linker Mausklick öffnet markierte Datei des Suchergebnisses.' + #13 +
@@ -2909,11 +2909,12 @@ end;
 // Die Kleinbuchstaben-Version für die Suche im Suchergebnis entsteht
 // im selben Schritt. Die beiden Suchen-Gruppen werden live angezeigt.
 procedure StoreLiveSearchResult(Form: TSuche_Form; const S: string;
-  IsDirectory: Boolean; Seen: TDictionary<string, Byte>);
+  IsDirectory: Boolean; Seen: TDictionary<string, Byte>;
+  KeepAfterStop: Boolean = False);
 var
   Key, SeenKey: string;
 begin
-  if StopSuche then Exit;
+  if StopSuche and not KeepAfterStop then Exit;
   Key := LowerCase(S);
   // Bei mehreren (überlappenden) Suchmasken nur einen Treffer pro Pfad.
   // ZIP-Einträge besitzen ihre eigene, case-sensitive Duplikatprüfung.
@@ -2933,6 +2934,50 @@ begin
   begin
     Form.FLiveFileResults.Add(S);
     Form.FLiveFileResultsLower.Add(Key);
+  end;
+end;
+
+// Bei rekursiver Suche nur die bereits passenden Dateien der jeweiligen
+// Verzeichnisebene puffern. Nach ihren Unterverzeichnissen anhängen, ohne
+// erneute Dateisystemabfrage oder nachträgliches Sortieren der Treffer.
+procedure StoreOrDeferSearchFile(const FullPath: string; WithSubDirs: Boolean;
+  Seen: TDictionary<string, Byte>; var DeferredFiles: TList<string>);
+begin
+  if StopSuche then Exit;
+  if WithSubDirs then
+  begin
+    if not Assigned(DeferredFiles) then
+      DeferredFiles := TList<string>.Create;
+    DeferredFiles.Add(FullPath);
+  end
+  else
+    StoreLiveSearchResult(Suche_Form, FullPath, False, Seen);
+end;
+
+procedure FlushDeferredSearchFiles(DeferredFiles: TList<string>;
+  Seen: TDictionary<string, Byte>; var LastMessagePump: UInt64);
+var
+  I: Integer;
+  NowTick: UInt64;
+begin
+  if not Assigned(DeferredFiles) then Exit;
+
+  for I := 0 to DeferredFiles.Count - 1 do
+  begin
+    // Bereits gefundene Treffer bleiben auch bei Abbruch erhalten.
+    // Es werden dabei keine weiteren Dateien untersucht.
+    StoreLiveSearchResult(Suche_Form, DeferredFiles[I], False, Seen, True);
+
+    // Auch beim Veröffentlichen sehr großer Dateigruppen ansprechbar bleiben.
+    if not StopSuche and ((I and $FF) = 0) then
+    begin
+      NowTick := GetTickCount64;
+      if (LastMessagePump = 0) or (NowTick - LastMessagePump >= 50) then
+      begin
+        LastMessagePump := NowTick;
+        Application.ProcessMessages;
+      end;
+    end;
   end;
 end;
 
@@ -3015,18 +3060,6 @@ var
     StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
-  procedure AddFileResult(const FullPath: string);
-  var
-    S: string;
-  begin
-    if StopSuche then
-      Exit;
-
-    S := FormatSearchResult(FullPath, False);
-
-    StoreLiveSearchResult(Suche_Form, S, False, Seen);
-  end;
-
   procedure ScanDir(const Dir: string);
   var
     h: THandle;
@@ -3047,6 +3080,7 @@ var
 
     SubDirs: TStringList;
     MatchedDirs: TDictionary<string, Byte>;
+    DeferredFiles: TList<string>;
     I: Integer;
 
     DirectoryMatchesMask: Boolean;
@@ -3075,6 +3109,7 @@ var
 
     SubDirs := nil;
     MatchedDirs := nil;
+    DeferredFiles := nil;
     try
       // Nur die direkten Unterverzeichnisse merken. Der gleiche
       // Dateisystemdurchlauf liefert Dateien und die Verzeichnistreffer.
@@ -3186,7 +3221,7 @@ var
                 begin
                   if not HasSearchText then
                   begin
-                    AddFileResult(FullPath);
+                    StoreOrDeferSearchFile(FullPath, WithSubDirs, Seen, DeferredFiles);
                   end
                   else
                   begin
@@ -3209,7 +3244,7 @@ var
                     if ScanResult >= 0 then
                     begin
                       if not StopSuche then
-                        AddFileResult(FullPath);
+                        StoreOrDeferSearchFile(FullPath, WithSubDirs, Seen, DeferredFiles);
                     end;
                   end;
 
@@ -3250,8 +3285,13 @@ var
         end;
       end;
     finally
-      MatchedDirs.Free;
-      SubDirs.Free;
+      try
+        FlushDeferredSearchFiles(DeferredFiles, Seen, LastMessagePump);
+      finally
+        DeferredFiles.Free;
+        MatchedDirs.Free;
+        SubDirs.Free;
+      end;
     end;
 
     UpdateSearchStatus(Dir);
@@ -3391,18 +3431,6 @@ var
     StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
-  procedure AddFileResult(const FullPath: string);
-  var
-    S: string;
-  begin
-    if StopSuche then
-      Exit;
-
-    S := FormatSearchResult(FullPath, False);
-
-    StoreLiveSearchResult(Suche_Form, S, False, Seen);
-  end;
-
   procedure ScanDir(const Dir: string);
   var
     h: THandle;
@@ -3434,6 +3462,7 @@ var
 
     SubDirs: TStringList;
     MatchedDirs: TDictionary<string, Byte>;
+    DeferredFiles: TList<string>;
     I: Integer;
 
     DateOK: Boolean;
@@ -3472,6 +3501,7 @@ var
 
     SubDirs := nil;
     MatchedDirs := nil;
+    DeferredFiles := nil;
     try
       // Nur die direkten Unterverzeichnisse merken. Der gleiche
       // Dateisystemdurchlauf liefert Dateien und die Verzeichnistreffer.
@@ -3690,7 +3720,7 @@ var
             end;
 
             if not StopSuche then
-              AddFileResult(FullPath);
+              StoreOrDeferSearchFile(FullPath, WithSubDirs, Seen, DeferredFiles);
           end;
 
         until StopSuche or
@@ -3724,8 +3754,13 @@ var
         end;
       end;
     finally
-      MatchedDirs.Free;
-      SubDirs.Free;
+      try
+        FlushDeferredSearchFiles(DeferredFiles, Seen, LastMessagePump);
+      finally
+        DeferredFiles.Free;
+        MatchedDirs.Free;
+        SubDirs.Free;
+      end;
     end;
 
     UpdateSearchStatus(Dir);
@@ -3820,18 +3855,6 @@ var
     StoreLiveSearchResult(Suche_Form, S, True, Seen);
   end;
 
-  procedure AddFileResult(const FullPath: string);
-  var
-    S: string;
-  begin
-    if StopSuche then
-      Exit;
-
-    S := FormatSearchResult(FullPath, False);
-
-    StoreLiveSearchResult(Suche_Form, S, False, Seen);
-  end;
-
   procedure ScanDir(const CurrentDirectory: string);
   var
     SR: TSearchRec;
@@ -3859,6 +3882,7 @@ var
 
     SubDirs: TStringList;
     MatchedDirs: TDictionary<string, Byte>;
+    DeferredFiles: TList<string>;
     I: Integer;
 
     ScanResult: Longint;
@@ -3895,6 +3919,7 @@ const
       Suche_Form.DTP.Date;
 
     MatchedDirs := nil;
+    DeferredFiles := nil;
     try
       // Alterssuche behält die maskenbezogene Dateisystemabfrage.
       // Passende Verzeichnisse werden erst beim Betreten veröffentlicht.
@@ -4080,7 +4105,7 @@ const
               end;
 
               if not StopSuche then
-                AddFileResult(FullPath);
+                StoreOrDeferSearchFile(FullPath, WithSubDirs, Seen, DeferredFiles);
             end;
 
           until StopSuche or
@@ -4165,7 +4190,12 @@ const
       end;
 
     finally
-      MatchedDirs.Free;
+      try
+        FlushDeferredSearchFiles(DeferredFiles, Seen, LastMessagePump);
+      finally
+        DeferredFiles.Free;
+        MatchedDirs.Free;
+      end;
     end;
 
     UpdateSearchStatus(CurrentDirectory);
