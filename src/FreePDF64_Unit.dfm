@@ -32,17 +32,19 @@
     Left = 224
     Top = 30
     Width = 2
-    Height = 373
+    Height = 369
     MinSize = 24
+    ExplicitHeight = 373
   end
   object Splitter2: TSplitter
     Left = 504
     Top = 30
     Width = 2
-    Height = 373
+    Height = 369
     Hint = 'Doppelklick f'#252'r 50/50-Anzeige'
     Align = alRight
     MinSize = 24
+    ExplicitHeight = 373
   end
   object Splitter3: TSplitter
     Left = 0
@@ -908,7 +910,7 @@
     Left = 506
     Top = 30
     Width = 520
-    Height = 373
+    Height = 369
     Align = alRight
     BevelOuter = bvLowered
     TabOrder = 3
@@ -918,7 +920,7 @@
     object Splitter4: TSplitter
       Left = 225
       Top = 1
-      Height = 371
+      Height = 367
       Hint = 'Doppelklick f'#252'r 50/50'
       MinSize = 24
       Visible = False
@@ -930,7 +932,7 @@
       Left = 1
       Top = 1
       Width = 224
-      Height = 371
+      Height = 367
       Align = alLeft
       BevelOuter = bvLowered
       Caption = 'Zielverzeichnis'
@@ -956,7 +958,7 @@
         Left = 1
         Top = 19
         Width = 222
-        Height = 351
+        Height = 347
         Align = alClient
         AutoExpand = True
         ChangeDelay = 50
@@ -991,19 +993,19 @@
       Left = 228
       Top = 1
       Width = 291
-      Height = 371
+      Height = 367
       Align = alClient
       BevelOuter = bvLowered
       TabOrder = 1
       ExplicitHeight = 363
       DesignSize = (
         291
-        371)
+        367)
       object Image1: TImage
         Left = 1
         Top = 19
         Width = 289
-        Height = 334
+        Height = 330
         Hint = 
           '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
           ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1022,7 +1024,7 @@
         Left = 1
         Top = 19
         Width = 289
-        Height = 334
+        Height = 330
         Margins.Bottom = 8
         ParentThemeMode = False
         ThemeMode = ttmNone
@@ -1099,6 +1101,7 @@
         OnInfoTip = LMDShellList2InfoTip
         OnResize = PanelRResize
         OnSelectItem = LMDShellList2SelectItem
+        ExplicitHeight = 334
       end
       object ListBoxR: TListBox
         Left = 114
@@ -1144,7 +1147,7 @@
       end
       object StatusBar_Right: TStatusBar
         Left = 1
-        Top = 353
+        Top = 349
         Width = 289
         Height = 17
         ParentCustomHint = False
@@ -1267,7 +1270,7 @@
     Left = 0
     Top = 30
     Width = 224
-    Height = 373
+    Height = 369
     Align = alLeft
     BevelOuter = bvLowered
     Caption = 'Quellverzeichnis'
@@ -1277,7 +1280,7 @@
       Left = 1
       Top = 19
       Width = 222
-      Height = 353
+      Height = 349
       Align = alClient
       AutoExpand = True
       ChangeDelay = 50
@@ -1344,7 +1347,7 @@
     Left = 226
     Top = 30
     Width = 278
-    Height = 373
+    Height = 369
     Align = alClient
     BevelOuter = bvLowered
     TabOrder = 5
@@ -1353,12 +1356,12 @@
     ExplicitHeight = 365
     DesignSize = (
       278
-      373)
+      369)
     object Image2: TImage
       Left = 1
       Top = 19
       Width = 276
-      Height = 336
+      Height = 332
       Hint = 
         '- Linksklick f'#252'r Proportional an/aus'#13#10'- Rechtsklick f'#252'r richtige' +
         ' Bilddrehung. Proportional'#13#10'an/aus ist erst wieder nach Neuauswa' +
@@ -1377,7 +1380,7 @@
       Left = 1
       Top = 19
       Width = 276
-      Height = 336
+      Height = 332
       Margins.Left = 0
       Margins.Top = 0
       Margins.Right = 0
@@ -1458,6 +1461,7 @@
       OnInfoTip = LMDShellList1InfoTip
       OnResize = PanelLResize
       OnSelectItem = LMDShellList1SelectItem
+      ExplicitHeight = 336
     end
     object FavLbL: TListBox
       Left = 1137
@@ -1487,7 +1491,7 @@
     end
     object StatusBar_Left: TStatusBar
       Left = 1
-      Top = 355
+      Top = 351
       Width = 276
       Height = 17
       ParentCustomHint = False
@@ -2138,8 +2142,8 @@
         OnClick = Editoraufrufen1Click
       end
       object Kommandozeilenfensterffnen1: TMenuItem
-        Action = LMDShellOpenDosWindow1
         Caption = 'Kommandozeilenfenster '#246'ffnen'
+        OnClick = Kommandozeilenfensterffnen1Click
       end
       object N8: TMenuItem
         Caption = '-'
@@ -2151,12 +2155,12 @@
       object Netzlaufwerk1: TMenuItem
         Caption = 'Netzlaufwerke'
         object NLverbinden: TMenuItem
-          Action = LMDShellMapDrive1
           Caption = 'Netzlaufwerk verbinden...'
+          OnClick = NetzlaufwerkDialogClick
         end
         object NLtrennen: TMenuItem
-          Action = LMDShellUnMapDrive1
           Caption = 'Netzlaufwerk trennen...'
+          OnClick = NetzlaufwerkDialogClick
         end
       end
       object Netzwerk1: TMenuItem

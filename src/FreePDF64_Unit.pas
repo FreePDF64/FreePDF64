@@ -468,6 +468,8 @@ type
     procedure Editor1Click(Sender: TObject);
     procedure FreePDF64inibearbeiten1Click(Sender: TObject);
     procedure Editoraufrufen1Click(Sender: TObject);
+    procedure Kommandozeilenfensterffnen1Click(Sender: TObject);
+    procedure NetzlaufwerkDialogClick(Sender: TObject);
     procedure LogdateiClick(Sender: TObject);
     procedure Logdateiansehen1Click(Sender: TObject);
     procedure FormResize(Sender: TObject);
@@ -13200,6 +13202,58 @@ begin
     NIL, NIL, SW_SHOWNORMAL)
 end;
 
+procedure TFreePDF64_Form.Kommandozeilenfensterffnen1Click(Sender: TObject);
+var WorkDir, Command: string;
+begin
+  if not (FActiveListSide in [1, 2]) then Exit;
+  if not Assigned(FZipViews[FActiveListSide]) then
+  begin
+    LMDShellOpenDosWindow1.Execute;
+    Exit;
+  end;
+
+  // Ein Archiv-Unterordner ist kein Windows-Arbeitsverzeichnis.
+  // Auch bei verschachtelten Archiven den Ordner des aeusseren Archivs
+  // verwenden, nicht das temporaere Verzeichnis einer Arbeitskopie.
+  WorkDir := ExtractFileDir(FZipViews[FActiveListSide].RootArchivePath);
+  Command := GetEnvironmentVariable('ComSpec');
+  if Command = '' then Command := 'cmd.exe';
+  if NativeInt(ShellExecute(Handle, 'open', PChar(Command), nil,
+    PChar(WorkDir), SW_SHOWNORMAL)) <= 32 then
+    MessageDlgCenter('Kommandozeilenfenster konnte nicht geöffnet werden.',
+      mtError, [mbOK]);
+end;
+
+// Die Windows-Netzlaufwerkdialoge benoetigen keine aktive LMD-Shell-Liste.
+function FPWNetConnectionDialog(AOwner: HWND; AType: DWORD): DWORD;
+  stdcall; external 'mpr.dll' name 'WNetConnectionDialog';
+function FPWNetDisconnectDialog(AOwner: HWND; AType: DWORD): DWORD;
+  stdcall; external 'mpr.dll' name 'WNetDisconnectDialog';
+
+procedure TFreePDF64_Form.NetzlaufwerkDialogClick(Sender: TObject);
+const
+  DiskResource = 1; // RESOURCETYPE_DISK
+var ErrorCode: DWORD;
+begin
+  if not (FActiveListSide in [1, 2]) then Exit;
+  if not Assigned(FZipViews[FActiveListSide]) then
+  begin
+    if Sender = NLverbinden then LMDShellMapDrive1.Execute
+    else if Sender = NLtrennen then LMDShellUnMapDrive1.Execute;
+    Exit;
+  end;
+
+  if Sender = NLverbinden then
+    ErrorCode := FPWNetConnectionDialog(Handle, DiskResource)
+  else if Sender = NLtrennen then
+    ErrorCode := FPWNetDisconnectDialog(Handle, DiskResource)
+  else Exit;
+  if (ErrorCode <> NO_ERROR) and (ErrorCode <> High(DWORD)) and
+     (ErrorCode <> ERROR_CANCELLED) then
+    MessageDlgCenter('Netzlaufwerk: ' + SysErrorMessage(Integer(ErrorCode)),
+      mtError, [mbOK]);
+end;
+
 function InterfaceFontStyleText(AFont: TFont): string;
 begin
   Result := AFont.Name + ', ' + IntToStr(AFont.Size) + ' pt';
@@ -16022,8 +16076,10 @@ procedure TFreePDF64_Form.ZipTestGuard;
        (M = Eigenschaften1) or (M = FDirectorySizesMenu) or
        (M = Suche2) or (M = ShowFolders1) or
        (M = Einstellungen1) or (M = Aktualisieren1) then Exit;
-    // Hilfe einschliesslich aller Untermenues auch im ZIP-Fenster freigeben.
-    if M = Hilfe1 then Exit;
+    // Programmweite Menues einschliesslich aller Untermenues auch im
+    // ZIP-Fenster freigeben. Die LMD-Aktionen unter Anderes werden dort
+    // ohne Fokus auf eine normale Shell-Liste ausgefuehrt.
+    if (M = Hilfe1) or (M = Anderes1) then Exit;
     if IsAncestorOf(Schnellsuche1) or IsAncestorOf(Exit1) or
        IsAncestorOf(StartBoxMenu) or IsAncestorOf(Eigenschaften1) or
        IsAncestorOf(Suche2) or IsAncestorOf(ShowFolders1) or
