@@ -835,6 +835,9 @@ type
       FSizeColumnPath: array[1..2] of string;
       FHeaderTracking: array[1..2] of Boolean;
       FListSubclassHandle1, FListSubclassHandle2: HWND;
+      FListThemeResetting: array[1..2] of Boolean;
+      FFileSelectedPaintIndex: array[1..2] of Integer;
+      FFileSelectedPaintMultiple: array[1..2] of Boolean;
       FListExtraSpacing: Integer;
       FFileIconSize: Integer;
       FFitColumns: Boolean;
@@ -1205,6 +1208,10 @@ type
         FileCount, DirCount: Integer; TotalSize: Int64; const DirectoryNames: TArray<string>);
       procedure UpdateDirectorySizeStatus(Side: Integer);
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
+      function TryFileCellDisplayText(AList: TLMDShellList; Item: TListItem;
+        Side, Sub: Integer; out SizeText: string): Boolean;
+      function DrawActiveFileSelection(AList: TLMDShellList;
+        AFolder: TLMDShellFolder; ASide: Integer; var Msg: TMessage): Boolean;
       function FormattedFileSize(Bytes: Int64): string;
       function MarkedForDrawing(AList: TLMDShellList; AFolder: TLMDShellFolder;
         ASide, AIndex: Integer): Boolean;
@@ -1225,6 +1232,8 @@ type
       procedure DrawOneDriveCell(AList: TLMDShellList; ASide: Integer; var Msg: TMessage);
       procedure RestoreStableInfoColumns(AList: TLMDShellList);
       procedure EnsureListSubclass(AList: TLMDShellList);
+      procedure SetFileListGridLines(AEnabled: Boolean);
+      procedure ApplyNativeListAppearance(AList: TLMDShellList; ASide: Integer);
       procedure WMFreePDFHelp(var Msg: TMessage); message WM_HELP;
       procedure WMZipPilot(var Msg: TMessage); message WM_APP + 197;
       procedure WMDriveChoice(var Msg: TMessage); message WM_APP + 195;
@@ -2151,9 +2160,49 @@ begin
     end;
   end;
 
+  // LMD/VCL kann das Explorer-Design erneut anfordern. Dieses zeichnet
+  // zusaetzliche senkrechte Spaltentrenner auch ohne LVS_EX_GRIDLINES.
+  // Nur bei einer Theme-Aenderung reagieren, nie beim Scrollen/Zeichnen.
+  if uMsg = WM_THEMECHANGED then
+  begin
+    if Form.FListThemeResetting[Side] or (csDestroying in Form.ComponentState) then
+      Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam)
+    else
+    begin
+      Form.FListThemeResetting[Side] := True;
+      try
+        Result := FPDefSubclassProc(hWnd, uMsg, wParam, lParam);
+        if IsWindow(hWnd) then
+        begin
+          FPSetListWindowTheme(hWnd, PWideChar(#0), PWideChar(#0));
+          if IsWindow(hWnd) then
+            if Form.Gitternetzlinien1.Checked then
+              SendMessage(hWnd, LVM_SETEXTENDEDLISTVIEWSTYLE,
+                LVS_EX_GRIDLINES, LVS_EX_GRIDLINES)
+            else
+              SendMessage(hWnd, LVM_SETEXTENDEDLISTVIEWSTYLE,
+                LVS_EX_GRIDLINES, 0);
+        end;
+      finally
+        Form.FListThemeResetting[Side] := False;
+      end;
+    end;
+    Exit;
+  end;
+
   // HotItem auch bei direkter Anforderung durch LMD unterbinden.
   if uMsg = LVM_SETEXTENDEDLISTVIEWSTYLE then
+  begin
     lParam := lParam and not NativeInt($000000C8);
+    // Bei einer vollstaendigen Stilsetzung (Maske 0) oder gezielten
+    // Aenderung des Grid-Bits bleibt die Menueoption massgeblich.
+    // Andere maskierte Stilaenderungen bleiben unveraendert.
+    if (wParam = 0) or ((wParam and LVS_EX_GRIDLINES) <> 0) then
+      if Form.Gitternetzlinien1.Checked then
+        lParam := lParam or NativeInt(LVS_EX_GRIDLINES)
+      else
+        lParam := lParam and not NativeInt(LVS_EX_GRIDLINES);
+  end;
   if uMsg = LVM_FIRST + 60 then
     wParam := High(NativeUInt);
   // Vor dem Zeichnen den HotItem-Zustand entfernen, nicht erst danach.
@@ -4738,7 +4787,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '28.12.2026';
+  Datum := '29.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -14757,42 +14806,19 @@ begin
   end;
 end;
 
-procedure TFreePDF64_Form.DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
+function TFreePDF64_Form.TryFileCellDisplayText(AList: TLMDShellList;
+  Item: TListItem; Side, Sub: Integer; out SizeText: string): Boolean;
 var
-  CD: PNMLVCustomDraw;
-  ItemIndex, Side, Sub: Integer;
   Bytes: Int64;
-  SizeText, ArchivePath, P, A, E, Prefix: string;
+  ArchivePath, P, A, E, Prefix: string;
   Folder: TLMDShellFolder;
-  Item: TListItem;
   FileData: WIN32_FILE_ATTRIBUTE_DATA;
-  R: TRect;
-  Selected: Boolean;
-  OldBkMode: Integer;
-  OldColor: COLORREF;
-  Brush: HBRUSH;
-  State: LRESULT;
-  SampleColor, ListColor, PreviousBrushColor: COLORREF;
-  SampleX, SampleY: Integer;
-  EdgeY: Integer;
-  EdgeColor: COLORREF;
-  EdgeRect: TRect;
 begin
-  // Nur die Groessenspalte (erste Unterspalte) zeichnen.
-  if (Msg.Msg <> CN_NOTIFY) and (Msg.Msg <> WM_NOTIFY) then Exit;
-  if Msg.LParam = 0 then Exit;
-  if (PNMHDR(Msg.LParam)^.code <> NM_CUSTOMDRAW) or
-     (PNMHDR(Msg.LParam)^.hwndFrom <> AList.Handle) then Exit;
-  CD := PNMLVCustomDraw(Msg.LParam);
-  if CD^.nmcd.dwDrawStage <> (CDDS_ITEMPREPAINT or CDDS_SUBITEM) then Exit;
-  Sub := CD^.iSubItem;
+  Result := False;
   if (Sub <> 1) and (Sub <> 3) then Exit;
-
-  ItemIndex := Integer(CD^.nmcd.dwItemSpec);
-  if (ItemIndex < 0) or (ItemIndex >= AList.Items.Count) then Exit;
-  if AList = LMDShellList1 then
-  begin Side := 1; Folder := LMDShellFolder1; end
-  else begin Side := 2; Folder := LMDShellFolder2; end;
+  if Item = nil then Exit;
+  if Side = 1 then Folder := LMDShellFolder1
+  else Folder := LMDShellFolder2;
   if (Sub = 3) and (not Assigned(FZipMeta[Side]) or (FZipMetaPath[Side] = '')) then Exit;
   P := '';
   if Assigned(FZipMeta[Side]) and (FZipMetaPath[Side] <> '') then
@@ -14807,14 +14833,11 @@ begin
     else if SameText(P, FZipMetaFolder[Side]) then E := FZipMetaEntry[Side];
     if E <> '' then E := IncludeTrailingPathDelimiter(E);
     if Sub = 1 then Prefix := 'S|' else Prefix := 'D|';
-    Item := AList.Items[ItemIndex];
     if not FZipMeta[Side].TryGetValue(Prefix + E + Item.Caption, SizeText) then Exit;
   end
   else
   begin
   if Sub <> 1 then Exit;
-  // Virtuellen ListItem nur einmal pro tatsaechlich gezeichneter Zelle holen.
-  Item := AList.Items[ItemIndex];
   if not Assigned(FDirectorySizes) or (FDirectorySizes.Count = 0) or
      not FDirectorySizes.TryGetValue(DirectorySizeKey(AList,
        Item.Caption), SizeText) then
@@ -14838,6 +14861,245 @@ begin
   end;
 
   end;
+  Result := True;
+end;
+
+// Wie bei DrawSelectedArchiveRow: Nur die aktive Auswahlzeile auf
+// dem bereits gepufferten nativen DC zeichnen. Kein OwnerDraw der Liste.
+function TFreePDF64_Form.DrawActiveFileSelection(AList: TLMDShellList;
+  AFolder: TLMDShellFolder; ASide: Integer; var Msg: TMessage): Boolean;
+var
+  CD: PNMLVCustomDraw;
+  Wnd, Header: HWND;
+  I, Idx, ColCount, Pad, CellPad, SavedDC, IconWidth, IconHeight, SelectedCount: Integer;
+  DC: HDC;
+  Item: TListItem;
+  RowRect, IconRect, LabelRect, R: TRect;
+  Cells: array[0..5] of TRect;
+  Texts: array[0..5] of string;
+  Alignments: array[0..5] of Integer;
+  CustomCells: array[0..5] of Boolean;
+  Col: TLVColumn;
+  NativeItem: TLVItem;
+  Origin: TPoint;
+  Images: HIMAGELIST;
+  Bg, Edge: HBRUSH;
+  Flags, IconFlags: Cardinal;
+  TextColor: COLORREF;
+  CustomText, Caption: string;
+begin
+  Result := False;
+  if not FormLoaded or (Msg.Msg <> CN_NOTIFY) or (Msg.LParam = 0) or
+     not AList.HandleAllocated then Exit;
+  Wnd := AList.Handle;
+  if (PNMHdr(Msg.LParam)^.code <> NM_CUSTOMDRAW) or
+     (PNMHdr(Msg.LParam)^.hwndFrom <> Wnd) then Exit;
+  CD := PNMLVCustomDraw(Msg.LParam);
+  if CD^.nmcd.dwDrawStage = CDDS_PREPAINT then
+  begin
+    // OwnerData-CDIS_SELECTED ist nicht verlaesslich. Im Normalfall
+    // genau ein Auswahlindex je Zeichendurchlauf, nicht je Dateizeile.
+    FFileSelectedPaintIndex[ASide] := -1;
+    FFileSelectedPaintMultiple[ASide] := False;
+    if GetFocus = Wnd then
+    begin
+      SelectedCount := Integer(SendMessage(Wnd, LVM_GETSELECTEDCOUNT, 0, 0));
+      if SelectedCount = 1 then
+        FFileSelectedPaintIndex[ASide] := ListView_GetNextItem(Wnd, -1, LVNI_SELECTED)
+      else if SelectedCount > 1 then
+        FFileSelectedPaintMultiple[ASide] := True;
+    end;
+    Exit;
+  end;
+  if CD^.nmcd.dwDrawStage <> CDDS_ITEMPREPAINT then Exit;
+  Idx := Integer(CD^.nmcd.dwItemSpec);
+  if FFileSelectedPaintMultiple[ASide] then
+  begin
+    if (ListView_GetItemState(Wnd, Idx, LVIS_SELECTED) and LVIS_SELECTED) = 0 then Exit;
+  end
+  else if (FFileSelectedPaintIndex[ASide] < 0) or
+          (Idx <> FFileSelectedPaintIndex[ASide]) then Exit;
+  // Inaktive Auswahl, Inline-Umbenennung und Drop-Ziele bleiben nativ.
+  if (GetFocus <> Wnd) or AList.IsEditing or
+     ((CD^.nmcd.uItemState and $1000) <> 0) or
+     (Idx < 0) or (Idx >= AList.Items.Count) then Exit;
+
+  Header := ListView_GetHeader(Wnd);
+  if Header = 0 then Exit;
+  ColCount := Integer(SendMessage(Header, HDM_GETITEMCOUNT, 0, 0));
+  if (ColCount < 1) or (ColCount > Length(Cells)) then Exit;
+  RowRect.Left := LVIR_BOUNDS;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@RowRect)) = 0 then Exit;
+  IconRect.Left := LVIR_ICON;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@IconRect)) = 0 then Exit;
+  LabelRect.Left := LVIR_LABEL;
+  if SendMessage(Wnd, LVM_GETITEMRECT, Idx, LPARAM(@LabelRect)) = 0 then Exit;
+  Origin := Point(0, 0);
+  Winapi.Windows.ClientToScreen(Header, Origin);
+  Winapi.Windows.ScreenToClient(Wnd, Origin);
+  for I := 0 to ColCount - 1 do
+  begin
+    if SendMessage(Header, HDM_GETITEMRECT, I, LPARAM(@R)) = 0 then Exit;
+    Cells[I] := Rect(R.Left + Origin.X, RowRect.Top,
+      R.Right + Origin.X, RowRect.Bottom);
+    if I = 0 then
+    begin
+      RowRect.Left := Cells[I].Left;
+      RowRect.Right := Cells[I].Right;
+    end
+    else
+    begin
+      RowRect.Left := Min(RowRect.Left, Cells[I].Left);
+      RowRect.Right := Max(RowRect.Right, Cells[I].Right);
+    end;
+    // Native Spaltenausrichtung (auch LMD-interne Aenderungen) uebernehmen.
+    Col := Default(TLVColumn);
+    Col.mask := LVCF_FMT;
+    if SendMessage(Wnd, LVM_GETCOLUMN, I, LPARAM(@Col)) = 0 then Exit;
+    Alignments[I] := Col.fmt and $0003; // LVCFMT_JUSTIFYMASK
+  end;
+  if (RowRect.Right <= RowRect.Left) or (RowRect.Bottom <= RowRect.Top) then Exit;
+
+  // Die vorhandenen virtuellen LMD-Daten genau fuer die ausgewählte
+  // Zeile verwenden. Groessen- und Archivzeitformatierung gemeinsam
+  // mit der nativen Zellzeichnung (keine neue Dateisuche).
+  Item := AList.Items[Idx];
+  if Item = nil then Exit;
+  Caption := Item.Caption;
+  Texts[0] := Caption;
+  FillChar(CustomCells, SizeOf(CustomCells), 0);
+  for I := 1 to ColCount - 1 do
+  begin
+    if I - 1 < Item.SubItems.Count then Texts[I] := Item.SubItems[I - 1]
+    else Texts[I] := '';
+    if (I in [1, 3]) and (Cells[I].Right > Cells[I].Left) then
+      if TryFileCellDisplayText(AList, Item, ASide, I, CustomText) then
+      begin
+        Texts[I] := CustomText;
+        CustomCells[I] := True;
+        // Entspricht den bisherigen DrawSizeCell-Ausrichtungen.
+        if I = 1 then Alignments[I] := LVCFMT_RIGHT
+        else Alignments[I] := LVCFMT_LEFT;
+      end;
+  end;
+
+  // Native Bildliste und LVN_GETDISPINFO-Mapping auch bei geaenderter
+  // Symbolgroesse sowie Shell-Overlays (Links usw.) beibehalten.
+  NativeItem := Default(TLVItem);
+  NativeItem.mask := LVIF_IMAGE or LVIF_STATE;
+  NativeItem.iItem := Idx;
+  NativeItem.iImage := -1;
+  NativeItem.stateMask := LVIS_OVERLAYMASK or LVIS_CUT or LVIS_DROPHILITED;
+  if SendMessage(Wnd, LVM_GETITEM, 0, LPARAM(@NativeItem)) = 0 then Exit;
+  if (NativeItem.state and LVIS_DROPHILITED) <> 0 then Exit;
+  Images := HIMAGELIST(SendMessage(Wnd, LVM_GETIMAGELIST, LVSIL_SMALL, 0));
+  IconWidth := 0;
+  IconHeight := 0;
+  if (NativeItem.iImage >= 0) then
+    if (Images = 0) or
+       (NativeItem.iImage >= ImageList_GetImageCount(Images)) or
+       not ImageList_GetIconSize(Images, IconWidth, IconHeight) then Exit;
+  TextColor := RGB(0, 0, 0);
+  if MarkedForDrawing(AList, AFolder, ASide, Idx) then
+    TextColor := RGB(255, 0, 0);
+
+  DC := CD^.nmcd.hdc;
+  SavedDC := SaveDC(DC);
+  if SavedDC = 0 then Exit;
+  Bg := 0;
+  Edge := 0;
+  try
+    // Exakt dieselben Auswahlfarben wie in DrawSelectedArchiveRow.
+    Bg := CreateSolidBrush(RGB(204, 232, 255));
+    Edge := CreateSolidBrush(RGB(0, 120, 215));
+    if (Bg = 0) or (Edge = 0) then Exit;
+    Winapi.Windows.FillRect(DC, RowRect, Bg);
+    IntersectClipRect(DC, RowRect.Left + 1, RowRect.Top + 1,
+      RowRect.Right - 1, RowRect.Bottom - 1);
+    SelectObject(DC, AList.Font.Handle);
+    SetBkMode(DC, TRANSPARENT);
+    SetTextColor(DC, TextColor);
+    Pad := Max(2, MulDiv(5, AList.CurrentPPI, 96));
+    if (NativeItem.iImage >= 0) and (IconWidth > 0) and (IconHeight > 0) then
+    begin
+      IconFlags := ILD_TRANSPARENT or (NativeItem.state and LVIS_OVERLAYMASK);
+      if (NativeItem.state and LVIS_CUT) <> 0 then IconFlags := IconFlags or ILD_BLEND50;
+      ImageList_Draw(Images, NativeItem.iImage, DC, IconRect.Left,
+        RowRect.Top + (RowRect.Bottom - RowRect.Top - IconHeight) div 2,
+        IconFlags);
+    end;
+    for I := 0 to ColCount - 1 do
+    begin
+      R := Cells[I];
+      if (I = 5) and (FOneDriveWidth[ASide] > 0) and
+         not Assigned(FZipViews[ASide]) then
+      begin
+        DrawOneDriveState(DC, R, AList.CurrentPPI,
+          OneDriveRowState(ASide, Idx, Caption));
+        Continue;
+      end;
+      if CustomCells[I] then CellPad := 5 // wie in DrawSizeCell
+      else CellPad := Pad;
+      Inc(R.Left, CellPad);
+      Dec(R.Right, CellPad);
+      if I = 0 then R.Left := Max(R.Left, LabelRect.Left + 2);
+      if R.Right <= R.Left then Continue;
+      Flags := DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX or DT_END_ELLIPSIS;
+      case Alignments[I] of
+        LVCFMT_RIGHT: Flags := Flags or DT_RIGHT;
+        LVCFMT_CENTER: Flags := Flags or DT_CENTER;
+      else
+        Flags := Flags or DT_LEFT;
+      end;
+      Winapi.Windows.DrawText(DC, PChar(Texts[I]), Length(Texts[I]), R, Flags);
+    end;
+    RestoreDC(DC, SavedDC);
+    SavedDC := 0;
+    Winapi.Windows.FrameRect(DC, RowRect, Edge);
+    Msg.Result := CDRF_SKIPDEFAULT;
+    Result := True;
+  finally
+    if SavedDC <> 0 then RestoreDC(DC, SavedDC);
+    if Bg <> 0 then DeleteObject(Bg);
+    if Edge <> 0 then DeleteObject(Edge);
+  end;
+end;
+
+procedure TFreePDF64_Form.DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
+var
+  CD: PNMLVCustomDraw;
+  ItemIndex, Side, Sub: Integer;
+  SizeText: string;
+  Folder: TLMDShellFolder;
+  Item: TListItem;
+  R: TRect;
+  Selected: Boolean;
+  OldBkMode: Integer;
+  OldColor: COLORREF;
+  Brush: HBRUSH;
+  State: LRESULT;
+  SampleColor, ListColor, PreviousBrushColor: COLORREF;
+  SampleX, SampleY: Integer;
+  EdgeY: Integer;
+  EdgeColor: COLORREF;
+  EdgeRect: TRect;
+begin
+  if (Msg.Msg <> CN_NOTIFY) and (Msg.Msg <> WM_NOTIFY) then Exit;
+  if Msg.LParam = 0 then Exit;
+  if (PNMHDR(Msg.LParam)^.code <> NM_CUSTOMDRAW) or
+     (PNMHDR(Msg.LParam)^.hwndFrom <> AList.Handle) then Exit;
+  CD := PNMLVCustomDraw(Msg.LParam);
+  if CD^.nmcd.dwDrawStage <> (CDDS_ITEMPREPAINT or CDDS_SUBITEM) then Exit;
+  Sub := CD^.iSubItem;
+  if (Sub <> 1) and (Sub <> 3) then Exit;
+  ItemIndex := Integer(CD^.nmcd.dwItemSpec);
+  if (ItemIndex < 0) or (ItemIndex >= AList.Items.Count) then Exit;
+  if AList = LMDShellList1 then
+  begin Side := 1; Folder := LMDShellFolder1; end
+  else begin Side := 2; Folder := LMDShellFolder2; end;
+  if (Sub = 3) and (not Assigned(FZipMeta[Side]) or (FZipMetaPath[Side] = '')) then Exit;
+  Item := AList.Items[ItemIndex];
+  if not TryFileCellDisplayText(AList, Item, Side, Sub, SizeText) then Exit;
 
   // Rechteck des Subitems vom nativen ListView abfragen.
   R.Left := LVIR_BOUNDS;
@@ -18624,8 +18886,11 @@ begin
     MapNativeShellIcon(LMDShellList1.Handle, Msg);
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
   ApplyMarkedItemDraw(LMDShellList1, LMDShellFolder1, 1, Msg);
-  DrawSizeCell(LMDShellList1, Msg);
-  DrawOneDriveCell(LMDShellList1, 1, Msg);
+  if not DrawActiveFileSelection(LMDShellList1, LMDShellFolder1, 1, Msg) then
+  begin
+    DrawSizeCell(LMDShellList1, Msg);
+    DrawOneDriveCell(LMDShellList1, 1, Msg);
+  end;
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then
     if (PNMHdr(Msg.LParam)^.code = NM_CUSTOMDRAW) and
        (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList1.Handle) then
@@ -18836,8 +19101,11 @@ begin
     MapNativeShellIcon(LMDShellList2.Handle, Msg);
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
   ApplyMarkedItemDraw(LMDShellList2, LMDShellFolder2, 2, Msg);
-  DrawSizeCell(LMDShellList2, Msg);
-  DrawOneDriveCell(LMDShellList2, 2, Msg);
+  if not DrawActiveFileSelection(LMDShellList2, LMDShellFolder2, 2, Msg) then
+  begin
+    DrawSizeCell(LMDShellList2, Msg);
+    DrawOneDriveCell(LMDShellList2, 2, Msg);
+  end;
   if (Msg.Msg = CN_NOTIFY) and (Msg.LParam <> 0) then
     if (PNMHdr(Msg.LParam)^.code = NM_CUSTOMDRAW) and
        (PNMHdr(Msg.LParam)^.hwndFrom = LMDShellList2.Handle) then
@@ -18890,6 +19158,8 @@ begin
   FMarkedPaths[2] := TDictionary<string, Byte>.Create;
   FMouseDownFocusIndex[1] := -1;
   FMouseDownFocusIndex[2] := -1;
+  FFileSelectedPaintIndex[1] := -1;
+  FFileSelectedPaintIndex[2] := -1;
   RetryPendingZipCleanup;
   // Native ListView-Pufferung bleibt aktiv; keine zweite VCL-Pufferung.
   LMDShellList1.DoubleBuffered := True;
@@ -19009,8 +19279,7 @@ begin
       PDFPanelH         := PDFPanel.Height;
 
       // Folder-Einstellungen
-      LMDShellList1.GridLines := Ini.ReadBool('Folder', 'Gridlines', LMDShellList1.GridLines);
-      LMDShellList2.GridLines := LMDShellList1.GridLines;
+      SetFileListGridLines(Ini.ReadBool('Folder', 'Gridlines', LMDShellList1.GridLines));
 
       ResizeEqual.Checked := Ini.ReadBool('Folder', 'ResizeEqual', ResizeEqual.Checked);
       VersteckteDateienanzeigen1.Checked := Ini.ReadBool('Folder', 'ShowHidden', VersteckteDateienanzeigen1.Checked);
@@ -19116,6 +19385,9 @@ begin
   LMDShellList1.WindowProc := List1WindowProc;
   LMDShellList2.WindowProc := List2WindowProc;
 
+  // Bei einer fehlenden INI den Komponentenwert vor den nativen Hooks
+  // uebernehmen (der Erststart setzt die bisherige Vorgabe spaeter).
+  Gitternetzlinien1.Checked := LMDShellList1.GridLines;
   // Native Subclassing: fängt auch direkte SendMessage-Aufrufe der
   // LMD-Komponenten ab, die den VCL-WindowProc-Hook umgehen.
   if LMDShellList1.HandleAllocated then
@@ -19123,14 +19395,14 @@ begin
     FListSubclassHandle1 := LMDShellList1.Handle;
     FPSetWindowSubclass(LMDShellList1.Handle, FreePDF64ListSubclass,
       $F64001, NativeUInt(Self));
-    FPSetListWindowTheme(LMDShellList1.Handle, PWideChar(#0), PWideChar(#0));
+    ApplyNativeListAppearance(LMDShellList1, 1);
   end;
   if LMDShellList2.HandleAllocated then
   begin
     FListSubclassHandle2 := LMDShellList2.Handle;
     FPSetWindowSubclass(LMDShellList2.Handle, FreePDF64ListSubclass,
       $F64002, NativeUInt(Self));
-    FPSetListWindowTheme(LMDShellList2.Handle, PWideChar(#0), PWideChar(#0));
+    ApplyNativeListAppearance(LMDShellList2, 2);
   end;
   if LMDShellList1.HandleAllocated then
     SendMessage(LMDShellList1.Handle, LVM_SETCOLUMNWIDTH, 5, 0);
@@ -23791,8 +24063,7 @@ begin
         (ReadInteger('FolderTabs2', 'Count', 0) = 0);
       if FirstStart then
       begin
-        LMDShellList1.GridLines := True;
-        LMDShellList2.GridLines := True;
+        SetFileListGridLines(True);
         ResizeEqual.Checked := True;
       end;
 
@@ -24285,11 +24556,50 @@ begin
   end;
 end;
 
+procedure TFreePDF64_Form.ApplyNativeListAppearance(AList: TLMDShellList;
+  ASide: Integer);
+var
+  Wnd: HWND;
+  GridStyle: LPARAM;
+begin
+  if (AList = nil) or not AList.HandleAllocated then Exit;
+  Wnd := AList.Handle;
+  // Explorer-Design konsequent abschalten, ohne den Header selbst
+  // oder die Dateieintraege neu aufzubauen.
+  if not FListThemeResetting[ASide] then
+  begin
+    FListThemeResetting[ASide] := True;
+    try
+      FPSetListWindowTheme(Wnd, PWideChar(#0), PWideChar(#0));
+    finally
+      FListThemeResetting[ASide] := False;
+    end;
+  end;
+  if not AList.HandleAllocated then Exit;
+  Wnd := AList.Handle;
+  if Gitternetzlinien1.Checked then
+    GridStyle := LVS_EX_GRIDLINES
+  else
+    GridStyle := 0;
+  // Nur das Grid-Bit setzen/loeschen; DoubleBuffer, Auswahl usw. bleiben.
+  SendMessage(Wnd, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES, GridStyle);
+  InvalidateRect(Wnd, nil, True);
+end;
+
+procedure TFreePDF64_Form.SetFileListGridLines(AEnabled: Boolean);
+begin
+  // Vor den Property-Settern setzen, da diese native Stilnachrichten
+  // ausloesen koennen.
+  Gitternetzlinien1.Checked := AEnabled;
+  LMDShellList1.GridLines := AEnabled;
+  LMDShellList2.GridLines := AEnabled;
+  ApplyNativeListAppearance(LMDShellList1, 1);
+  ApplyNativeListAppearance(LMDShellList2, 2);
+end;
+
 procedure TFreePDF64_Form.Gitternetzlinien1Click(Sender: TObject);
 begin
-  Gitternetzlinien1.Checked := Not Gitternetzlinien1.Checked;
-  LMDShellList1.GridLines := Gitternetzlinien1.Checked;
-  LMDShellList2.GridLines := Gitternetzlinien1.Checked;
+  SetFileListGridLines(not Gitternetzlinien1.Checked);
 end;
 
 procedure TFreePDF64_Form.LMDShellFolder1Change(Sender: TObject);
@@ -27919,8 +28229,9 @@ begin
     SetWindowPos(FParentCoverWnd[Side], HWND_TOP, 0, 0, 0, 0,
       SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE);
 
-  // Explorer-Hover auch nach Neuerstellung des Listenfensters deaktivieren.
-  FPSetListWindowTheme(AList.Handle, PWideChar(#0), PWideChar(#0));
+  // Explorer-Hover und ungewollte Spaltentrenner auch nach
+  // Neuerstellung des Listenfensters unterbinden.
+  ApplyNativeListAppearance(AList, Side);
   SetWindowLong(AList.Handle, GWL_STYLE,
     GetWindowLong(AList.Handle, GWL_STYLE) and not LVS_SHOWSELALWAYS);
 
