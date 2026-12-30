@@ -325,8 +325,12 @@ begin
     'F3|PS/PDF/Bilder sowie Textdateien anzeigen. Archive (ZIP, GZ, TGZ, TAR, TAR.GZ) mit Enter öffnen.' + #10 +
     'F4|Im Editor öffnen.' + #10 +
     '@Dateien und Ordner verwalten' + #10 +
-    'F5|Kopieren.' + #10 +
-    'F6|Bewegen.' + #10 +
+    'F5|Dateien und Ordner zwischen normalen Verzeichnissen im Hintergrund kopieren.' + #10 +
+    'F6|Dateien und Ordner zwischen normalen Verzeichnissen im Hintergrund bewegen.' + #10 +
+    'Nach der Bestätigung bleibt das Hauptfenster bedienbar. Mit Hintergrund oder X im großen Fortschrittsfenster erscheint ein kleines Kontrollfenster oben links am Monitorrand. Es bleibt im Vordergrund, ohne den Tastaturfokus zu übernehmen.' + #10 +
+    'Im kleinen Kontrollfenster mit Öffnen oder per Klick auf den Fortschritt zum großen Dialog zurückkehren. Pause/Fortsetzen und Abbruch sind direkt verfügbar. X blendet nur das kleine Fenster aus; der Auftrag läuft weiter. Über den Statusleisten-Eintrag oder das Menü Hintergrundübertragungen jederzeit wieder öffnen. Nach Ende aller Aufträge wird das Kontrollfenster automatisch ausgeblendet.' + #10 +
+    'Weitere F5-/F6-Aufträge werden nacheinander abgearbeitet. Abbruch beendet nur den aktuellen Auftrag; Wartende löschen entfernt die noch nicht gestarteten Aufträge. Bei Konflikten erfolgt wie bisher eine Rückfrage. Neue Markierungen und die aktuelle Tab-Auswahl bleiben beim Abschluss unberührt.' + #10 +
+    'Archiv- und Suchfenster-Transfers verwenden weiterhin ihre bisherigen Fortschrittsdialoge. Vor dem Beenden von FreePDF64 müssen alle Hintergrundaufträge abgeschlossen oder abgebrochen sein.' + #10 +
     'F7|Neuer Ordner.' + #10 +
     'F8 / Entf|In den Papierkorb löschen, sofern verfügbar. Andernfalls warnt Windows vor endgültigem Löschen.' + #10 +
     'Umschalt+F8 / Umschalt+Entf|Nach Sicherheitsabfrage endgültig löschen (ohne Papierkorb).' + #10 +

@@ -1217,6 +1217,8 @@ type
         ASide, AIndex: Integer): Boolean;
       function FreePDF64Speicher: UInt64;
       procedure StatusBarAnpassen;
+      procedure BackgroundTransferClick(Sender: TObject);
+      procedure BackgroundStatusClick(Sender: TObject);
       procedure FitShellListColumns(AList: TLMDShellList);
       function FolderPaintLocked(ASide: Integer): Boolean;
       function OneDriveColumnTransition(ASide: Integer): Boolean;
@@ -1263,6 +1265,8 @@ type
       procedure RefreshZipCopyTarget(AList: TLMDShellList; AFolder: TLMDShellFolder;
         const Dest: string; Targets: TStrings; ASystemSupplement: Boolean = False);
       procedure RefreshSearchTransfer(const Dest: string; Paths: TStrings; AMove: Boolean);
+      function BackgroundTransferCanFinish: Boolean;
+      procedure RefreshBackgroundTransfer(const Dest: string; Paths: TStrings; AMove: Boolean);
       procedure AllesSpeichern;
       procedure SaveCounter;
       procedure FavClose;
@@ -3708,6 +3712,7 @@ var
   I: Integer;
 begin
   FormLoaded := False;
+  ShutdownBackgroundTransfers;
   CancelBackspace;
   FreeAndNil(FBackspaceRetryTimer);
   FreeAndNil(FParentRepairTimer);
@@ -6161,6 +6166,78 @@ begin
   if RightDirty then RefreshTransferList(LMDShellList2);
 end;
 
+function TFreePDF64_Form.BackgroundTransferCanFinish: Boolean;
+begin
+  Result := FormLoaded and not (csDestroying in ComponentState) and
+    (FRefreshDepth = 0) and not FFolderTabBusy and not FZipPilotActive and
+    not FFolderChangeActive1 and not FFolderChangeActive2 and
+    not Assigned(FParentNavigationList) and
+    not LMDShellList1.IsEditing and not LMDShellList2.IsEditing;
+end;
+
+procedure TFreePDF64_Form.RefreshBackgroundTransfer(const Dest: string;
+  Paths: TStrings; AMove: Boolean);
+var I: Integer; TargetPrefix: string; NotifyDirs: TStringList;
+  function AtOrBelow(const Path, Parent: string): Boolean;
+  var P, Q: string;
+  begin
+    P := IncludeTrailingPathDelimiter(Path);
+    Q := IncludeTrailingPathDelimiter(Parent);
+    Result := (Path <> '') and (Parent <> '') and
+      SameText(Copy(P, 1, Length(Q)), Q);
+  end;
+  procedure AddDir(const Path: string);
+  var P: string;
+  begin
+    if Path = '' then Exit;
+    P := ExcludeTrailingPathDelimiter(Path);
+    // Ein Laufwerksstamm muss absolut bleiben (C:\ statt C:).
+    if SameText(P, ExtractFileDrive(Path)) then P := IncludeTrailingPathDelimiter(P);
+    NotifyDirs.Add(P);
+  end;
+  procedure RefreshPane(Side: Integer; Folder: TLMDShellFolder);
+  var Current, Source: string; Dirty: Boolean; J: Integer;
+  begin
+    if Assigned(FZipViews[Side]) or not Assigned(Folder.ActiveFolder) then Exit;
+    Current := Folder.ActiveFolder.PathName;
+    Dirty := AtOrBelow(Current, TargetPrefix);
+    if AMove and not Dirty then
+      for J := 0 to Paths.Count - 1 do
+      begin
+        Source := Paths[J];
+        if SameText(ExcludeTrailingPathDelimiter(Current),
+           ExcludeTrailingPathDelimiter(ExtractFileDir(Source))) or
+           AtOrBelow(Current, Source) then
+        begin Dirty := True; Break; end;
+      end;
+    if Dirty then
+    begin
+      // Nur eine Shell-Nachricht senden und die vorhandene asynchrone
+      // Statusberechnung anstoßen. Keine DirectoryExists-/RefreshData-Abfrage
+      // im GUI-Thread (insbesondere bei getrenntem Netzlaufwerk).
+      AddDir(Current);
+      RequestFolderStatus(Side);
+    end;
+  end;
+begin
+  NotifyDirs := TStringList.Create;
+  try
+    NotifyDirs.Sorted := True;
+    NotifyDirs.CaseSensitive := False;
+    NotifyDirs.Duplicates := dupIgnore;
+    TargetPrefix := IncludeTrailingPathDelimiter(Dest);
+    AddDir(Dest);
+    if AMove then
+      for I := 0 to Paths.Count - 1 do AddDir(ExtractFileDir(Paths[I]));
+    RefreshPane(1, LMDShellFolder1);
+    RefreshPane(2, LMDShellFolder2);
+    // Auch inzwischen nicht mehr sichtbare Ordner benachrichtigen.
+    for I := 0 to NotifyDirs.Count - 1 do
+      SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW or SHCNF_FLUSHNOWAIT,
+        PWideChar(NotifyDirs[I]), nil);
+  finally NotifyDirs.Free; end;
+end;
+
 procedure TFreePDF64_Form.RefreshBtClick(Sender: TObject);
   procedure RefreshPane(Side: Integer; L: TLMDShellList);
   begin
@@ -6472,19 +6549,48 @@ begin
 
   TextBreite := StatusBar1.Canvas.TextWidth(S) + Rand;
 
-  StatusBar1.Panels[1].Width := TextBreite;
-  StatusBar1.Panels[0].Width := StatusBar1.ClientWidth - TextBreite;
+  TextBreite := Min(TextBreite, Max(0, StatusBar1.ClientWidth - ScaleValue(80)));
+  if StatusBar1.Panels[1].Width <> TextBreite then
+    StatusBar1.Panels[1].Width := TextBreite;
+  if StatusBar1.Panels[0].Width <> StatusBar1.ClientWidth - TextBreite then
+    StatusBar1.Panels[0].Width := StatusBar1.ClientWidth - TextBreite;
+end;
+
+procedure TFreePDF64_Form.BackgroundTransferClick(Sender: TObject);
+begin
+  if BackgroundTransferActive then ShowBackgroundTransfer
+  else MessageDlg('Es laufen keine Hintergrundübertragungen.', mtInformation, [mbOK], 0);
+end;
+
+procedure TFreePDF64_Form.BackgroundStatusClick(Sender: TObject);
+begin
+  if BackgroundTransferActive then ShowBackgroundTransfer;
 end;
 
 procedure TFreePDF64_Form.Timer3Timer(Sender: TObject);
 var
   MB: Double;
+  S, WorkStatus: string;
 begin
   if TransferUIActive then Exit;
   if Assigned(FZipViews[1]) then SB_Left;
   if Assigned(FZipViews[2]) then SB_Right;
   MB := FreePDF64Speicher / 1048576.0;
-  StatusBar1.Panels[1].Text := Format('FreePDF64-RAM: %.1f MB', [MB]);
+  S := Format('FreePDF64-RAM: %.1f MB', [MB]);
+  WorkStatus := BackgroundTransferStatus;
+  if WorkStatus <> '' then S := WorkStatus + ' | ' + S;
+  if StatusBar1.Panels[1].Text <> S then StatusBar1.Panels[1].Text := S;
+  if BackgroundTransferActive then
+  begin
+    StatusBar1.Hint := 'Klicken, um die Hintergrundübertragungen anzuzeigen';
+    StatusBar1.ShowHint := True;
+    StatusBar1.Cursor := crHandPoint;
+  end
+  else
+  begin
+    StatusBar1.ShowHint := False;
+    StatusBar1.Cursor := crDefault;
+  end;
   StatusBarAnpassen;
 end;
 
@@ -11940,7 +12046,8 @@ end;
 
 function ConfirmFileTransfer(Paths: TStrings;
   ASource, ADest: TLMDShellFolder; const AAction: string;
-  Totals: TTransferTotals; const ATargetPath: string = ''): Boolean;
+  Totals: TTransferTotals; const ATargetPath: string = '';
+  ABackground: Boolean = False): Boolean;
 var
   Dlg: TForm;
   Footer: TPanel;
@@ -11996,6 +12103,11 @@ begin
   Dlg := TForm.CreateNew(Application.MainForm);
   try
     Dlg.Caption := 'FreePDF64 - ' + AAction;
+    if ABackground then
+    begin
+      Dlg.Caption := Dlg.Caption + ' im Hintergrund';
+      if BackgroundTransferActive then Dlg.Caption := Dlg.Caption + ' (weiterer Auftrag)';
+    end;
     Dlg.BorderStyle := bsDialog;
     Dlg.BorderIcons := [biSystemMenu];
     Dlg.Position := poOwnerFormCenter;
@@ -12032,8 +12144,16 @@ begin
 
     BtnOK := TButton.Create(Dlg);
     BtnOK.Parent := Footer;
-    BtnOK.SetBounds(W - S(208), S(5), S(94), S(28));
-    BtnOK.Caption := 'OK';
+    if ABackground then
+    begin
+      BtnOK.SetBounds(W - S(294), S(5), S(180), S(28));
+      BtnOK.Caption := 'Im Hintergrund starten';
+    end
+    else
+    begin
+      BtnOK.SetBounds(W - S(208), S(5), S(94), S(28));
+      BtnOK.Caption := 'OK';
+    end;
     BtnOK.ModalResult := mrOk;
 
     BtnCancel := TButton.Create(Dlg);
@@ -12932,6 +13052,14 @@ begin
       for P in Paths do
         if SameText(Copy(Dest, 1, Length(IncludeTrailingPathDelimiter(ExpandFileName(P)))),
           IncludeTrailingPathDelimiter(ExpandFileName(P))) then Exit;
+    end;
+    // Normale Dateien/Ordner: nie die Cursor-Wiederherstellung eines später
+    // eventuell ganz anderen Tabs vorbereiten. Der Auftrag besitzt seine Pfade.
+    if not ZipSource and not ZipFolder(ATargetList) then
+    begin
+      if ConfirmFileTransfer(Paths, ASource, ADest, ActionName, Totals, ATargetPath, True) then
+        EnqueueBackgroundTransfer(Self, Paths, Dest, ActionName, AMove, Totals);
+      Exit;
     end;
     BeginDeleteSelection(AList, Rows, CursorIndex);
     try
@@ -14265,7 +14393,7 @@ end;
 procedure TFreePDF64_Form.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
   // Kein Aufraeumen waehrend eines aktiven Dateitransfers.
-  if TransferUIActive then
+  if TransferUIActive or BackgroundTransferActive then
   begin Action := caNone; Exit; end;
   // Nur beim tatsaechlichen Beenden, nicht beim Minimieren in den Tray.
   ConfirmUnclaimedZipCleanup(Self);
@@ -14274,6 +14402,9 @@ end;
 
 procedure TFreePDF64_Form.WMQueryEndSession(var Msg: TWMQueryEndSession);
 begin
+  // Kein reguläres Herunterfahren während aktiver/angestellter Aufträge.
+  if BackgroundTransferActive then
+  begin Msg.Result := 0; Exit; end;
   try
     Application.ProcessMessages;
     // Code, um Ressourcen freizugeben
@@ -14291,6 +14422,14 @@ procedure TFreePDF64_Form.FormCloseQuery(Sender: TObject;
   var CanClose: Boolean);
 begin
   HideStartBox;
+  if BackgroundTransferActive and (FExplicitExit or not KlickaufX.Checked) then
+  begin
+    CanClose := False;
+    ShowBackgroundTransfer;
+    MessageDlgCenter('Es laufen noch Hintergrundübertragungen. Bitte warten Sie, bis alle Aufträge abgeschlossen sind, oder brechen Sie diese im Auftragsfenster ab.',
+      mtInformation, [mbOK]);
+    Exit;
+  end;
   // Nur das Hauptprogramm darf den Dateizaehler beim Beenden sichern.
   // AllesSpeichern wird dabei absichtlich NICHT aufgerufen.
   if FExplicitExit or not KlickaufX.Checked then
@@ -17262,6 +17401,8 @@ procedure TFreePDF64_Form.RestartNormalClick(Sender: TObject);
 var Shell, Windows, Loc, Root, DesktopHandle: OleVariant; Args: string;
 begin
   if not ProcessElevated or TransferUIActive then Exit;
+  if BackgroundTransferActive then
+  begin ShowBackgroundTransfer; Exit; end;
   if MessageDlgCenter('FreePDF64 ohne Administratorrechte neu starten?', mtConfirmation,
     [mbYes, mbNo]) <> mrYes then Exit;
   try
@@ -17337,6 +17478,11 @@ begin
     Exit;
   end;
   if TransferUIActive then Exit;
+  if BackgroundTransferActive then
+  begin
+    MessageDlgCenter('Ein administrativer Neustart ist erst nach Abschluss der Hintergrundübertragungen möglich.', mtInformation, [mbOK]);
+    Exit;
+  end;
   if not ConfirmAdminFolderAccess(Path, FreePDF64_Form.Handle) then Exit;
   if AList = FreePDF64_Form.LMDShellList2 then Side := '2' else Side := '1';
   try
@@ -19194,10 +19340,22 @@ var
   Ini: TIniFile;
   IniPath, S: string;
   Entry: string;
-  PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu: TMenuItem;
+  PDFMenuItem, PDFCheckMenuItem, PDFLastReportMenuItem, ZipMenu, BackgroundMenu, TransferSeparator: TMenuItem;
   WantMainHotkey: Boolean;
 begin
   WantMainHotkey := True;
+  BackgroundMenu := TMenuItem.Create(MainMenu1);
+  BackgroundMenu.Caption := 'Hintergrundübertragungen';
+  BackgroundMenu.OnClick := BackgroundTransferClick;
+  Bewegen1.Parent.Insert(MoveTo.MenuIndex + 1, BackgroundMenu);
+  // Dateiübertragungen optisch als eigene Menügruppe abgrenzen.
+  TransferSeparator := TMenuItem.Create(MainMenu1);
+  TransferSeparator.Caption := '-';
+  Kopieren1.Parent.Insert(Kopieren1.MenuIndex, TransferSeparator);
+  TransferSeparator := TMenuItem.Create(MainMenu1);
+  TransferSeparator.Caption := '-';
+  BackgroundMenu.Parent.Insert(BackgroundMenu.MenuIndex + 1, TransferSeparator);
+  StatusBar1.OnClick := BackgroundStatusClick;
   FFileIconSize := 16;
   FOneDriveRoots := TStringList.Create;
   FOneDriveRoots.CaseSensitive := False;
@@ -20370,8 +20528,8 @@ begin
 end;
 
 procedure TFreePDF64_Form.WMExplorerDrop(var Msg: TMessage);
-var Totals: TTransferTotals; Paths: TStringList; Dest, P, ActionName, SourcePath: string; MoveFiles, Cancelled: Boolean;
-  I, DoneCount, ConflictCount, FailedCount: Integer; MovedItems: TArray<Boolean>;
+var Totals: TTransferTotals; Paths: TStringList; Dest, P, ActionName, SourcePath: string; MoveFiles: Boolean;
+  I: Integer;
 begin
   Paths := FExplorerDropPaths;
   if not Assigned(Paths) then Exit;
@@ -20396,14 +20554,7 @@ begin
       begin SourcePath := 'Mehrere Quellverzeichnisse'; Break; end;
     Totals := TTransferTotals.Create;
     if not ConfirmZipTransfer(ActionName, TransferCountSummary(Paths, Totals), SourcePath, Dest, True) then Exit;
-    BeginSearchShellGuard;
-    try
-      TransferBatch(Self, Paths, Dest, ActionName, MoveFiles, False,
-        MovedItems, DoneCount, ConflictCount, FailedCount, Cancelled, nil, nil, nil, nil, Totals);
-    finally
-      EndSearchShellGuard;
-      RefreshSearchTransfer(Dest, Paths, MoveFiles);
-    end;
+    EnqueueBackgroundTransfer(Self, Paths, Dest, ActionName, MoveFiles, Totals);
   finally
     Totals.Free;
     FreeAndNil(FExplorerDropPaths);

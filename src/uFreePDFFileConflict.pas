@@ -41,6 +41,14 @@ procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: 
   Totals: TTransferTotals = nil;
   const PrepareEntry: TTransferPrepareEntry = nil;
   const ListChildren: TTransferListChildren = nil);
+// Modellose, serielle Aufträge aus den normalen Dateifenstern.
+function BackgroundTransferActive: Boolean;
+function BackgroundTransferStatus: string;
+procedure ShowBackgroundTransfer;
+procedure ShutdownBackgroundTransfers;
+procedure EnqueueBackgroundTransfer(AOwner: TForm; Paths: TStrings;
+  const Dest, ActionName: string; AMove: Boolean; var Totals: TTransferTotals);
+
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean;
@@ -48,7 +56,7 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   const PrepareEntry: TTransferPrepareEntry = nil;
   const ListChildren: TTransferListChildren = nil);
 implementation
-uses Winapi.Windows, System.Math,
+uses Winapi.Windows, System.Math, System.Types,
   Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
   TTransferProgress = class(TForm)
@@ -58,6 +66,8 @@ type
     Timer: TTimer;
     Worker: TThread;
     StopFlag, FinishedFlag, ItemPercent, ItemIndex, CleanupFlag: Integer;
+    PauseFlag, PauseReachedFlag, WaitingFlag: Integer;
+    BackgroundMode: Boolean;
     StopButton: TButton;
     CompleteUI: TProc;
     CompletingUI: Boolean;
@@ -71,6 +81,7 @@ type
     CompletedFiles, CompletedFolders: Int64;
     CompletedBytes, CurrentBytes, CurrentSize: UInt64;
     CurrentSizeKnown, CountsExact: Boolean;
+    function WaitUntilRunning: Boolean;
     procedure NoteFileSuccess(const Target: string);
     procedure NoteFolderSuccess(const Source: string; FastMove: Boolean);
     procedure ResetFileProgress;
@@ -82,7 +93,85 @@ type
     procedure StopClick(Sender: TObject);
     procedure CheckClose(Sender: TObject; var CanClose: Boolean);
   end;
+
+  TBackgroundJob = class
+  public
+    Paths: TStringList;
+    Destination, Action, Failure: string;
+    MoveFiles, Cancelled, Changed: Boolean;
+    DoneCount, ConflictCount, FailedCount: Integer;
+    Totals: TTransferTotals;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  TBackgroundProgress = class;
+
+  TMiniCommand = (mcNone, mcOpen, mcPause, mcStop, mcHide);
+
+  // Eigenes natives Toolfenster: kein VCL-Fokuswechsel und kein Taskleisten-
+  // Eintrag. Alle HWND-/Zeichenoperationen laufen ausschließlich im GUI-Thread.
+  TBackgroundMiniWindow = class
+  private
+    FOwner: TBackgroundProgress;
+    FWindow: HWND;
+    FClassRegistered: Boolean;
+    FPPI: Integer;
+    FBounds: TRect;
+    FFont, FBoldFont: HFONT;
+    FTitle, FFileName, FStatus, FRate, FPauseText: string;
+    FProgress: Integer;
+    FPauseEnabled, FStopEnabled: Boolean;
+    FPressed: TMiniCommand;
+    function S(Value: Integer): Integer;
+    procedure CreateFonts;
+    procedure Place;
+    function ButtonRect(Command: TMiniCommand): TRect;
+    function HitTest(X, Y: Integer): TMiniCommand;
+    procedure Paint;
+    function ProcessMessage(Msg: UINT; WParam: WPARAM; LParam: LPARAM): LRESULT;
+  public
+    constructor Create(AOwner: TBackgroundProgress);
+    destructor Destroy; override;
+    procedure Refresh;
+    procedure Hide;
+  end;
+
+  TBackgroundProgress = class(TTransferProgress)
+  private
+    FJobs: TObjectList<TBackgroundJob>;
+    FJob: TBackgroundJob;
+    FTickBusy, FShuttingDown, FMiniRequested: Boolean;
+    FMini: TBackgroundMiniWindow;
+    FPauseButton, FHideButton, FClearButton: TButton;
+    FQueueInfo, FSourceInfo, FTargetInfo, FRateInfo: TLabel;
+    FLastStatus: string;
+    FLastStatusUntil, FRateTick, FRateBytes: UInt64;
+    FBytesPerSecond: Double;
+    procedure StartNext;
+    procedure ExecuteJob;
+    procedure UpdateBackgroundDisplay;
+    procedure UpdateRate;
+    procedure UpdateMini;
+    procedure DismissMini;
+    procedure BackgroundTick(Sender: TObject);
+    procedure PauseClick(Sender: TObject);
+    procedure HideClick(Sender: TObject);
+    procedure ClearClick(Sender: TObject);
+    procedure BackgroundClose(Sender: TObject; var CanClose: Boolean);
+    procedure FinishJob;
+  public
+    procedure Initialize(AOwner: TForm);
+    procedure ShowDetails;
+    procedure AddJob(Paths: TStrings; const Dest, Action: string;
+      AMove: Boolean; var ATotal: TTransferTotals);
+    function Busy: Boolean;
+    function StatusText: string;
+    procedure Shutdown;
+    destructor Destroy; override;
+  end;
 var
+  BackgroundProgress: TBackgroundProgress;
   TransferUIDepth: Integer;
   SearchShellGuard: Boolean;
 
@@ -106,6 +195,22 @@ begin
   Result := TransferUIDepth > 0;
 end;
 
+function TTransferProgress.WaitUntilRunning: Boolean;
+begin
+  // Nur der Worker wartet. Der Hauptthread und der Abbruch bleiben bedienbar.
+  if BackgroundMode and (InterlockedCompareExchange(PauseFlag, 0, 0) <> 0) then
+  begin
+    InterlockedExchange(PauseReachedFlag, 1);
+    try
+      while (InterlockedCompareExchange(PauseFlag, 0, 0) <> 0) and
+        (InterlockedCompareExchange(StopFlag, 0, 0) = 0) do Sleep(50);
+    finally
+      InterlockedExchange(PauseReachedFlag, 0);
+    end;
+  end;
+  Result := InterlockedCompareExchange(StopFlag, 0, 0) = 0;
+end;
+
 function TransferCallback(TotalFileSize, TotalBytesTransferred, StreamSize,
   StreamBytesTransferred: Int64; StreamNumber, CallbackReason: DWORD;
   SourceFile, DestinationFile: THandle; Data: Pointer): DWORD; stdcall;
@@ -125,7 +230,7 @@ begin
     if TotalFileSize > 0 then
       P.ItemPercent := EnsureRange(Trunc(100.0 * TotalBytesTransferred / TotalFileSize), 0, 100);
   finally System.TMonitor.Exit(P); end;
-  if InterlockedCompareExchange(P.StopFlag, 0, 0) <> 0 then
+  if not P.WaitUntilRunning then
     Result := PROGRESS_CANCEL
   else Result := PROGRESS_CONTINUE;
 end;
@@ -804,6 +909,47 @@ end;
 
 type TTransferItemResult = (tirDone, tirConflict, tirFailed, tirCancelled);
 
+// Der Worker darf im Hintergrund keine fremden modalen Dialoge überlagern.
+function RunTransferPrompt(Progress: TTransferProgress;
+  const DialogProc: TThreadProcedure): Boolean;
+var Presented: Boolean;
+begin
+  if not Progress.BackgroundMode then
+  begin
+    TThread.Synchronize(Progress.Worker, DialogProc);
+    Exit(True);
+  end;
+  InterlockedExchange(Progress.WaitingFlag, 1);
+  try
+    repeat
+      if not Progress.WaitUntilRunning then Exit(False);
+      Presented := False;
+      TThread.Synchronize(Progress.Worker,
+        procedure
+        begin
+          if Application.Terminated or
+             (InterlockedCompareExchange(Progress.StopFlag, 0, 0) <> 0) or
+             (InterlockedCompareExchange(Progress.PauseFlag, 0, 0) <> 0) or
+             (Application.ModalLevel <> 0) or TransferUIActive or
+             SearchShellGuardActive or
+             (Assigned(FreePDF64_Form) and
+              not FreePDF64_Form.BackgroundTransferCanFinish) then Exit;
+          // Auch ein ausgeblendeter Auftrag muss seine Konflikte anzeigen.
+          if Progress is TBackgroundProgress then
+            TBackgroundProgress(Progress).ShowDetails
+          else if not Progress.Visible then Progress.Show;
+          DialogProc();
+          Presented := True;
+        end);
+      if Presented then Exit(True);
+      if InterlockedCompareExchange(Progress.StopFlag, 0, 0) <> 0 then Exit(False);
+      Sleep(100);
+    until False;
+  finally
+    InterlockedExchange(Progress.WaitingFlag, 0);
+  end;
+end;
+
 procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   AMove, AutoRename: Boolean; var SkipAll, SkipConflicts, ReplaceAll, Cancelled: Boolean;
   var DoneCount, ConflictCount, FailedCount: Integer; out Moved: Boolean;
@@ -815,8 +961,8 @@ var
 
   function Stopped: Boolean;
   begin
-    Result := (Progress <> nil) and
-      (InterlockedCompareExchange(Progress.StopFlag, 0, 0) <> 0);
+    if Progress = nil then Exit(False);
+    Result := not Progress.WaitUntilRunning;
   end;
 
   procedure MarkChanged;
@@ -834,7 +980,7 @@ var
     begin
       DialogProc := procedure
         begin Choice := SearchTransferConflict(Progress, Src, Dst, CanReplace); end;
-      TThread.Synchronize(Progress.Worker, DialogProc);
+      if not RunTransferPrompt(Progress, DialogProc) then Choice := mrCancel;
     end
     else Choice := SearchTransferConflict(AOwner, Src, Dst, CanReplace);
     Result := Choice;
@@ -849,7 +995,7 @@ var
     begin
       DialogProc := procedure
         begin Choice := SearchTransferError(Progress, Src, Dst, Action, ErrorCode); end;
-      TThread.Synchronize(Progress.Worker, DialogProc);
+      if not RunTransferPrompt(Progress, DialogProc) then Choice := mrCancel;
     end
     else Choice := SearchTransferError(AOwner, Src, Dst, Action, ErrorCode);
     Result := Choice;
@@ -1123,6 +1269,878 @@ begin
   D.Timer := TTimer.Create(D);
   D.Timer.Interval := 120;
   D.Timer.OnTimer := D.Tick;
+end;
+
+
+{ TBackgroundJob }
+
+constructor TBackgroundJob.Create;
+begin
+  inherited Create;
+  Paths := TStringList.Create;
+end;
+
+destructor TBackgroundJob.Destroy;
+begin
+  Totals.Free;
+  Paths.Free;
+  inherited;
+end;
+
+const
+  BackgroundMiniClassName = 'FreePDF64.BackgroundTransferMini';
+  MiniWidth = 324;
+  MiniHeight = 140;
+
+function BackgroundMiniWndProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  LParam: LPARAM): LRESULT; stdcall;
+var Mini: TBackgroundMiniWindow;
+begin
+  if Msg = WM_NCCREATE then
+  begin
+    Mini := TBackgroundMiniWindow(PCreateStruct(Pointer(LParam))^.lpCreateParams);
+    if not Assigned(Mini) then Exit(0);
+    Mini.FWindow := Wnd;
+    SetWindowLongPtr(Wnd, GWLP_USERDATA, NativeInt(Pointer(Mini)));
+    Exit(DefWindowProc(Wnd, Msg, WParam, LParam));
+  end;
+  Mini := TBackgroundMiniWindow(Pointer(GetWindowLongPtr(Wnd, GWLP_USERDATA)));
+  if Msg = WM_NCDESTROY then
+  begin
+    SetWindowLongPtr(Wnd, GWLP_USERDATA, 0);
+    if Assigned(Mini) then Mini.FWindow := 0;
+    Exit(DefWindowProc(Wnd, Msg, WParam, LParam));
+  end;
+  if not Assigned(Mini) then Exit(DefWindowProc(Wnd, Msg, WParam, LParam));
+  try
+    Result := Mini.ProcessMessage(Msg, WParam, LParam);
+  except
+    on E: Exception do
+    begin
+      // Keine Ausnahme über die native Windows-Callback-Grenze weiterreichen.
+      OutputDebugString(PChar('FreePDF64 Hintergrund-Mini: ' + E.Message));
+      Result := DefWindowProc(Wnd, Msg, WParam, LParam);
+    end;
+  end;
+end;
+
+constructor TBackgroundMiniWindow.Create(AOwner: TBackgroundProgress);
+var WC: TWndClass;
+begin
+  inherited Create;
+  FOwner := AOwner;
+  FPPI := 96;
+  FProgress := 0;
+  WC := Default(TWndClass);
+  WC.lpfnWndProc := @BackgroundMiniWndProc;
+  WC.hInstance := HInstance;
+  WC.hCursor := LoadCursor(0, IDC_ARROW);
+  WC.lpszClassName := PChar(BackgroundMiniClassName);
+  FClassRegistered := Winapi.Windows.RegisterClass(WC) <> 0;
+  if not FClassRegistered and (GetLastError <> ERROR_CLASS_ALREADY_EXISTS) then
+    RaiseLastOSError;
+  // Kein Owner-HWND: beim Minimieren/Tray des Hauptfensters bleibt die
+  // Anzeige sichtbar. WS_EX_TOOLWINDOW verhindert einen Taskleisteneintrag.
+  FWindow := CreateWindowEx(WS_EX_TOOLWINDOW or WS_EX_TOPMOST or WS_EX_NOACTIVATE,
+    PChar(BackgroundMiniClassName), PChar('FreePDF64 – Hintergrundübertragung'),
+    WS_POPUP, 0, 0, MiniWidth, MiniHeight, 0, 0, HInstance, Pointer(Self));
+  if FWindow = 0 then RaiseLastOSError;
+end;
+
+destructor TBackgroundMiniWindow.Destroy;
+begin
+  if FWindow <> 0 then DestroyWindow(FWindow);
+  if FFont <> 0 then DeleteObject(FFont);
+  if FBoldFont <> 0 then DeleteObject(FBoldFont);
+  if FClassRegistered then Winapi.Windows.UnregisterClass(PChar(BackgroundMiniClassName), HInstance);
+  inherited;
+end;
+
+function TBackgroundMiniWindow.S(Value: Integer): Integer;
+begin
+  Result := MulDiv(Value, FPPI, 96);
+end;
+
+procedure TBackgroundMiniWindow.CreateFonts;
+var LF: TLogFont;
+begin
+  if FFont <> 0 then DeleteObject(FFont);
+  if FBoldFont <> 0 then DeleteObject(FBoldFont);
+  FFont := 0;
+  FBoldFont := 0;
+  LF := Default(TLogFont);
+  LF.lfHeight := -S(13);
+  LF.lfCharSet := DEFAULT_CHARSET;
+  LF.lfWeight := FW_NORMAL;
+  StrPLCopy(PChar(@LF.lfFaceName[0]), FOwner.Font.Name, LF_FACESIZE - 1);
+  FFont := CreateFontIndirect(LF);
+  LF.lfWeight := FW_BOLD;
+  FBoldFont := CreateFontIndirect(LF);
+end;
+
+procedure TBackgroundMiniWindow.Place;
+var MainWnd: HWND; Mon: Vcl.Forms.TMonitor;
+  R, Work: TRect; DPI: Integer; Changed: Boolean;
+begin
+  if FWindow = 0 then Exit;
+  MainWnd := FOwner.Handle;
+  Mon := FOwner.Monitor;
+  if Assigned(FreePDF64_Form) and FreePDF64_Form.HandleAllocated then
+  begin
+    MainWnd := FreePDF64_Form.Handle;
+    Mon := FreePDF64_Form.Monitor;
+  end;
+  // VCL-Monitor-Eigenschaft wie in den anderen FreePDF64-Fenstern.
+  // Keine separaten Winapi.MultiMon-Deklarationen erforderlich.
+  if not Assigned(Mon) then Exit;
+  Work := Mon.WorkareaRect;
+  DPI := GetDpiForWindow(MainWnd);
+  if DPI <= 0 then DPI := 96;
+  Changed := DPI <> FPPI;
+  FPPI := DPI;
+  if Changed or (FFont = 0) then CreateFonts;
+  // Arbeitsbereich statt Monitor-Gesamtfläche: auch eine oben/links
+  // befindliche Taskleiste bleibt frei. Negative Monitor-Koordinaten erlaubt.
+  R.Left := Work.Left + S(4);
+  R.Top := Work.Top + S(4);
+  R.Right := R.Left + S(MiniWidth);
+  R.Bottom := R.Top + S(MiniHeight);
+  if Changed or not IsWindowVisible(FWindow) or
+     (R.Left <> FBounds.Left) or (R.Top <> FBounds.Top) or
+     (R.Right <> FBounds.Right) or (R.Bottom <> FBounds.Bottom) then
+  begin
+    FBounds := R;
+    SetWindowPos(FWindow, HWND_TOPMOST, R.Left, R.Top,
+      R.Right - R.Left, R.Bottom - R.Top, SWP_NOACTIVATE or SWP_SHOWWINDOW);
+    InvalidateRect(FWindow, nil, False);
+  end;
+end;
+
+function TBackgroundMiniWindow.ButtonRect(Command: TMiniCommand): TRect;
+begin
+  case Command of
+    mcOpen:  Result := Rect(S(8), S(107), S(108), S(132));
+    mcPause: Result := Rect(S(112), S(107), S(212), S(132));
+    mcStop:  Result := Rect(S(216), S(107), S(316), S(132));
+    mcHide:  Result := Rect(S(294), S(6), S(316), S(27));
+  else Result := Rect(0, 0, 0, 0);
+  end;
+end;
+
+function TBackgroundMiniWindow.HitTest(X, Y: Integer): TMiniCommand;
+var P: TPoint; C: TMiniCommand;
+begin
+  P := Point(X, Y);
+  for C in [mcHide, mcOpen, mcPause, mcStop] do
+    if PtInRect(ButtonRect(C), P) then
+    begin
+      if ((C = mcPause) and not FPauseEnabled) or
+         ((C = mcStop) and not FStopEnabled) then Exit(mcNone);
+      Exit(C);
+    end;
+  // Ein Klick auf Titel, Dateiname oder Fortschritt öffnet die Details.
+  if PtInRect(Rect(S(2), S(2), S(MiniWidth - 2), S(104)), P) then Exit(mcOpen);
+  Result := mcNone;
+end;
+
+procedure TBackgroundMiniWindow.Paint;
+var PS: TPaintStruct; DC, BufferDC, CanvasDC: HDC;
+  Bitmap: HBITMAP; OldBitmap, OldFont: HGDIOBJ;
+  R, Track, Fill: TRect; W, H: Integer;
+  procedure TextLine(const Text: string; ARect: TRect; Bold, Center, Enabled: Boolean);
+  var Font: HFONT; Flags: UINT; Prev: HGDIOBJ;
+  begin
+    if Text = '' then Exit;
+    if Bold then Font := FBoldFont else Font := FFont;
+    if Font = 0 then Font := HFONT(GetStockObject(DEFAULT_GUI_FONT));
+    Prev := SelectObject(CanvasDC, Font);
+    try
+      SetBkMode(CanvasDC, TRANSPARENT);
+      if Enabled then SetTextColor(CanvasDC, GetSysColor(COLOR_BTNTEXT))
+      else SetTextColor(CanvasDC, GetSysColor(COLOR_GRAYTEXT));
+      Flags := DT_SINGLELINE or DT_VCENTER or DT_END_ELLIPSIS or DT_NOPREFIX;
+      if Center then Flags := Flags or DT_CENTER;
+      Winapi.Windows.DrawText(CanvasDC, PChar(Text), Length(Text), ARect, Flags);
+    finally
+      SelectObject(CanvasDC, Prev);
+    end;
+  end;
+  procedure Button(Command: TMiniCommand; const Text: string; Enabled: Boolean);
+  var B: TRect; State: UINT;
+  begin
+    B := ButtonRect(Command);
+    State := DFCS_BUTTONPUSH;
+    if not Enabled then State := State or DFCS_INACTIVE;
+    if FPressed = Command then State := State or DFCS_PUSHED;
+    DrawFrameControl(CanvasDC, B, DFC_BUTTON, State);
+    InflateRect(B, -S(2), -S(2));
+    TextLine(Text, B, False, True, Enabled);
+  end;
+begin
+  DC := BeginPaint(FWindow, PS);
+  if DC = 0 then Exit;
+  BufferDC := 0;
+  Bitmap := 0;
+  OldBitmap := 0;
+  try
+    GetClientRect(FWindow, R);
+    W := R.Right; H := R.Bottom;
+    if (W <= 0) or (H <= 0) then Exit;
+    // Kleiner Speicherpuffer: kein sichtbares Flackern bei 120-ms-Fortschritt.
+    CanvasDC := DC;
+    BufferDC := CreateCompatibleDC(DC);
+    if BufferDC <> 0 then
+    begin
+      Bitmap := CreateCompatibleBitmap(DC, W, H);
+      if Bitmap <> 0 then
+      begin
+        OldBitmap := SelectObject(BufferDC, Bitmap);
+        if (OldBitmap <> 0) and (NativeInt(OldBitmap) <> -1) then CanvasDC := BufferDC;
+      end;
+    end;
+    OldFont := GetCurrentObject(CanvasDC, OBJ_FONT);
+    Winapi.Windows.FillRect(CanvasDC, R, GetSysColorBrush(COLOR_BTNFACE));
+    Winapi.Windows.FrameRect(CanvasDC, R, GetSysColorBrush(COLOR_3DSHADOW));
+    TextLine(FTitle, Rect(S(8), S(6), S(287), S(27)), True, False, True);
+    TextLine(FFileName, Rect(S(8), S(28), S(316), S(45)), False, False, True);
+    Track := Rect(S(8), S(48), S(316), S(60));
+    Winapi.Windows.FillRect(CanvasDC, Track, GetSysColorBrush(COLOR_WINDOW));
+    Winapi.Windows.FrameRect(CanvasDC, Track, GetSysColorBrush(COLOR_3DSHADOW));
+    InflateRect(Track, -S(1), -S(1));
+    Fill := Track;
+    Fill.Right := Fill.Left + MulDiv(Track.Right - Track.Left, FProgress, 1000);
+    if Fill.Right > Fill.Left then
+      Winapi.Windows.FillRect(CanvasDC, Fill, GetSysColorBrush(COLOR_HIGHLIGHT));
+    TextLine(FStatus, Rect(S(8), S(64), S(316), S(82)), False, False, True);
+    TextLine(FRate, Rect(S(8), S(83), S(316), S(101)), False, False, True);
+    Button(mcOpen, 'Öffnen', True);
+    Button(mcPause, FPauseText, FPauseEnabled);
+    Button(mcStop, 'Abbruch', FStopEnabled);
+    Button(mcHide, '×', True);
+    if OldFont <> 0 then SelectObject(CanvasDC, OldFont);
+    if CanvasDC = BufferDC then BitBlt(DC, 0, 0, W, H, BufferDC, 0, 0, SRCCOPY);
+  finally
+    if (BufferDC <> 0) and (OldBitmap <> 0) and
+       (NativeInt(OldBitmap) <> -1) then SelectObject(BufferDC, OldBitmap);
+    if Bitmap <> 0 then DeleteObject(Bitmap);
+    if BufferDC <> 0 then DeleteDC(BufferDC);
+    EndPaint(FWindow, PS);
+  end;
+end;
+
+function TBackgroundMiniWindow.ProcessMessage(Msg: UINT; WParam: WPARAM;
+  LParam: LPARAM): LRESULT;
+var Command: TMiniCommand; P: TPoint; Tracking: TTrackMouseEvent;
+begin
+  case Msg of
+    WM_MOUSEACTIVATE: Exit(MA_NOACTIVATE);
+    WM_ERASEBKGND: Exit(1);
+    WM_PAINT:
+      begin Paint; Exit(0); end;
+    WM_SETCURSOR:
+      begin
+        GetCursorPos(P);
+        ScreenToClient(FWindow, P);
+        if HitTest(P.X, P.Y) <> mcNone then SetCursor(LoadCursor(0, IDC_HAND))
+        else SetCursor(LoadCursor(0, IDC_ARROW));
+        Exit(1);
+      end;
+    WM_LBUTTONDOWN:
+      begin
+        FPressed := HitTest(SmallInt(LoWord(LParam)), SmallInt(HiWord(LParam)));
+        // Kein SetFocus/SetCapture: das bisher aktive Fenster bleibt aktiv.
+        Tracking := Default(TTrackMouseEvent);
+        Tracking.cbSize := SizeOf(Tracking);
+        Tracking.dwFlags := TME_LEAVE;
+        Tracking.hwndTrack := FWindow;
+        TrackMouseEvent(Tracking);
+        InvalidateRect(FWindow, nil, False);
+        Exit(0);
+      end;
+    WM_MOUSELEAVE, WM_CANCELMODE:
+      begin
+        if FPressed <> mcNone then
+        begin FPressed := mcNone; InvalidateRect(FWindow, nil, False); end;
+        Exit(0);
+      end;
+    WM_LBUTTONUP:
+      begin
+        Command := HitTest(SmallInt(LoWord(LParam)), SmallInt(HiWord(LParam)));
+        if Command <> FPressed then Command := mcNone;
+        FPressed := mcNone;
+        InvalidateRect(FWindow, nil, False);
+        if Assigned(FOwner) and FOwner.Busy and not FOwner.FShuttingDown then
+          case Command of
+            mcOpen:
+              if (Application.ModalLevel = 0) and not TransferUIActive and
+                 not SearchShellGuardActive then FOwner.ShowDetails;
+            mcPause:
+              if FPauseEnabled then FOwner.PauseClick(FOwner.FPauseButton);
+            mcStop:
+              if FStopEnabled then
+              begin
+                FOwner.StopClick(FOwner.StopButton);
+                FOwner.UpdateBackgroundDisplay;
+              end;
+            mcHide: FOwner.DismissMini;
+          end;
+        Exit(0);
+      end;
+    WM_CLOSE:
+      begin FOwner.DismissMini; Exit(0); end;
+  end;
+  Result := DefWindowProc(FWindow, Msg, WParam, LParam);
+end;
+
+procedure TBackgroundMiniWindow.Refresh;
+var Title, FileName, Status, Rate, PauseText: string;
+  Progress: Integer; PauseEnabled, StopEnabled, Changed: Boolean;
+begin
+  if FWindow = 0 then Exit;
+  // Nur Kopien der schon vom GUI-Timer aufbereiteten Anzeigedaten lesen.
+  Title := 'Hintergrundübertragungen';
+  FileName := FOwner.Info.Caption;
+  Status := FOwner.StatusText;
+  Rate := FOwner.FRateInfo.Caption;
+  if Rate = '' then Rate := FOwner.ByteInfo.Caption
+  else
+  begin
+    Rate := StringReplace(Rate, 'Geschwindigkeit: ', '', []);
+    Rate := StringReplace(Rate, 'Restzeit ca. ', 'ca. ', []);
+  end;
+  Progress := 0;
+  if Assigned(FOwner.FJob) then
+  begin
+    Title := FOwner.FJob.Action + ' im Hintergrund';
+    if FOwner.TotalBar.Style = pbstNormal then Progress := FOwner.TotalBar.Position
+    else
+    begin
+      // Ohne bekannte Gesamtsumme den Dateifortschritt explizit kennzeichnen.
+      Progress := FOwner.Bar.Position;
+      Status := Status + Format(' | Datei %d %%', [Progress div 10]);
+    end;
+  end;
+  Progress := EnsureRange(Progress, 0, 1000);
+  PauseText := FOwner.FPauseButton.Caption;
+  PauseEnabled := FOwner.FPauseButton.Enabled;
+  StopEnabled := FOwner.StopButton.Enabled;
+  Changed := (FTitle <> Title) or (FFileName <> FileName) or
+    (FStatus <> Status) or (FRate <> Rate) or (FProgress <> Progress) or
+    (FPauseText <> PauseText) or (FPauseEnabled <> PauseEnabled) or
+    (FStopEnabled <> StopEnabled);
+  FTitle := Title;
+  FFileName := FileName;
+  FStatus := Status;
+  FRate := Rate;
+  FProgress := Progress;
+  FPauseText := PauseText;
+  FPauseEnabled := PauseEnabled;
+  FStopEnabled := StopEnabled;
+  Place;
+  if Changed then InvalidateRect(FWindow, nil, False);
+end;
+
+procedure TBackgroundMiniWindow.Hide;
+begin
+  FPressed := mcNone;
+  if (FWindow <> 0) and IsWindowVisible(FWindow) then
+    ShowWindow(FWindow, SW_HIDE);
+end;
+
+{ TBackgroundProgress – alle Bedienung und Lebensdauer im VCL-Hauptthread }
+
+procedure TBackgroundProgress.Initialize(AOwner: TForm);
+var PPI: Integer;
+  function S(V: Integer): Integer;
+  begin Result := MulDiv(V, PPI, 96); end;
+  function AddButton(const ACaption: string; X, W: Integer;
+    Handler: TNotifyEvent): TButton;
+  begin
+    Result := TButton.Create(Self);
+    Result.Parent := Self;
+    Result.Caption := ACaption;
+    Result.SetBounds(S(X), S(239), S(W), S(30));
+    Result.OnClick := Handler;
+  end;
+  function AddLine(Y: Integer): TLabel;
+  begin
+    Result := TLabel.Create(Self);
+    Result.Parent := Self;
+    Result.AutoSize := False;
+    Result.ShowAccelChar := False;
+    Result.EllipsisPosition := epEndEllipsis;
+    Result.SetBounds(S(16), S(Y), S(488), S(20));
+  end;
+begin
+  BackgroundMode := True;
+  FJobs := TObjectList<TBackgroundJob>.Create(True);
+  Scaled := True;
+  HandleNeeded;
+  PPI := CurrentPPI;
+  if PPI <= 0 then PPI := 96;
+  BuildProgressControls(Self, AOwner, 'Hintergrundübertragungen', PPI);
+  Timer.Enabled := False;
+  Timer.OnTimer := BackgroundTick;
+  ClientHeight := S(283);
+  OnCloseQuery := BackgroundClose;
+  FSourceInfo := AddLine(143);
+  FTargetInfo := AddLine(165);
+  FRateInfo := AddLine(187);
+  FQueueInfo := AddLine(209);
+  FSourceInfo.ShowHint := True;
+  FTargetInfo.ShowHint := True;
+  Info.EllipsisPosition := epEndEllipsis;
+  Info.ShowAccelChar := False;
+  FHideButton := AddButton('Hintergrund', 16, 110, HideClick);
+  FPauseButton := AddButton('Pause', 132, 110, PauseClick);
+  FClearButton := AddButton('Wartende löschen', 248, 136, ClearClick);
+  FClearButton.WordWrap := True;
+  StopButton.SetBounds(S(390), S(239), S(114), S(30));
+  StopButton.Cancel := False;
+  StopButton.Hint := 'Nur den aktuellen Auftrag abbrechen';
+  StopButton.ShowHint := True;
+  UpdateBackgroundDisplay;
+end;
+
+function TBackgroundProgress.Busy: Boolean;
+begin
+  Result := Assigned(FJob) or (Assigned(FJobs) and (FJobs.Count > 0));
+end;
+
+function TBackgroundProgress.StatusText: string;
+begin
+  Result := '';
+  if not Busy then
+  begin
+    if GetTickCount64 < FLastStatusUntil then Result := FLastStatus;
+    Exit;
+  end;
+  if not Assigned(FJob) then Result := 'Übertragung wartet'
+  else if InterlockedCompareExchange(StopFlag, 0, 0) <> 0 then
+    Result := FJob.Action + ': Abbruch ...'
+  else if InterlockedCompareExchange(PauseReachedFlag, 0, 0) <> 0 then
+    Result := FJob.Action + ': pausiert'
+  else if InterlockedCompareExchange(PauseFlag, 0, 0) <> 0 then
+    Result := FJob.Action + ': Pause angefordert'
+  else if InterlockedCompareExchange(WaitingFlag, 0, 0) <> 0 then
+    Result := FJob.Action + ': Rückfrage'
+  else if (TotalBar.Style = pbstNormal) and Assigned(Totals) and
+    Totals.Summary.Complete then
+    Result := Format('%s: %d %%', [FJob.Action, TotalBar.Position div 10])
+  else Result := FJob.Action + ' läuft';
+  if FJobs.Count > 0 then Result := Result + Format(' (+%d)', [FJobs.Count]);
+end;
+
+procedure TBackgroundProgress.UpdateBackgroundDisplay;
+begin
+  FQueueInfo.Caption := StatusText;
+  if FJobs.Count > 0 then
+    FClearButton.Hint := Format('%d wartende Aufträge entfernen', [FJobs.Count]);
+  FClearButton.ShowHint := FJobs.Count > 0;
+  FClearButton.Enabled := FJobs.Count > 0;
+  FPauseButton.Enabled := Assigned(FJob) and
+    (InterlockedCompareExchange(FinishedFlag, 0, 0) = 0) and
+    (InterlockedCompareExchange(StopFlag, 0, 0) = 0);
+  StopButton.Enabled := Assigned(FJob) and
+    (InterlockedCompareExchange(FinishedFlag, 0, 0) = 0) and
+    (InterlockedCompareExchange(StopFlag, 0, 0) = 0);
+  if InterlockedCompareExchange(PauseFlag, 0, 0) <> 0 then
+    FPauseButton.Caption := 'Fortsetzen'
+  else FPauseButton.Caption := 'Pause';
+  UpdateMini;
+end;
+
+procedure TBackgroundProgress.UpdateMini;
+begin
+  if not FMiniRequested or FShuttingDown or Visible or not Busy then
+  begin
+    if Assigned(FMini) then FMini.Hide;
+    Exit;
+  end;
+  try
+    if not Assigned(FMini) then FMini := TBackgroundMiniWindow.Create(Self);
+    FMini.Refresh;
+  except
+    on E: Exception do
+    begin
+      // Die Zusatzanzeige darf den eigentlichen Dateitransfer nicht stören.
+      FMiniRequested := False;
+      FreeAndNil(FMini);
+      OutputDebugString(PChar('FreePDF64 Hintergrund-Mini: ' + E.Message));
+    end;
+  end;
+end;
+
+procedure TBackgroundProgress.DismissMini;
+begin
+  FMiniRequested := False;
+  if Assigned(FMini) then FMini.Hide;
+end;
+
+procedure TBackgroundProgress.ShowDetails;
+begin
+  if FShuttingDown or not Busy then Exit;
+  DismissMini;
+  // Das Mini-Fenster bleibt auch beim Minimieren/Tray sichtbar. Ein
+  // ausdrückliches Öffnen der Details stellt dann das Hauptfenster wieder her.
+  if Assigned(FreePDF64_Form) and FreePDF64_Form.FormLoaded and
+     (not FreePDF64_Form.Visible or IsIconic(FreePDF64_Form.Handle)) then
+    SendMessage(FreePDF64_Form.Handle, WM_ACTIVATE_FREEPDF_MAIN, 0, 0);
+  if FShuttingDown or not Busy then Exit;
+  Show;
+  BringToFront;
+  SetForegroundWindow(Handle);
+end;
+
+procedure TBackgroundProgress.AddJob(Paths: TStrings; const Dest, Action: string;
+  AMove: Boolean; var ATotal: TTransferTotals);
+var Job: TBackgroundJob; I: Integer; WasBusy: Boolean; P: string;
+begin
+  if FShuttingDown or (Paths.Count = 0) then Exit;
+  WasBusy := Busy;
+  Job := TBackgroundJob.Create;
+  try
+    // Nur vollständige Pfade und Metadaten. Keine LMD-Objekte, Zeilenindizes,
+    // Referenzen auf lokale Variablen oder den aktuellen Tab übernehmen.
+    for I := 0 to Paths.Count - 1 do
+    begin
+      P := ExcludeTrailingPathDelimiter(ExpandFileName(Paths[I]));
+      // Kein C: (laufwerksrelativer Pfad) aus C:\ erzeugen; auch reine
+      // Freigabewurzeln oder virtuelle Shell-Einträge nicht übertragen.
+      if (P = '') or SameText(P, ExtractFileDrive(P)) or
+         (ExtractFileName(P) = '') or (Pos('::{', Paths[I]) = 1) then
+        raise Exception.Create('Bitte normale Dateien oder Ordner auswählen, keine Laufwerks- oder Freigabewurzeln.');
+      Job.Paths.Add(P);
+    end;
+    Job.Destination := IncludeTrailingPathDelimiter(ExpandFileName(Dest));
+    Job.Action := Action;
+    Job.MoveFiles := AMove;
+    Job.Totals := ATotal;
+    ATotal := nil;
+    FJobs.Add(Job);
+    Job := nil;
+  finally
+    Job.Free;
+  end;
+  Timer.Enabled := True;
+  if not WasBusy then
+  begin
+    FSourceInfo.Caption := '';
+    FTargetInfo.Caption := '';
+    FRateInfo.Caption := '';
+    Info.Caption := 'Vorbereitung ...';
+    Bar.Position := 0;
+    TotalBar.Position := 0;
+    TotalInfo.Caption := 'Gesamtfortschritt';
+    ByteInfo.Caption := 'Daten: 0 Bytes';
+    ShowDetails;
+  end;
+  UpdateBackgroundDisplay;
+end;
+
+procedure TBackgroundProgress.StartNext;
+var J: Integer; SourceDir: string;
+begin
+  if FShuttingDown or Assigned(FJob) or (FJobs.Count = 0) then Exit;
+  FJob := FJobs.Extract(FJobs[0]);
+  Totals := FJob.Totals;
+  CountsExact := True;
+  StopFlag := 0;
+  FinishedFlag := 0;
+  CleanupFlag := 0;
+  PauseFlag := 0;
+  PauseReachedFlag := 0;
+  WaitingFlag := 0;
+  CompletedFiles := 0;
+  CompletedFolders := 0;
+  CompletedBytes := 0;
+  SetCurrent('', False);
+  Bar.Position := 0;
+  TotalBar.Style := pbstNormal;
+  TotalBar.Position := 0;
+  Info.Caption := 'Vorbereitung ...';
+  SourceDir := ExtractFileDir(FJob.Paths[0]);
+  for J := 1 to FJob.Paths.Count - 1 do
+    if not SameText(SourceDir, ExtractFileDir(FJob.Paths[J])) then
+    begin SourceDir := 'Mehrere Quellverzeichnisse'; Break; end;
+  FSourceInfo.Caption := 'Quelle: ' + SourceDir;
+  FSourceInfo.Hint := SourceDir;
+  FTargetInfo.Caption := 'Ziel: ' + FJob.Destination;
+  FTargetInfo.Hint := FJob.Destination;
+  FRateTick := GetTickCount64;
+  FRateBytes := 0;
+  FBytesPerSecond := 0;
+  FRateInfo.Caption := '';
+  TotalInfo.Caption := 'Gesamtfortschritt';
+  ByteInfo.Caption := 'Daten: 0 Bytes';
+  Caption := FJob.Action + ' im Hintergrund';
+  try
+    Worker := TThread.CreateAnonymousThread(procedure begin ExecuteJob; end);
+    Worker.FreeOnTerminate := False;
+    Worker.Start;
+  except
+    on E: Exception do
+    begin
+      // Auch bei einem Startfehler weder Auftrag noch Totals verlieren.
+      FJob.Failure := 'Hintergrundthread konnte nicht gestartet werden: ' + E.Message;
+      FJob.Cancelled := True;
+      InterlockedExchange(StopFlag, 1);
+      FreeAndNil(Worker);
+      InterlockedExchange(FinishedFlag, 1);
+    end;
+  end;
+end;
+
+procedure TBackgroundProgress.ExecuteJob;
+var I: Integer; SkipAll, SkipConflicts, ReplaceAll, Moved: Boolean;
+begin
+  // Ausschließlich der Worker greift bis zur Terminierung schreibend
+  // auf das Auftragsergebnis zu. Fortschritt: Monitor / Interlocked.
+  ActiveProgress := Self;
+  SkipAll := False; SkipConflicts := False; ReplaceAll := False;
+  try
+    try
+      for I := 0 to FJob.Paths.Count - 1 do
+      begin
+        if not WaitUntilRunning then
+        begin FJob.Cancelled := True; Break; end;
+        SetCurrent(FJob.Paths[I], False);
+        TransferOne(Self, FJob.Paths[I], FJob.Destination, FJob.Action,
+          FJob.MoveFiles, False, SkipAll, SkipConflicts, ReplaceAll,
+          FJob.Cancelled, FJob.DoneCount, FJob.ConflictCount,
+          FJob.FailedCount, Moved, nil, @FJob.Changed);
+        if FJob.Cancelled then Break;
+      end;
+    except
+      on E: EAbort do FJob.Cancelled := True;
+      on E: Exception do
+      begin FJob.Failure := E.Message; FJob.Cancelled := True; end;
+    end;
+  finally
+    ActiveProgress := nil;
+    InterlockedExchange(FinishedFlag, 1);
+  end;
+end;
+
+procedure TBackgroundProgress.FinishJob;
+var Job: TBackgroundJob; Summary: string;
+begin
+  // Nur aufrufen, nachdem das Thread-Handle signalisiert wurde.
+  FreeAndNil(Worker);
+  Job := FJob;
+  try
+    if Assigned(FreePDF64_Form) and FreePDF64_Form.FormLoaded and
+       (Job.Changed or (Job.DoneCount > 0) or (Job.FailedCount > 0) or
+        Job.Cancelled) then
+      try
+        // Immer aktuelle sichtbare Pfade prüfen, nie alte Zeilen/Tab-Fokus.
+        FreePDF64_Form.RefreshBackgroundTransfer(Job.Destination, Job.Paths,
+          Job.MoveFiles);
+      except
+        on E: Exception do
+          Job.Failure := Job.Failure + sLineBreak + 'Ansicht: ' + E.Message;
+      end;
+    FLastStatus := Job.Action + ': abgeschlossen';
+    if Job.Cancelled or (Job.ConflictCount > 0) or (Job.FailedCount > 0) or
+       (Job.Failure <> '') then
+    begin
+      if Job.Cancelled then FLastStatus := Job.Action + ': abgebrochen'
+      else FLastStatus := Job.Action + ': Hinweise';
+      Summary := Job.Action + ': ';
+      if Job.Cancelled then Summary := Summary + 'Auftrag abgebrochen.'
+      else Summary := Summary + 'Auftrag mit Hinweisen beendet.';
+      Summary := Summary + sLineBreak +
+        Format('Erledigt: %d  |  Konflikte: %d  |  Fehler: %d',
+          [Job.DoneCount, Job.ConflictCount, Job.FailedCount]);
+      if Job.Failure <> '' then Summary := Summary + sLineBreak + Trim(Job.Failure);
+      if FJobs.Count > 0 then Summary := Summary + sLineBreak +
+        Format('Wartende Aufträge: %d (werden anschließend gestartet).', [FJobs.Count]);
+      // Rückfrage/Ergebnis soll nicht von einem Topmost-Fenster verdeckt sein.
+      if Assigned(FMini) then FMini.Hide;
+      MessageDlg(Summary, mtWarning, [mbOK], 0);
+    end;
+    FLastStatusUntil := GetTickCount64 + 5000;
+  finally
+    Totals := nil;
+    FJob := nil;
+    Job.Free;
+  end;
+  if FJobs.Count = 0 then
+  begin
+    DismissMini;
+    Timer.Enabled := False;
+    Hide;
+  end;
+end;
+
+procedure TBackgroundProgress.UpdateRate;
+var Bytes, NowTick, Seconds: UInt64; Sample: Double; S: string;
+begin
+  if not Assigned(FJob) or not System.TMonitor.TryEnter(Self) then Exit;
+  try Bytes := CompletedBytes + CurrentBytes;
+  finally System.TMonitor.Exit(Self); end;
+  NowTick := GetTickCount64;
+  if FJob.MoveFiles or (InterlockedCompareExchange(PauseFlag, 0, 0) <> 0) or
+     (InterlockedCompareExchange(StopFlag, 0, 0) <> 0) or
+     (InterlockedCompareExchange(WaitingFlag, 0, 0) <> 0) then
+  begin
+    FRateTick := NowTick; FRateBytes := Bytes; FBytesPerSecond := 0;
+    FRateInfo.Caption := '';
+    Exit;
+  end;
+  if Bytes < FRateBytes then
+  begin
+    // Ein Wiederholungsversuch kann den aktuellen Bytezähler zurücksetzen.
+    FRateTick := NowTick; FRateBytes := Bytes; FBytesPerSecond := 0;
+    FRateInfo.Caption := '';
+    Exit;
+  end;
+  if NowTick - FRateTick < 1000 then Exit;
+  Sample := (Bytes - FRateBytes) * 1000.0 / (NowTick - FRateTick);
+  FRateTick := NowTick; FRateBytes := Bytes;
+  if (FBytesPerSecond = 0) or (Sample = 0) then FBytesPerSecond := Sample
+  else FBytesPerSecond := FBytesPerSecond * 0.65 + Sample * 0.35;
+  S := 'Geschwindigkeit: ' + ProgressByteText(UInt64(Trunc(FBytesPerSecond))) + '/s';
+  if Assigned(Totals) and Totals.Summary.Complete and
+     (FBytesPerSecond > 0) and (Bytes < Totals.Summary.Bytes) then
+  begin
+    // Anzeige auf eine Schätzung beschränken, keine Garantie der Restzeit.
+    Seconds := UInt64(Trunc(Min((Totals.Summary.Bytes - Bytes) / FBytesPerSecond,
+      365.0 * 24 * 3600))) + 1;
+    if Seconds >= 3600 then S := S + Format('  |  Restzeit ca. %d h %d min',
+      [Seconds div 3600, (Seconds mod 3600) div 60])
+    else if Seconds >= 60 then S := S + Format('  |  Restzeit ca. %d min %d s',
+      [Seconds div 60, Seconds mod 60])
+    else S := S + Format('  |  Restzeit ca. %d s', [Seconds]);
+  end;
+  FRateInfo.Caption := S;
+end;
+
+procedure TBackgroundProgress.BackgroundTick(Sender: TObject);
+begin
+  if FTickBusy or FShuttingDown then Exit;
+  FTickBusy := True;
+  try
+    if Assigned(FJob) then
+    begin
+      UpdateTransferDisplay;
+      UpdateRate;
+      if (InterlockedCompareExchange(FinishedFlag, 0, 0) <> 0) and
+         ((Worker = nil) or (WaitForSingleObject(Worker.Handle, 0) = WAIT_OBJECT_0)) and
+         (Application.ModalLevel = 0) and not TransferUIActive and
+         not SearchShellGuardActive and
+         (not Assigned(FreePDF64_Form) or FreePDF64_Form.BackgroundTransferCanFinish) then
+        FinishJob;
+    end;
+    if not Assigned(FJob) and (FJobs.Count > 0) and
+       (Application.ModalLevel = 0) and not TransferUIActive and
+       not SearchShellGuardActive then StartNext;
+    UpdateBackgroundDisplay;
+    if not Busy then
+    begin
+      DismissMini;
+      Timer.Enabled := False;
+      Hide;
+    end;
+  finally FTickBusy := False; end;
+end;
+
+procedure TBackgroundProgress.PauseClick(Sender: TObject);
+begin
+  if not Assigned(FJob) or not FPauseButton.Enabled then Exit;
+  if InterlockedCompareExchange(PauseFlag, 0, 0) = 0 then
+    InterlockedExchange(PauseFlag, 1)
+  else InterlockedExchange(PauseFlag, 0);
+  UpdateBackgroundDisplay;
+end;
+
+procedure TBackgroundProgress.HideClick(Sender: TObject);
+begin
+  FMiniRequested := Busy;
+  Hide;
+  UpdateMini;
+end;
+
+procedure TBackgroundProgress.ClearClick(Sender: TObject);
+begin
+  if FJobs.Count = 0 then Exit;
+  if MessageDlg('Alle wartenden Aufträge entfernen? Der aktuelle Auftrag bleibt aktiv.',
+    mtConfirmation, [mbYes, mbNo], 0) = mrYes then FJobs.Clear;
+  UpdateBackgroundDisplay;
+end;
+
+procedure TBackgroundProgress.BackgroundClose(Sender: TObject; var CanClose: Boolean);
+begin
+  // X der großen Ansicht hat dieselbe Wirkung wie Hintergrund.
+  CanClose := False;
+  HideClick(Sender);
+end;
+
+procedure TBackgroundProgress.Shutdown;
+begin
+  FShuttingDown := True;
+  if Assigned(Timer) then Timer.Enabled := False;
+  DismissMini;
+  FreeAndNil(FMini);
+  if Assigned(FJobs) then FJobs.Clear;
+  if Assigned(Worker) then
+  begin
+    InterlockedExchange(StopFlag, 1);
+    InterlockedExchange(PauseFlag, 0);
+    // Notfallpfad beim Zerstören (beim regulären Beenden wird vorher
+    // abgefragt). Synchronize kann die gestoppten Rückfragen abschließen.
+    Worker.WaitFor;
+    FreeAndNil(Worker);
+  end;
+  Totals := nil;
+  FreeAndNil(FJob);
+end;
+
+destructor TBackgroundProgress.Destroy;
+begin
+  Shutdown;
+  FJobs.Free;
+  inherited;
+end;
+
+function BackgroundTransferActive: Boolean;
+begin
+  Result := False;
+  if Assigned(BackgroundProgress) then Result := BackgroundProgress.Busy;
+end;
+
+function BackgroundTransferStatus: string;
+begin
+  if Assigned(BackgroundProgress) then Result := BackgroundProgress.StatusText
+  else Result := '';
+end;
+
+procedure ShowBackgroundTransfer;
+begin
+  if not BackgroundTransferActive then Exit;
+  BackgroundProgress.ShowDetails;
+end;
+
+procedure EnqueueBackgroundTransfer(AOwner: TForm; Paths: TStrings;
+  const Dest, ActionName: string; AMove: Boolean; var Totals: TTransferTotals);
+begin
+  if Paths.Count = 0 then Exit;
+  if not Assigned(BackgroundProgress) then
+  begin
+    BackgroundProgress := TBackgroundProgress.CreateNew(AOwner);
+    try
+      BackgroundProgress.Initialize(AOwner);
+    except
+      FreeAndNil(BackgroundProgress);
+      raise;
+    end;
+  end;
+  BackgroundProgress.AddJob(Paths, Dest, ActionName, AMove, Totals);
+end;
+
+procedure ShutdownBackgroundTransfers;
+begin
+  FreeAndNil(BackgroundProgress);
 end;
 
 
