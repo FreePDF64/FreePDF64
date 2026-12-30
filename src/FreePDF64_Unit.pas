@@ -179,6 +179,11 @@ type
     function TryRead(out EmptyMedia: Boolean): Boolean;
   end;
 
+  IDriveReachabilityJob = interface
+    procedure Execute;
+    function TryRead(out Reachable: Boolean): Boolean;
+  end;
+
   IDriveSpaceJob = interface
     procedure Execute;
     function TryRead(out VolumeName: string; out FreeBytes, TotalBytes: Int64;
@@ -762,13 +767,25 @@ type
       FDrivePaintMask: DWORD;
       FDriveMulti: array[1..2] of Boolean;
       FSelectionCaptionPending: Boolean;
-      FDriveProbeTick: UInt64;
+      // Pro Laufwerk / UNC-Fenster hoechstens ein laufender Erreichbarkeitstest.
+      FDriveProbeJobs: array[0..29] of IDriveReachabilityJob;
+      FDriveProbeRoots: array[0..29] of string;
+      FDriveProbeTicks: array[0..29] of UInt64;
+      FDriveProbeStates: array[0..29] of Integer;
+      FDriveRequest: array[1..2] of Integer; // 0 = keiner, sonst Buchstabe + 1
+      FDriveRequestNewTab: array[1..2] of Boolean;
+      FDriveTabRequest: array[1..2] of Integer; // 0 = keiner, sonst Tabindex + 1
+      FDriveTabRequestPath: array[1..2] of string;
+      FDriveTabRequestOld: array[1..2] of Integer;
+      FDriveRequestOrigin: array[1..2] of string;
+      FDriveRequestTick: array[1..2] of UInt64;
+      FDriveRecoveryTick: array[1..2] of UInt64;
       FDriveMenuActive: Boolean;
       FDriveSelectionBusy: Boolean;
       FPaneTabFocusSwitch: Boolean;
       FPrinterStatusName: string;
       FPrinterStatusKnown: Boolean;
-      FDriveTimer: TTimer;
+      FDriveTimer, FDriveRequestTimer: TTimer;
       FDriveLabelJobs: array[0..25] of IDriveLabelJob;
       FDriveLabels: array[0..25] of string;
       FDriveLabelTicks: array[0..25] of UInt64;
@@ -1111,12 +1128,21 @@ type
       procedure MoveFolderTabToOtherSide(Side, Index: Integer);
       procedure FolderTabCommand(Side, Command: Integer);
       function SwitchFolderTab(Side, Index: Integer;
-        StrictHistory: Boolean = False): Boolean;
+        StrictHistory: Boolean = False; ForceSystemFallback: Boolean = False): Boolean;
+      procedure RequestFolderTabNavigation(Side, Index: Integer);
       procedure LayoutDriveBar(Side: Integer);
       procedure DriveBarResize(Sender: TObject);
       procedure RebuildDriveBars(AMask: DWORD);
       procedure DriveBarClick(Sender: TObject);
       procedure SelectDrive(Side, Index: Integer);
+      procedure RequestDriveNavigation(Side, Index: Integer; NewTab: Boolean);
+      procedure ExecuteDriveNavigation(Side, Index: Integer; NewTab: Boolean);
+      function PaneDrivePath(Side: Integer): string;
+      function PollDriveProbe(Index: Integer; const Root: string;
+        Interval: UInt64; Force: Boolean = False): Integer;
+      function DriveRootUnavailable(const Path: string): Boolean;
+      procedure ReturnPaneToSystemDrive(Side: Integer);
+      procedure CheckPaneDrive(Side: Integer);
       procedure ShowDriveChoice(Side: Integer);
       procedure RefreshDriveLabels(Mask: DWORD; Refresh: Boolean);
       function DriveChoiceCaption(Index: Integer): string;
@@ -1124,6 +1150,8 @@ type
       procedure NormalizeDriveSelection;
       function DriveBarMask: DWORD;
       procedure DriveBarTick(Sender: TObject);
+      procedure DriveNavigationTick(Sender: TObject);
+      function DriveNavigationIdle: Boolean;
       procedure UpdateDriveBarView(Side: Integer; NavigationOnly: Boolean);
       function DriveSpaceCaption(Side: Integer; const Root: string): string;
       procedure ApplyShellListFilter(Sender: TObject; ShellItem: TLMDCustomShellItem; var Accept: Boolean);
@@ -1367,11 +1395,8 @@ uses
 {$R *.DFM}
 {$R FreePDF64.res}
 
-var
-  GDriveProbeBusy: array[0..25] of Integer;
-  GDriveProbeState: array[0..25] of Integer;
-
 const
+  DriveProbeTimeout = 5000;
   NetworkShellPath = '::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}';
 
 function IsNetworkShellPath(const Path: string): Boolean;
@@ -1548,6 +1573,38 @@ begin
      [DRIVE_FIXED, DRIVE_REMOVABLE]);
 end;
 
+// Nur echte Laufwerkswurzeln bzw. vollstaendige UNC-Freigaben pruefen.
+function ReachabilityRoot(const Path: string): string;
+var D: string; P: Integer;
+begin
+  Result := '';
+  D := ExtractFileDrive(Path);
+  if (Length(D) = 2) and (UpCase(D[1]) in ['A'..'Z']) and (D[2] = ':') then
+    Exit(UpperCase(D) + '\');
+  if Copy(D, 1, 2) <> '\\' then Exit;
+  D := ExcludeTrailingPathDelimiter(D);
+  P := Pos('\', Copy(D, 3, MaxInt));
+  if (P > 1) and (P + 2 < Length(D)) then
+    Result := IncludeTrailingPathDelimiter(D);
+end;
+
+function DriveLetterIndex(const Root: string): Integer;
+begin
+  Result := -1;
+  if (Length(Root) = 3) and (Root[2] = ':') and
+     (UpCase(Root[1]) in ['A'..'Z']) then
+    Result := Ord(UpCase(Root[1])) - Ord('A');
+end;
+
+function DriveLetterMissing(Index: Integer): Boolean;
+var Mask: DWORD;
+begin
+  Result := False;
+  if not (Index in [0..25]) then Exit;
+  Mask := GetLogicalDrives;
+  Result := (Mask <> 0) and ((Mask and (DWORD(1) shl Index)) = 0);
+end;
+
 function SafeSavedFolder(Ini: TIniFile; Side: Integer; const Path,
   Fallback: string): string; forward;
 
@@ -1695,6 +1752,17 @@ type
     cchTextMax: Integer;
     iImage: Integer;
     lParam: LPARAM;
+  end;
+
+  TDriveReachabilityJob = class(TInterfacedObject, IDriveReachabilityJob)
+  private
+    FRoot: string;
+    FReachable: Boolean;
+    FDone: Integer;
+  public
+    constructor Create(const Root: string);
+    procedure Execute;
+    function TryRead(out Reachable: Boolean): Boolean;
   end;
 
   TDriveSpaceJob = class(TInterfacedObject, IDriveSpaceJob)
@@ -3543,6 +3611,11 @@ end;
 procedure TFreePDF64_Form.NavigateRootL;
 begin
   FavClose;
+  if DriveRootUnavailable(PaneDrivePath(1)) then
+  begin
+    ReturnPaneToSystemDrive(1);
+    Exit;
+  end;
 
   LMDShellList1.Perform(WM_SETREDRAW, 0, 0);
   try
@@ -3562,6 +3635,11 @@ end;
 procedure TFreePDF64_Form.NavigateRootR;
 begin
   FavClose;
+  if DriveRootUnavailable(PaneDrivePath(2)) then
+  begin
+    ReturnPaneToSystemDrive(2);
+    Exit;
+  end;
   LMDShellList2.Perform(WM_SETREDRAW, 0, 0);
   try
     LMDShellFolder2.ChDir(IncludeTrailingBackslash
@@ -3744,6 +3822,7 @@ begin
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
+  FreeAndNil(FDriveRequestTimer);
   FreeAndNil(FFolderTabLayoutTimer);
   FreeAndNil(FOneDriveTimer);
   FreeAndNil(FOneDriveRoots);
@@ -3761,6 +3840,8 @@ begin
     FDriveLabelJobs[I] := nil;
   for I := Low(FDriveSpaceJobs) to High(FDriveSpaceJobs) do
     FDriveSpaceJobs[I] := nil;
+  for I := Low(FDriveProbeJobs) to High(FDriveProbeJobs) do
+    FDriveProbeJobs[I] := nil; // Kein WaitFor: ein SMB-Aufruf darf noch laufen.
   FreeAndNil(FFolderTabIconCache);
   FSystemSmallImageList := 0; // Die Windows-Shell-Bildliste ist systemverwaltet.
   for I := 1 to 2 do
@@ -6243,6 +6324,7 @@ end;
 procedure TFreePDF64_Form.RefreshBtClick(Sender: TObject);
   procedure RefreshPane(Side: Integer; L: TLMDShellList);
   begin
+    if DriveRootUnavailable(PaneDrivePath(Side)) then Exit;
     if Assigned(FZipViews[Side]) then
     begin
       if Sender <> RefreshBt then Exit;
@@ -6271,6 +6353,8 @@ procedure TFreePDF64_Form.RefreshBtClick(Sender: TObject);
   end;
 begin
   if not FormLoaded or TransferUIActive or FFolderTabBusy or FZipPilotActive then Exit;
+  if DriveRootUnavailable(PaneDrivePath(1)) then ReturnPaneToSystemDrive(1);
+  if DriveRootUnavailable(PaneDrivePath(2)) then ReturnPaneToSystemDrive(2);
   FavClose;
   if Sender = RefreshBt then QuickClose(False);
   Inc(FRefreshDepth);
@@ -6280,8 +6364,8 @@ begin
   finally
     Dec(FRefreshDepth);
   end;
-  SB_Left;
-  SB_Right;
+  if not DriveRootUnavailable(PaneDrivePath(1)) then SB_Left;
+  if not DriveRootUnavailable(PaneDrivePath(2)) then SB_Right;
 end;
 
 procedure TFreePDF64_Form.Systemsteuerungaufrufen1Click(Sender: TObject);
@@ -8597,8 +8681,17 @@ begin
 end;
 
 function StableStartupFolder: string;
+var WinDir: array[0..MAX_PATH] of Char;
+    N: UINT;
 begin
   Result := IncludeTrailingBackslash(GetEnvironmentVariable('SystemDrive'));
+  if (Length(Result) <> 3) or
+     (GetDriveType(PChar(Result)) <> DRIVE_FIXED) then
+  begin
+    N := GetWindowsDirectory(PChar(@WinDir[0]), Length(WinDir));
+    if (N > 0) and (N < UINT(Length(WinDir))) then
+      Result := IncludeTrailingBackslash(ExtractFileDrive(string(PChar(@WinDir[0]))));
+  end;
   if (Length(Result) <> 3) or
      (GetDriveType(PChar(Result)) <> DRIVE_FIXED) then
     Result := IncludeTrailingBackslash(ExtractFileDrive(ParamStr(0)));
@@ -15914,7 +16007,7 @@ begin
       if (PartialIndex < 0) or (PartialIndex = FFolderTabIndex[Side]) then Continue;
       FFolderTabDragIndex[Side] := -1;
       Handled := True;
-      SwitchFolderTab(Side, PartialIndex);
+      RequestFolderTabNavigation(Side, PartialIndex);
       Exit;
     end;
   end;
@@ -16835,6 +16928,11 @@ begin
     Side := 2;
   end;
   if not Assigned(Folder.ActiveFolder) then Exit;
+  if DriveRootUnavailable(PaneDrivePath(Side)) then
+  begin
+    ReturnPaneToSystemDrive(Side);
+    Exit;
+  end;
   ParentScan := nil;
   ParentScanAdopted := False;
   ParentScanHidden := False;
@@ -21207,34 +21305,258 @@ begin
     Result := Result + '  (nicht erreichbar)';
 end;
 
-// Keine Formularreferenz im Worker: auch beim Beenden darf eine SMB-Abfrage laufen.
-procedure StartDriveProbe(Index: Integer);
-var
-  Worker: TThread;
+// Keine Formularreferenz im Worker: selbst ein haengender SMB-Aufruf
+// darf weder den Hauptthread noch das Beenden des Programms blockieren.
+constructor TDriveReachabilityJob.Create(const Root: string);
 begin
-  if InterlockedCompareExchange(GDriveProbeBusy[Index], 1, 0) <> 0 then Exit;
+  inherited Create;
+  FRoot := Root;
+end;
+
+procedure TDriveReachabilityJob.Execute;
+var OldMode, Attr, ErrorCode: DWORD;
+    FreeBytes, TotalBytes, TotalFree: Int64;
+begin
   try
-    Worker := TThread.CreateAnonymousThread(
-      procedure
-      var
-        Root: string;
-        Attr: DWORD;
-      begin
-        try
-          Root := Char(Ord('A') + Index) + ':\';
-          Attr := GetFileAttributes(PChar(Root));
-          if Attr = INVALID_FILE_ATTRIBUTES then
-            InterlockedExchange(GDriveProbeState[Index], 2)
-          else
-            InterlockedExchange(GDriveProbeState[Index], 1);
-        finally
-          InterlockedExchange(GDriveProbeBusy[Index], 0);
+    try
+      OldMode := 0;
+      if not FPSetThreadErrorMode(SEM_FAILCRITICALERRORS, @OldMode) then Exit;
+      try
+        if (Copy(FRoot, 1, 2) = '\\') or
+           (GetDriveType(PChar(FRoot)) = DRIVE_REMOTE) then
+          // Auch bei einer noch zugeordneten SMB-Freigabe eine echte
+          // Datentraegerabfrage statt nur gecachter Dateiattribute verwenden.
+          FReachable := GetDiskFreeSpaceEx(PChar(FRoot), FreeBytes, TotalBytes, @TotalFree)
+        else
+        begin
+          Attr := GetFileAttributes(PChar(FRoot));
+          FReachable := Attr <> INVALID_FILE_ATTRIBUTES;
         end;
-      end);
-    Worker.Start;
-  except
-    InterlockedExchange(GDriveProbeBusy[Index], 0);
+        if not FReachable then
+        begin
+          ErrorCode := GetLastError;
+          // Fehlende Berechtigung ist nicht dasselbe wie ein entferntes Medium.
+          FReachable := ErrorCode = ERROR_ACCESS_DENIED;
+        end;
+      finally
+        FPSetThreadErrorMode(OldMode, nil);
+      end;
+    except
+      FReachable := False;
+    end;
+  finally
+    InterlockedExchange(FDone, 1);
   end;
+end;
+
+function TDriveReachabilityJob.TryRead(out Reachable: Boolean): Boolean;
+begin
+  Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
+  if Result then Reachable := FReachable;
+end;
+
+function NewDriveReachabilityJob(const Root: string): IDriveReachabilityJob;
+var Job: IDriveReachabilityJob; Worker: TThread;
+begin
+  Job := TDriveReachabilityJob.Create(Root);
+  Worker := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      Job.Execute;
+    end);
+  Worker.Start;
+  Result := Job;
+end;
+
+// 0 = noch offen, 1 = erreichbar, 2 = nicht erreichbar / Zeitlimit.
+// Ein ueberfaelliger Worker bleibt bis zum Ende in seinem Slot: keine
+// immer neuen Threads auf demselben ausgefallenen Netzlaufwerk.
+function TFreePDF64_Form.PollDriveProbe(Index: Integer; const Root: string;
+  Interval: UInt64; Force: Boolean): Integer;
+var NowTick: UInt64; Reachable: Boolean;
+begin
+  Result := 0;
+  NowTick := GetTickCount64;
+  if Assigned(FDriveProbeJobs[Index]) then
+  begin
+    if FDriveProbeJobs[Index].TryRead(Reachable) then
+    begin
+      FDriveProbeJobs[Index] := nil;
+      if Reachable then FDriveProbeStates[Index] := 1
+      else FDriveProbeStates[Index] := 2;
+      FDriveProbeTicks[Index] := NowTick;
+    end
+    else
+    begin
+      if SameText(FDriveProbeRoots[Index], Root) and
+         (NowTick - FDriveProbeTicks[Index] >= DriveProbeTimeout) then
+        Result := 2;
+      Exit;
+    end;
+  end;
+  if Force or not SameText(FDriveProbeRoots[Index], Root) or
+     (FDriveProbeTicks[Index] = 0) or
+     (NowTick - FDriveProbeTicks[Index] >= Interval) then
+  begin
+    if not SameText(FDriveProbeRoots[Index], Root) then FDriveProbeStates[Index] := 0;
+    FDriveProbeRoots[Index] := Root;
+    FDriveProbeTicks[Index] := NowTick;
+    try
+      FDriveProbeJobs[Index] := NewDriveReachabilityJob(Root);
+      Exit(0);
+    except
+      FDriveProbeStates[Index] := 2;
+    end;
+  end;
+  Result := FDriveProbeStates[Index];
+end;
+
+function TFreePDF64_Form.PaneDrivePath(Side: Integer): string;
+var Folder: TLMDShellFolder; I: Integer;
+begin
+  Result := '';
+  if Assigned(FZipViews[Side]) then Exit(FZipViews[Side].RootArchivePath);
+  if Side = 1 then Folder := LMDShellFolder1 else Folder := LMDShellFolder2;
+  if Assigned(Folder.ActiveFolder) then Result := Folder.ActiveFolder.PathName;
+  // Wenn LMD nach dem Abziehen den aktiven Pfad bereits geloescht hat,
+  // die letzte bekannte Registerkarte fuer die Ausfallerkennung verwenden.
+  if (Result = '') and not FNetworkView[Side] and Assigned(FFolderTabPaths[Side]) then
+  begin
+    I := FFolderTabIndex[Side];
+    if (I >= 0) and (I < FFolderTabPaths[Side].Count) then
+      Result := FFolderTabPaths[Side][I];
+  end;
+end;
+
+// Nur Windows-Maske und bereits vorliegende Worker-Ergebnisse lesen.
+// Kein DirectoryExists/GetFileAttributes auf dem UI-Thread.
+function TFreePDF64_Form.DriveRootUnavailable(const Path: string): Boolean;
+var Root: string; I, First, Last, Latest: Integer; NowTick: UInt64;
+begin
+  Result := False;
+  Root := ReachabilityRoot(Path);
+  if Root = '' then Exit;
+  I := DriveLetterIndex(Root);
+  if I >= 0 then
+  begin
+    if DriveLetterMissing(I) or FDriveMediaEmpty[I] then Exit(True);
+    if not (GetDriveType(PChar(Root)) in [DRIVE_REMOTE, DRIVE_REMOVABLE,
+      DRIVE_CDROM, DRIVE_NO_ROOT_DIR, DRIVE_UNKNOWN]) then Exit;
+    First := I; Last := I;
+  end
+  else
+  begin
+    First := 26; Last := 29;
+  end;
+  Latest := -1;
+  for I := First to Last do
+    if SameText(FDriveProbeRoots[I], Root) then
+    begin
+      if Latest < 0 then Latest := I
+      else if FDriveProbeTicks[I] > FDriveProbeTicks[Latest] then Latest := I;
+    end;
+  if Latest < 0 then Exit;
+  NowTick := GetTickCount64;
+  Result := (not Assigned(FDriveProbeJobs[Latest]) and (FDriveProbeStates[Latest] = 2)) or
+    (Assigned(FDriveProbeJobs[Latest]) and
+     (NowTick - FDriveProbeTicks[Latest] >= DriveProbeTimeout));
+end;
+
+procedure TFreePDF64_Form.ReturnPaneToSystemDrive(Side: Integer);
+var F: TLMDShellFolder; L: TLMDShellList; Root: string;
+    HadFocus, OldTabBusy: Boolean;
+begin
+  if not FormLoaded or not (Side in [1, 2]) or FFolderTabBusy or
+     TransferUIActive or SearchShellGuardActive or (FRefreshDepth <> 0) or
+     FFolderChangeActive1 or FFolderChangeActive2 then Exit;
+  FDriveRequest[Side] := 0;
+  FDriveTabRequest[Side] := 0;
+  Root := StableStartupFolder;
+  if (Root = '') or SameText(ExcludeTrailingPathDelimiter(PaneDrivePath(Side)),
+     ExcludeTrailingPathDelimiter(Root)) then
+  begin
+    QueueNavigationVisuals(Side);
+    Exit;
+  end;
+  if Side = 1 then begin F := LMDShellFolder1; L := LMDShellList1; end
+  else begin F := LMDShellFolder2; L := LMDShellList2; end;
+  HadFocus := L.Focused;
+  if Assigned(FZipViews[Side]) then
+    HadFocus := HadFocus or FZipViews[Side].ListView.Focused;
+  FDriveRecoveryTick[Side] := GetTickCount64;
+  FStatusJobs[Side] := nil; // Worker besitzt eigene Interface-Referenz.
+  Inc(FStatusRevision[Side]);
+  CancelBackspace;
+  HideFavoritePopup(Side);
+  HideHistoryPopup(Side);
+  if FQuickList = L then QuickClose(False);
+  OldTabBusy := FFolderTabBusy;
+  FFolderTabBusy := True;
+  Inc(FNavigationVisualHold);
+  try
+    // Kein Refresh/ParentNavigate und keine Zustandsaufnahme der
+    // ausgefallenen Quelle. Direkt auf den lokalen Systempfad wechseln.
+    ZipClosePane(Side, False);
+    FNetworkView[Side] := False;
+    FNetworkOpening[Side] := False;
+    try
+      F.ChDir(Root);
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 drive fallback ChDir: ' + E.Message));
+    end;
+    try
+      if not Assigned(F.ActiveFolder) or
+         not SameText(ExcludeTrailingPathDelimiter(F.ActiveFolder.PathName),
+           ExcludeTrailingPathDelimiter(Root)) then
+        F.RootFolder := Root;
+      // Falls der Baum noch eine nicht erreichbare Startwurzel besitzt,
+      // auch diese aktualisieren, statt sie erneut auswerten zu lassen.
+      if DriveRootUnavailable(F.RootFolder) then F.RootFolder := Root;
+    except
+      on E: Exception do OutputDebugString(PChar('FreePDF64 drive fallback: ' + E.Message));
+    end;
+  finally
+    FFolderTabBusy := OldTabBusy;
+    Dec(FNavigationVisualHold);
+    SyncFolderTab(Side); // gesperrte Tabs bleiben erhalten (neuer Systemtab).
+    QueueNavigationVisuals(Side);
+    UpdateZipNormalCommands;
+    if HadFocus and L.CanFocus then L.SetFocus;
+  end;
+end;
+
+procedure TFreePDF64_Form.CheckPaneDrive(Side: Integer);
+var Root, Path: string; I, State: Integer; Kind: UINT;
+begin
+  if not Assigned(FFolderTabs[Side]) or (FDriveRequest[Side] <> 0) or
+     (FDriveTabRequest[Side] <> 0) then Exit;
+  Path := PaneDrivePath(Side);
+  Root := ReachabilityRoot(Path);
+  if Root = '' then Exit;
+  I := DriveLetterIndex(Root);
+  if I >= 0 then
+  begin
+    if DriveLetterMissing(I) or FDriveMediaEmpty[I] then State := 2
+    else
+    begin
+      Kind := GetDriveType(PChar(Root));
+      // Normale lokale Navigation nicht mit neuen Datentraegerchecks belasten.
+      if not (Kind in [DRIVE_REMOTE, DRIVE_REMOVABLE, DRIVE_CDROM,
+        DRIVE_UNKNOWN, DRIVE_NO_ROOT_DIR]) then Exit;
+      State := PollDriveProbe(I, Root, 2000);
+    end;
+  end
+  else
+  begin
+    I := 25 + Side;
+    if SameText(FDriveProbeRoots[27 + Side], Root) or
+       (Assigned(FDriveProbeJobs[I]) and not SameText(FDriveProbeRoots[I], Root)) then
+      I := 27 + Side;
+    State := PollDriveProbe(I, Root, 2000);
+  end;
+  if (State = 2) and ((FDriveRecoveryTick[Side] = 0) or
+     (GetTickCount64 - FDriveRecoveryTick[Side] >= DriveProbeTimeout)) then
+    ReturnPaneToSystemDrive(Side);
 end;
 
 // Gespeicherte Netzlaufwerke auch ohne aktuelle Laufwerkszuordnung anzeigen.
@@ -22573,12 +22895,14 @@ begin
 end;
 
 function TFreePDF64_Form.SwitchFolderTab(Side, Index: Integer;
-  StrictHistory: Boolean): Boolean;
+  StrictHistory, ForceSystemFallback: Boolean): Boolean;
 var F: TLMDShellFolder; L: TLMDShellList; Old: Integer; Path, OldPath, Candidate, ParentPath: string; Fallback: Boolean; ZipTarget, PaintLocked: Boolean; M: TMessage;
 begin
   Result := False;
   if FFolderTabBusy or TransferUIActive then Exit;
   if not Assigned(FFolderTabs[Side]) then Exit;
+  FDriveRequest[Side] := 0;
+  FDriveTabRequest[Side] := 0;
   Old := FFolderTabIndex[Side];
   if (Index < 0) or (Index >= FFolderTabPaths[Side].Count) then Exit;
   if Side = 1 then begin F := LMDShellFolder1; L := LMDShellList1; end
@@ -22590,8 +22914,16 @@ begin
   if IsSupportedArchive(ExcludeTrailingPathDelimiter(OldPath)) then
     OldPath := ExcludeTrailingPathDelimiter(OldPath);
   Fallback := False;
+  // Bekannter Laufwerksausfall: kein DirectoryExists und kein Durchlaufen
+  // der Elternpfade eines nicht erreichbaren Netzlaufwerks.
+  if (Index <> Old) and (ForceSystemFallback or DriveRootUnavailable(Path)) then
+  begin
+    if StrictHistory or FolderTabLocked(Side, Index) then Exit;
+    Path := StableStartupFolder;
+    Fallback := True;
+  end;
   // Nicht erreichbare Ziele nur beim Wechsel pruefen.
-  if (Index <> Old) and not IsNetworkShellPath(Path) and
+  if (Index <> Old) and not Fallback and not IsNetworkShellPath(Path) and
      not DirectoryExists(Path) and
      not (IsSupportedArchive(Path) and FileExists(Path)) then
   begin
@@ -22612,10 +22944,14 @@ begin
     end;
     if not DirectoryExists(Candidate) then
     begin
-      Candidate := OldPath;
-      if not DirectoryExists(Candidate) then
-        Candidate := ExtractFileDir(Candidate);
-      if not DirectoryExists(Candidate) then Candidate := 'C:\';
+      if DriveRootUnavailable(OldPath) then Candidate := StableStartupFolder
+      else
+      begin
+        Candidate := OldPath;
+        if not DirectoryExists(Candidate) then
+          Candidate := ExtractFileDir(Candidate);
+        if not DirectoryExists(Candidate) then Candidate := StableStartupFolder;
+      end;
     end;
     if not DirectoryExists(Candidate) then Exit;
     Path := Candidate;
@@ -22638,7 +22974,7 @@ begin
           if StrictHistory then Exit;
           raise Exception.Create('Das Verzeichnis ist nicht erreichbar: ' + Path);
         end;
-        CaptureFolderTabState(Side, Old);
+        if not DriveRootUnavailable(OldPath) then CaptureFolderTabState(Side, Old);
         FavClose;
         QuickClose(False);
         ZipClosePane(Side, False);
@@ -22681,20 +23017,26 @@ begin
         begin
           ZipClosePane(Side, False);
           try
-            if IsNetworkShellPath(OldPath) then OpenNetworkInPane(Side)
-            else F.ChDir(OldPath);
-            if IsSupportedArchive(OldPath) and FileExists(OldPath) then
+            if DriveRootUnavailable(OldPath) then
+              F.ChDir(StableStartupFolder)
+            else
             begin
-              M := Default(TMessage); M.WParam := Side; WMZipPilot(M);
+              if IsNetworkShellPath(OldPath) then OpenNetworkInPane(Side)
+              else F.ChDir(OldPath);
+              if IsSupportedArchive(OldPath) and FileExists(OldPath) then
+              begin
+                M := Default(TMessage); M.WParam := Side; WMZipPilot(M);
+              end;
+              RestoreFolderTabState(Side, Old);
             end;
-            RestoreFolderTabState(Side, Old);
           except
             // Der bisherige Tab bleibt ausgewählt; Sync gleicht den Pfad ab.
           end;
         end;
         FFolderTabIndex[Side] := Old;
         // Bei verschwundenen Zielen keine modale Meldung anzeigen.
-        if not StrictHistory and not Fallback and (IsNetworkShellPath(Path) or DirectoryExists(Path) or
+        if not StrictHistory and not Fallback and not DriveRootUnavailable(Path) and
+           (IsNetworkShellPath(Path) or DirectoryExists(Path) or
            (ZipTarget and FileExists(Path))) then
           MessageDlgCenter(E.Message, mtWarning, [mbOK]);
       end;
@@ -22737,20 +23079,34 @@ end;
 
 function TFreePDF64_Form.FolderTabImageIndex(const Path: string): Integer;
 var
-  LookupPath, CacheKey: string;
+  LookupPath, CacheKey, Root: string;
   Info: TSHFileInfo;
   ImageListHandle: DWORD_PTR;
+  IconFlags, IconAttributes: UINT;
+  RemoteIcon: Boolean;
 begin
   Result := -1;
   if Path = '' then Exit;
 
-  // ZIP-Registerkarten zeigen das dem Archiv zugeordnete Shell-Symbol.
-  // Normale Registerkarten erhalten das Symbol des Laufwerksstamms.
+  Root := ReachabilityRoot(Path);
+  RemoteIcon := (Root <> '') and ((DriveLetterIndex(Root) < 0) or
+    DriveLetterMissing(DriveLetterIndex(Root)) or
+    (GetDriveType(PChar(Root)) <> DRIVE_FIXED));
+  IconFlags := SHGFI_SYSICONINDEX or SHGFI_SMALLICON;
+  IconAttributes := 0;
+  if RemoteIcon then
+  begin
+    IconFlags := IconFlags or SHGFI_USEFILEATTRIBUTES;
+    IconAttributes := FILE_ATTRIBUTE_DIRECTORY;
+  end;
+  // Bei Netz-/Wechsellaufwerken keine Datei- oder Shell-Abfrage
+  // beim Zeichnen einer Registerkarte ausloesen.
   if IsSupportedArchive(ExcludeTrailingPathDelimiter(Path)) and
-     FileExists(Path) then
+     (RemoteIcon or FileExists(Path)) then
   begin
     LookupPath := Path;
     CacheKey := 'ZIP|' + AnsiLowerCase(Path);
+    if RemoteIcon then IconAttributes := FILE_ATTRIBUTE_NORMAL;
   end
   else
   begin
@@ -22768,8 +23124,8 @@ begin
   Result := -1;
 
   FillChar(Info, SizeOf(Info), 0);
-  ImageListHandle := SHGetFileInfo(PChar(LookupPath), 0, Info, SizeOf(Info),
-    SHGFI_SYSICONINDEX or SHGFI_SMALLICON);
+  ImageListHandle := SHGetFileInfo(PChar(LookupPath), IconAttributes, Info, SizeOf(Info),
+    IconFlags);
   if ImageListHandle <> 0 then
   begin
     if FSystemSmallImageList = 0 then
@@ -22930,12 +23286,59 @@ begin
       DT_LEFT or DT_VCENTER or DT_SINGLELINE or DT_END_ELLIPSIS or DT_NOPREFIX);
 end;
 
+// Normale Tab-Auswahl (Maus, Liste und Vor/Zurueck) darf keinen
+// synchronen Verzeichnischeck auf einem eventuell ausgefallenen Share starten.
+procedure TFreePDF64_Form.RequestFolderTabNavigation(Side, Index: Integer);
+var Path, Root: string; I, State: Integer; Kind: UINT;
+begin
+  if not (Side in [1, 2]) or FFolderTabBusy or TransferUIActive or
+     not Assigned(FFolderTabs[Side]) then Exit;
+  FDriveRequest[Side] := 0;
+  FDriveTabRequest[Side] := 0;
+  if (Index < 0) or (Index >= FFolderTabPaths[Side].Count) then Exit;
+  if Index = FFolderTabIndex[Side] then Exit;
+  Path := FFolderTabPaths[Side][Index];
+  Root := ReachabilityRoot(Path);
+  I := DriveLetterIndex(Root);
+  if Root = '' then
+    SwitchFolderTab(Side, Index)
+  else if DriveLetterMissing(I) then
+    SwitchFolderTab(Side, Index, False, True)
+  else
+  begin
+    if I >= 0 then Kind := GetDriveType(PChar(Root)) else Kind := DRIVE_REMOTE;
+    if Kind in [DRIVE_FIXED, DRIVE_RAMDISK] then
+      SwitchFolderTab(Side, Index)
+    else
+    begin
+      if I < 0 then I := 27 + Side;
+      FDriveTabRequest[Side] := Index + 1;
+      FDriveTabRequestPath[Side] := Path;
+      FDriveTabRequestOld[Side] := FFolderTabIndex[Side];
+      FDriveRequestOrigin[Side] := PaneDrivePath(Side);
+      FDriveRequestTick[Side] := GetTickCount64;
+      State := PollDriveProbe(I, Root, 10000, True);
+      if Assigned(FDriveRequestTimer) then FDriveRequestTimer.Enabled := True;
+      if State = 2 then
+      begin
+        FDriveTabRequest[Side] := 0;
+        SwitchFolderTab(Side, Index, False, True);
+      end;
+    end;
+  end;
+  // Ein noch nicht erfolgreich geoeffneter Tab soll nicht aktiv aussehen.
+  FFolderTabBusy := True;
+  try FFolderTabs[Side].TabIndex := FFolderTabIndex[Side];
+  finally FFolderTabBusy := False; end;
+end;
+
 procedure TFreePDF64_Form.FolderTabChange(Sender: TObject);
 var T: TTabControl;
 begin
   if FFolderTabBusy then Exit;
   T := TTabControl(Sender);
-  if not SwitchFolderTab(T.Tag, T.TabIndex) then
+  RequestFolderTabNavigation(T.Tag, T.TabIndex);
+  if T.TabIndex <> FFolderTabIndex[T.Tag] then
   begin
     FFolderTabBusy := True;
     try T.TabIndex := FFolderTabIndex[T.Tag];
@@ -23174,7 +23577,7 @@ begin
   if not Assigned(M.Parent) then Exit;
   Side := M.Parent.Tag;
   if Side in [1, 2] then
-    SwitchFolderTab(Side, M.Tag);
+    RequestFolderTabNavigation(Side, M.Tag);
 end;
 
 procedure TFreePDF64_Form.FolderTabMenuClick(Sender: TObject);
@@ -23405,8 +23808,8 @@ begin
         T.TabIndex := Target;
       finally FFolderTabBusy := False; end;
     end;
-    3: SwitchFolderTab(Side, (I + 1) mod N);
-    4: SwitchFolderTab(Side, (I + N - 1) mod N);
+    3: RequestFolderTabNavigation(Side, (I + 1) mod N);
+    4: RequestFolderTabNavigation(Side, (I + N - 1) mod N);
   end;
 end;
 
@@ -23443,6 +23846,10 @@ begin
   FDriveTimer := TTimer.Create(Self);
   FDriveTimer.Interval := 1000;
   FDriveTimer.OnTimer := DriveBarTick;
+  FDriveRequestTimer := TTimer.Create(Self);
+  FDriveRequestTimer.Enabled := False;
+  FDriveRequestTimer.Interval := 100;
+  FDriveRequestTimer.OnTimer := DriveNavigationTick;
   DriveBarTick(nil);
 end;
 
@@ -23855,18 +24262,56 @@ end;
 procedure TFreePDF64_Form.WMDriveNavigate(var Msg: TMessage);
 begin
   if FormLoaded and not TransferUIActive then
-    SelectDrive(Integer(Msg.WParam), Integer(Msg.LParam));
+    RequestDriveNavigation(Integer(Msg.WParam), Integer(Msg.LParam), False);
 end;
 
 procedure TFreePDF64_Form.DriveBarClick(Sender: TObject);
-var
-  Side, Index, N: Integer;
-  Root: string;
-  T: TTabControl;
+var Side, Index: Integer;
 begin
   Side := TSpeedButton(Sender).Tag div 100;
   Index := TSpeedButton(Sender).Tag mod 100;
-  if (Index in [0..25]) and (GetKeyState(VK_CONTROL) < 0) then
+  RequestDriveNavigation(Side, Index, GetKeyState(VK_CONTROL) < 0);
+end;
+
+procedure TFreePDF64_Form.RequestDriveNavigation(Side, Index: Integer; NewTab: Boolean);
+var Root: string; Kind: UINT; State: Integer;
+begin
+  if not (Side in [1, 2]) or not FormLoaded or FFolderTabBusy or TransferUIActive then Exit;
+  FDriveRequest[Side] := 0; // Eine neuere Aktion ersetzt den alten Auftrag.
+  FDriveTabRequest[Side] := 0;
+  if not (Index in [0..25]) then
+  begin
+    ExecuteDriveNavigation(Side, Index, NewTab);
+    Exit;
+  end;
+  Root := Char(Ord('A') + Index) + ':\';
+  if DriveLetterMissing(Index) then
+  begin
+    ReturnPaneToSystemDrive(Side);
+    Exit;
+  end;
+  Kind := GetDriveType(PChar(Root));
+  if Kind in [DRIVE_FIXED, DRIVE_RAMDISK] then
+  begin
+    ExecuteDriveNavigation(Side, Index, NewTab);
+    Exit;
+  end;
+  FDriveRequest[Side] := Index + 1;
+  FDriveRequestNewTab[Side] := NewTab;
+  FDriveRequestOrigin[Side] := PaneDrivePath(Side);
+  FDriveRequestTick[Side] := GetTickCount64;
+  State := PollDriveProbe(Index, Root, 10000, True);
+  if Assigned(FDriveRequestTimer) then FDriveRequestTimer.Enabled := True;
+  if State = 2 then ReturnPaneToSystemDrive(Side);
+end;
+
+procedure TFreePDF64_Form.ExecuteDriveNavigation(Side, Index: Integer; NewTab: Boolean);
+var
+  N: Integer;
+  Root: string;
+  T: TTabControl;
+begin
+  if (Index in [0..25]) and NewTab then
   begin
     if not (Side in [1, 2]) then Exit;
     try
@@ -23954,7 +24399,7 @@ begin
       Exit;
     end;
     if not (Index in [0..26]) then Exit;
-    ZipClosePane(Side, True);
+    ZipClosePane(Side, False);
   end;
   if Side = 1 then begin Folder := LMDShellFolder1; List := LMDShellList1; end
   else begin Folder := LMDShellFolder2; List := LMDShellList2; end;
@@ -23974,7 +24419,15 @@ begin
           FavClose;
           // Erst Fokus setzen, dann den vollständigen Zielpfad öffnen.
           if List.CanFocus then List.SetFocus;
-          Folder.ChDir(TargetPath);
+          try
+            Folder.ChDir(TargetPath);
+            if not Assigned(Folder.ActiveFolder) or not SameText(
+              ExcludeTrailingPathDelimiter(Folder.ActiveFolder.PathName),
+              ExcludeTrailingPathDelimiter(TargetPath)) then
+              ReturnPaneToSystemDrive(Side);
+          except
+            on E: Exception do ReturnPaneToSystemDrive(Side);
+          end;
           FStatusUpdateSides := FStatusUpdateSides or Side;
           if not FStatusUpdatePending then
             FStatusUpdatePending := PostMessage(Handle, WM_APP + 175, 0, 0);
@@ -24119,39 +24572,121 @@ begin
   end;
 end;
 
-procedure TFreePDF64_Form.DriveBarTick(Sender: TObject);
-var
-  Side, I: Integer;
-  Mask: DWORD;
+function TFreePDF64_Form.DriveNavigationIdle: Boolean;
 begin
-  if csDestroying in ComponentState then Exit;
+  Result := False;
+  if not FormLoaded or (csDestroying in ComponentState) then Exit;
+  if Assigned(Screen.ActiveForm) and (Screen.ActiveForm <> Self) then Exit;
+  if LMDShellList1.IsEditing or LMDShellList2.IsEditing then Exit;
   if (GetTickCount64 < FListInputUntil[1]) or (GetTickCount64 < FListInputUntil[2]) then Exit;
   if FDriveMenuActive or FZipPilotActive or FFolderTabBusy or FPaneTabFocusSwitch or
      (FNavigationVisualHold <> 0) or FFolderChangeActive1 or FFolderChangeActive2 or
      FFolderRedrawLocked[1] or FFolderRedrawLocked[2] or Assigned(FParentNavigationList) or
      TransferUIActive or SearchShellGuardActive or (FRefreshDepth <> 0) then Exit;
-  if FNavigationVisualSides <> 0 then
+  Result := FNavigationVisualSides = 0;
+  if not Result then PostNavigationVisuals;
+end;
+
+// Die 100-ms-Nachpruefung laeuft ausschliesslich waehrend eines expliziten
+// Laufwerks-/Tab-Auftrags. Kein staendiger schneller Timer im Leerlauf.
+procedure TFreePDF64_Form.DriveNavigationTick(Sender: TObject);
+var Side, I, State, Request: Integer; Root: string;
+begin
+  if (FDriveRequest[1] = 0) and (FDriveRequest[2] = 0) and
+     (FDriveTabRequest[1] = 0) and (FDriveTabRequest[2] = 0) then
   begin
-    PostNavigationVisuals;
+    FDriveRequestTimer.Enabled := False;
     Exit;
   end;
+  if not DriveNavigationIdle then Exit;
+  try
+    // Neue Laufwerksauswahl erst nach Abschluss (oder Timeout) des
+    // Hintergrundtests ausfuehren. Ein inzwischen gewechselter Pfad
+    // darf durch ein spaetes Ergebnis nicht zurueckgesetzt werden.
+    for Side := 1 to 2 do
+      if FDriveRequest[Side] <> 0 then
+      begin
+        Request := FDriveRequest[Side] - 1;
+        Root := Char(Ord('A') + Request) + ':\';
+        if not SameText(FDriveRequestOrigin[Side], PaneDrivePath(Side)) then
+          FDriveRequest[Side] := 0
+        else
+        begin
+          if DriveLetterMissing(Request) then State := 2
+          else State := PollDriveProbe(Request, Root, 60000);
+          if (State <> 0) or
+             (GetTickCount64 - FDriveRequestTick[Side] >= DriveProbeTimeout) then
+          begin
+            FDriveRequest[Side] := 0;
+            if State = 1 then
+            begin
+              FDriveMediaEmpty[Request] := False;
+              FDriveMediaValid[Request] := False; // evtl. altes Medienergebnis verwerfen.
+              ExecuteDriveNavigation(Side, Request, FDriveRequestNewTab[Side]);
+            end
+            else
+              ReturnPaneToSystemDrive(Side);
+          end;
+        end;
+      end;
+    for Side := 1 to 2 do
+      if FDriveTabRequest[Side] <> 0 then
+      begin
+        Request := FDriveTabRequest[Side] - 1;
+        if not Assigned(FFolderTabPaths[Side]) or
+           (Request >= FFolderTabPaths[Side].Count) or
+           (FDriveTabRequestOld[Side] <> FFolderTabIndex[Side]) or
+           not SameText(FDriveRequestOrigin[Side], PaneDrivePath(Side)) or
+           not SameText(FDriveTabRequestPath[Side], FFolderTabPaths[Side][Request]) then
+          FDriveTabRequest[Side] := 0
+        else
+        begin
+          Root := ReachabilityRoot(FDriveTabRequestPath[Side]);
+          I := DriveLetterIndex(Root);
+          if DriveLetterMissing(I) then State := 2
+          else
+          begin
+            if I < 0 then I := 27 + Side;
+            State := PollDriveProbe(I, Root, 60000);
+          end;
+          if (State <> 0) or
+             (GetTickCount64 - FDriveRequestTick[Side] >= DriveProbeTimeout) then
+          begin
+            FDriveTabRequest[Side] := 0;
+            if (State = 1) and (I in [0..25]) then
+            begin
+              FDriveMediaEmpty[I] := False;
+              FDriveMediaValid[I] := False;
+            end;
+            SwitchFolderTab(Side, Request, False, State <> 1);
+          end;
+        end;
+      end;
+  finally
+    FDriveRequestTimer.Enabled := (FDriveRequest[1] <> 0) or
+      (FDriveRequest[2] <> 0) or (FDriveTabRequest[1] <> 0) or
+      (FDriveTabRequest[2] <> 0);
+  end;
+end;
+
+procedure TFreePDF64_Form.DriveBarTick(Sender: TObject);
+var Side, I, State: Integer; Mask: DWORD;
+begin
+  if not DriveNavigationIdle then Exit;
   Mask := DriveBarMask;
+  // Aktive Dateifenster priorisieren; beide Seiten separat behandeln.
+  for Side := 1 to 2 do CheckPaneDrive(Side);
   RefreshDriveLabels(Mask, False);
   for I := 0 to 25 do
     if (Mask and (DWORD(1) shl I)) <> 0 then
     begin
       if (FDriveRemoteMask and (DWORD(1) shl I)) <> 0 then
       begin
-        if InterlockedCompareExchange(GDriveProbeState[I], 0, 0) = 2 then
+        State := PollDriveProbe(I, Char(Ord('A') + I) + ':\', 10000);
+        if (State = 2) or ((State = 0) and (FDriveProbeStates[I] = 2)) then
           FDriveOfflineMask := FDriveOfflineMask or (DWORD(1) shl I);
-        if (FDriveProbeTick = 0) or (GetTickCount64 - FDriveProbeTick >= 10000) then
-          StartDriveProbe(I);
-      end
-      else if (FDriveOfflineMask and (DWORD(1) shl I)) = 0 then
-        InterlockedExchange(GDriveProbeState[I], 0);
+      end;
     end;
-  if (FDriveProbeTick = 0) or (GetTickCount64 - FDriveProbeTick >= 10000) then
-    FDriveProbeTick := GetTickCount64;
   if not Assigned(FZipViews[1]) and not Assigned(FZipViews[2]) and
      ((Mask <> FDriveMask) or (FDrivePaintMask <> FDriveOfflineMask)) then
     if (GetAsyncKeyState(VK_LBUTTON) >= 0) and (GetAsyncKeyState(VK_RBUTTON) >= 0) then
@@ -24366,6 +24901,8 @@ begin
       B_Z := ReadString('Folder', 'Target', DefaultStartDir);
       if A_S = '' then A_S := DefaultStartDir;
       if B_Z = '' then B_Z := DefaultStartDir;
+      if DriveLetterMissing(DriveLetterIndex(ReachabilityRoot(A_S))) then A_S := DefaultStartDir;
+      if DriveLetterMissing(DriveLetterIndex(ReachabilityRoot(B_Z))) then B_Z := DefaultStartDir;
       if IsZipTempPath(A_S) then
         A_S := SafeSavedFolder(IniDat, 1, A_S, DefaultStartDir);
       if IsZipTempPath(B_Z) then
