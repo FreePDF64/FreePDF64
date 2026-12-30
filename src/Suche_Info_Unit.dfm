@@ -43,6 +43,7 @@ object Suche_Info: TSuche_Info
     ScrollBars = ssVertical
     TabOrder = 0
     WantTabs = True
+    WordWrap = True
     ExplicitWidth = 696
   end
   object Button1: TButton

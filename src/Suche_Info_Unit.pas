@@ -36,10 +36,10 @@ begin
   Position := poMainFormCenter;
   KeyPreview := True;
 
-  // Scrollbares Memo
-  RichEdit1.ScrollBars := ssBoth;
+  // Automatischer Zeilenumbruch an der aktuellen Fensterbreite
+  RichEdit1.ScrollBars := ssVertical;
   RichEdit1.ReadOnly   := True;
-  RichEdit1.WordWrap   := False;
+  RichEdit1.WordWrap   := True;
 
   BorderStyle := bsSizeable;   // Höhe darf verändert werden
 end;

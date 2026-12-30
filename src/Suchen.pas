@@ -1998,6 +1998,31 @@ end;
 procedure TSuche_Form.InfoClick(Sender: TObject);
 var
   SuchText: string;
+
+  procedure FormatiereAufzaehlungen;
+  var
+    MerkPos, SuchPos, TextLaenge: Integer;
+  begin
+    // Alle Aufzaehlungspunkte im Hilfetext einheitlich formatieren.
+    // Absatzabstaende in Punkten: Folgezeilen bleiben am Textanfang.
+    TextLaenge := Suche_Info.RichEdit1.GetTextLen;
+    SuchPos := 0;
+    while SuchPos < TextLaenge do
+    begin
+      MerkPos := Suche_Info.RichEdit1.FindText('•', SuchPos,
+        TextLaenge - SuchPos, []);
+      if MerkPos < 0 then
+        Break;
+      Suche_Info.RichEdit1.SelStart := MerkPos;
+      Suche_Info.RichEdit1.SelLength := 1;
+      Suche_Info.RichEdit1.Paragraph.LeftIndent := 12;
+      Suche_Info.RichEdit1.Paragraph.FirstIndent := -12;
+      Suche_Info.RichEdit1.Paragraph.TabCount := 1;
+      Suche_Info.RichEdit1.Paragraph.Tab[0] := 12;
+      SuchPos := MerkPos + 1;
+    end;
+  end;
+
 begin
   Suche_Info.Position := poDesigned;
   Suche_Info.Left     := Self.Left + (Self.Width - Suche_Info.Width) div 2;
@@ -2005,34 +2030,40 @@ begin
 
   SuchText :=
     'Suchen nach:' + #13 +
-    '- Ein Stern * für eine beliebige Anzahl Zeichen.' + #13 +
-    '- Beispiel: Test oder *Test* findet alle Dateien und Verzeichnisse, die Test im Namen enthalten.' + #13 +
-    '- Beispiel: Test. findet nur den exakten Namen Test.' + #13 + #13 +
-    '- Ein Fragezeichen ? steht für ein beliebiges Zeichen. Mehrere Fragezeichen ? stehen für: von - bis.' + #13 +
-    '- Beispiel: Test?.log findet u.a.: Test1.log, Test8.log, usw.' + #13 +
-    '- Beispiel: Test??.log findet u.a.: Test1.log, Test8.log, TestA3.log, Test45.log, usw.' + #13 + #13 +
-    '- Mehrere Suchmasken müssen direkt durch das Pipe-Zeichen | getrennt eingegeben werden.' + #13 +
-    '- Beispiel: Lights at the*|Lake* findet u.a.: Lights at the Night Circus.jpg sowie Lake Mist.txt, usw.' + #13 +
-    '- Beispiel: *.pdf|*.prn findet alle Dateien mit der Endung pdf und prn.' + #13 + #13 +
+    '•' + #9 + 'Ein Stern * für eine beliebige Anzahl Zeichen.' + #13 +
+    '•' + #9 + 'Beispiel: Test oder *Test* findet alle Dateien und Verzeichnisse, die Test im Namen enthalten.' + #13 +
+    '•' + #9 + 'Beispiel: Test. findet nur den exakten Namen Test.' + #13 + #13 +
+    '•' + #9 + 'Ein Fragezeichen ? steht für ein beliebiges Zeichen. Mehrere Fragezeichen ? stehen für: von - bis.' + #13 +
+    '•' + #9 + 'Beispiel: Test?.log findet u.a.: Test1.log, Test8.log, usw.' + #13 +
+    '•' + #9 + 'Beispiel: Test??.log findet u.a.: Test1.log, Test8.log, TestA3.log, Test45.log, usw.' + #13 + #13 +
+    '•' + #9 + 'Mehrere Suchmasken müssen direkt durch das Pipe-Zeichen | getrennt eingegeben werden.' + #13 +
+    '•' + #9 + 'Beispiel: Lights at the*|Lake* findet u.a.: Lights at the Night Circus.jpg sowie Lake Mist.txt, usw.' + #13 +
+    '•' + #9 + 'Beispiel: *.pdf|*.prn findet alle Dateien mit der Endung pdf und prn.' + #13 + #13 +
     'Versteckt+System:' + #13 +
-    '- [✓] Zeigt auch alle Datei(en)/Verzeichnis(se) an mit dem Attribut Hidden (H) und System (S).' + #13 +
-    '- [-] Es werden zusätzlich alle Dateiattribute zum markiertem Eintrag angezeigt.' + #13 +
-    '- Dateiattribute: Archive [A], Hidden [H], ReadOnly [R], System [S], Directory [D].' + #13 + #13 +
+    '•' + #9 + '[✓] Zeigt auch alle Datei(en)/Verzeichnis(se) an mit dem Attribut Hidden (H) und System (S).' + #13 +
+    '•' + #9 + '[-] Es werden zusätzlich alle Dateiattribute zum markiertem Eintrag angezeigt.' + #13 +
+    '•' + #9 + 'Dateiattribute: Archive [A], Hidden [H], ReadOnly [R], System [S], Directory [D].' + #13 + #13 +
     'Text suchen:' + #13 +
-    '- Läßt sich nur bei "Zeige nur Dateien" nutzen.' + #13 +
-    '- Bei Auswahl "[X] inkl. PDF" werden auch PDF-Dateien durchsucht.' + #13 + #13 +
+    '•' + #9 + 'Läßt sich nur bei "Zeige nur Dateien" nutzen.' + #13 +
+    '•' + #9 + 'Bei Auswahl "[X] inkl. PDF" werden auch PDF-Dateien durchsucht.' + #13 + #13 +
     'Suchergebnis:' + #13 +
-    '- Zuerst werden alle Verzeichnisse, danach alle Dateien aufgeführt. Bei Dateisystem-Suchen folgen Unterverzeichnisse direkt auf ihr Elternverzeichnis. Dateien eines Verzeichnisses erscheinen nach den Dateien seiner Unterverzeichnisse. Beide Gruppen werden laufend ergänzt; kein nachträgliches Umsortieren.' + #13 +
-    '- Zur Suche die Checkbox "Suche im Suchergebnis" anklicken (oder F2) und dann einfach' + #13 +
-    '  Suchbegriff in Suchfeld unten links eingeben.' + #13 +
-    '- Alt+linker Mausklick öffnet markierte Datei des Suchergebnisses.' + #13 +
-    '- Rechter Mausklick öffnet Standard-Kontextmenü der markierten Datei/Verzeichnis.' + #13 +
-    '- Doppelklick mit der Maus geht direkt im Hauptfenster zur markierten Datei/Verzeichnis.' + #13 +
-    '  Handelt es sich um eine PDF-Datei, wird diese im FreePDF64-Viewer angezeigt. Mit F10' + #13 +
-    '  geht man auch bei PDF-Dateien im Hauptfenster zur markierten Datei.' + #13 +
-    '- F3 zeigt markierte PDF- und Bilddateien im FreePDF64-Viewer an.' + #13 +
-    '  Textdateien (z. B. TXT, LOG, INI) werden im Ausgabebereich des Hauptfensters angezeigt.' + #13 +
-    '- Strg+A markiert alle Dateien des Suchergebnisses.';
+    'Anzeigereihenfolge' + #13 +
+    '•' + #9 + 'Zuerst werden alle Verzeichnisse, danach alle Dateien aufgeführt.' + #13 +
+    '•' + #9 + 'Bei Dateisystem-Suchen folgen Unterverzeichnisse direkt auf ihr Elternverzeichnis. ' +
+    'Dateien eines Verzeichnisses folgen auf die Dateien seiner Unterverzeichnisse.' + #13 +
+    '•' + #9 + 'Beide Gruppen werden laufend ergänzt, ohne nachträgliches Umsortieren.' + #13 + #13 +
+    'Im Suchergebnis suchen' + #13 +
+    '•' + #9 + 'Die Checkbox "Suche im Suchergebnis" aktivieren (oder F2). ' +
+    'Den Suchbegriff unten links eingeben.' + #13 + #13 +
+    'Tastatur und Maus' + #13 +
+    '•' + #9 + 'Alt+Linksklick: Öffnet die markierte Datei.' + #13 +
+    '•' + #9 + 'Rechtsklick: Öffnet das Standard-Kontextmenü der markierten Datei oder des Verzeichnisses.' + #13 +
+    '•' + #9 + 'Doppelklick: Springt im Hauptfenster zur markierten Datei oder zum Verzeichnis. ' +
+    'PDF-Dateien werden im FreePDF64-Viewer geöffnet.' + #13 +
+    '•' + #9 + 'F10: Springt auch bei PDF-Dateien im Hauptfenster zur markierten Datei.' + #13 +
+    '•' + #9 + 'F3: Zeigt markierte PDF- und Bilddateien im FreePDF64-Viewer an. ' +
+    'Textdateien (z. B. TXT, LOG, INI) werden im Ausgabebereich des Hauptfensters angezeigt.' + #13 +
+    '•' + #9 + 'Strg+A: Markiert alle Dateien des Suchergebnisses.';
 
   // Gesamten Text in das RichEdit schreiben.
   Suche_Info.RichEdit1.PlainText := False;
@@ -2043,6 +2074,18 @@ begin
   FormatiereText('Versteckt+System:', [fsBold]);
   FormatiereText('Text suchen:', [fsBold]);
   FormatiereText('Suchergebnis:', [fsBold]);
+  FormatiereText('Anzeigereihenfolge', [fsBold]);
+  FormatiereText('Im Suchergebnis suchen', [fsBold]);
+  FormatiereText('Tastatur und Maus', [fsBold]);
+  FormatiereText('F2', [fsBold]);
+  FormatiereText('Alt+Linksklick:', [fsBold]);
+  FormatiereText('Rechtsklick:', [fsBold]);
+  FormatiereText('Doppelklick:', [fsBold]);
+  FormatiereText('F10:', [fsBold]);
+  FormatiereText('F3:', [fsBold]);
+  FormatiereText('Strg+A:', [fsBold]);
+
+  FormatiereAufzaehlungen;
 
   // Gewünschte Beispiele fett + kursiv formatieren.
   // FormatiereText formatiert alle Vorkommen des jeweiligen Textes.
