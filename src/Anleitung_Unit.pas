@@ -283,7 +283,7 @@ begin
     'Rechtsklick|Kontextmenü öffnen, die History-Liste bleibt sichtbar. In neuer Registerkarte links öffnen oder In neuer Registerkarte rechts öffnen wählen. Die bisherigen Registerkarten bleiben erhalten, auch bei geöffnetem Archiv. Eintrag entfernen löscht nur den ausgewählten History-Eintrag, nicht das Verzeichnis.' + #10 +
     'Mauszeiger oder Cursortasten|Einträge blau hervorheben und mit Bild hoch/runter, Pos1 oder Ende durch die History blättern. Das kompakte Menü mit Ordnersymbolen passt sich den Pfaden und der verfügbaren Breite und Höhe des jeweiligen Dateifensters an. Bei Platzmangel erscheint ein vertikaler Scrollbalken. Alternativ kann mit dem Mausrad oder den Pfeiltasten geblättert werden; bei abgeschnittenen Pfaden zeigt ein Tooltip den vollständigen Verzeichnispfad.' + #10 +
     'Esc oder Klick außerhalb|Die History-Liste schließen, ohne das aktuelle Verzeichnis zu wechseln.' + #10 +
-    'Nicht erreichbare Einträge werden beim Öffnungsversuch automatisch aus ihrer History entfernt.' + #10 +
+    'Nicht erreichbare Einträge bleiben in der History erhalten. Beim Öffnungsversuch erscheint ein Hinweis; ein weiterhin erreichbarer aktueller Tab bleibt unverändert. Später kann der Eintrag erneut geöffnet werden.' + #10 +
     'Verzeichnis-History löschen|Beide History-Listen nach Bestätigung leeren, ohne die Verzeichnisse zu löschen.' + #10 +
     'Pro Dateifenster werden maximal 200 Verzeichnisse in der History gespeichert. Zuletzt verwendete Verzeichnisse stehen oben. Beim Beenden von FreePDF64 werden beide History-Listen automatisch in FreePDF64.ini gespeichert.' + #10 +
     '@Dateiattribute' + #10 +

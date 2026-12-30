@@ -728,6 +728,11 @@ type
       FHistoryLastPath: array[1..2] of string;
       FHistoryHintEntry: array[1..2] of string;
       FHistoryWheelDelta: Integer;
+      FHistoryProbeJob: array[1..2] of IDriveReachabilityJob;
+      FHistoryProbeEntry, FHistoryProbeOrigin: array[1..2] of string;
+      FHistoryProbeSource, FHistoryProbeTab: array[1..2] of Integer;
+      FHistoryProbeNewTab: array[1..2] of Boolean;
+      FHistoryProbeTick: array[1..2] of UInt64;
       FFavoriteAcceptedEnter, FFavoriteRenameKey: Boolean;
       FFavoriteCtrlClickSide, FFavoriteCtrlClickIndex: Integer;
       FDriveBars: array[1..2] of TScrollBox;
@@ -1304,7 +1309,7 @@ type
       procedure LoadDirectoryHistory;
       procedure SaveDirectoryHistory;
       procedure RecordDirectoryHistory(Side: Integer; const Entry: string);
-      procedure RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean = False);
+      procedure RemoveHistoryEntry(Side: Integer; const Entry: string);
       procedure ShowHistoryPopup(Side: Integer);
       function LayoutHistoryPopup(Side: Integer; WidthOnly: Boolean): Boolean;
       procedure HideHistoryPopup(Side: Integer);
@@ -1315,10 +1320,16 @@ type
       procedure ShowHistoryContextMenu(Side: Integer; const Entry: string;
         const P: TPoint);
       function HandleHistoryMessage(const Msg: TMsg; var Handled: Boolean): Boolean;
-      procedure OpenHistoryCurrentTab(Side: Integer; const Entry: string);
-      procedure OpenHistoryInNewTab(SourceSide, TargetSide: Integer; const Entry: string);
+      procedure HistoryOpenFailed(Side: Integer; const Entry: string);
+      function QueueHistoryProbe(SourceSide, TargetSide: Integer; const Entry, Path: string;
+        NewTab: Boolean): Boolean;
+      procedure PollHistoryProbes;
+      procedure OpenHistoryCurrentTab(Side: Integer; const Entry: string;
+        PathChecked: Boolean = False);
+      procedure OpenHistoryInNewTab(SourceSide, TargetSide: Integer; const Entry: string;
+        PathChecked: Boolean = False);
       function OpenDirectoryInNewTab(Side: Integer; const Path: string;
-        StrictHistory: Boolean = False): Boolean;
+        StrictHistory: Boolean = False; PathChecked: Boolean = False): Boolean;
       procedure RenameFavorite(Side: Integer);
       procedure InitFavoritePopups;
       procedure FavoriteDrawItem(Control: TWinControl; Index: Integer;
@@ -1757,10 +1768,11 @@ type
   TDriveReachabilityJob = class(TInterfacedObject, IDriveReachabilityJob)
   private
     FRoot: string;
+    FCheckDirectory: Boolean;
     FReachable: Boolean;
     FDone: Integer;
   public
-    constructor Create(const Root: string);
+    constructor Create(const Root: string; CheckDirectory: Boolean = False);
     procedure Execute;
     function TryRead(out Reachable: Boolean): Boolean;
   end;
@@ -3823,6 +3835,7 @@ begin
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
   FreeAndNil(FDriveRequestTimer);
+  for I := 1 to 2 do FHistoryProbeJob[I] := nil;
   FreeAndNil(FFolderTabLayoutTimer);
   FreeAndNil(FOneDriveTimer);
   FreeAndNil(FOneDriveRoots);
@@ -11055,6 +11068,9 @@ begin
   Items := FHistoryEntries[Side];
   if not Assigned(Items) or (Entry = '') or IsZipTempPath(Entry) then Exit;
   FHistoryLastPath[Side] := Entry;
+  if (FHistoryProbeEntry[Side] <> '') and
+     not SameText(FHistoryProbeOrigin[Side], PaneDrivePath(Side)) then
+    FHistoryProbeEntry[Side] := '';
   if SameText(Entry, FHistoryRejected[Side]) then Exit;
   FHistoryRejected[Side] := '';
   // Bestehende Ordner in der History nach oben holen (zuletzt genutzt zuerst).
@@ -11065,13 +11081,13 @@ begin
   while Items.Count > MAX_DIRECTORY_HISTORY do Items.Delete(Items.Count - 1);
 end;
 
-procedure TFreePDF64_Form.RemoveHistoryEntry(Side: Integer; const Entry: string; Manual: Boolean);
+procedure TFreePDF64_Form.RemoveHistoryEntry(Side: Integer; const Entry: string);
 var I: Integer;
 begin
   I := FHistoryEntries[Side].IndexOf(Entry);
   if I < 0 then Exit;
   // Manuell entfernte aktuelle Ordner nicht beim erneuten Aufklappen einfuegen.
-  if not Manual or SameText(Entry, FHistoryLastPath[Side]) then
+  if SameText(Entry, FHistoryLastPath[Side]) then
     FHistoryRejected[Side] := Entry;
   FHistoryEntries[Side].Delete(I);
   // Die History wird beim normalen Beenden automatisch gespeichert.
@@ -11098,6 +11114,95 @@ begin
   Result := True;
 end;
 
+function NewDriveReachabilityJob(const Root: string;
+  CheckDirectory: Boolean = False): IDriveReachabilityJob; forward;
+
+procedure TFreePDF64_Form.HistoryOpenFailed(Side: Integer; const Entry: string);
+begin
+  // Nicht das History-Ziel entfernen. Nur eine aktuell ausgefallene Quelle
+  // auf das Systemlaufwerk zuruecksetzen; ein intakter Tab bleibt unberuehrt.
+  if DriveRootUnavailable(PaneDrivePath(Side)) then ReturnPaneToSystemDrive(Side);
+  MessageDlgCenter('Das Verzeichnis ist derzeit nicht erreichbar:' + sLineBreak +
+    Entry + sLineBreak + sLineBreak +
+    'Der Eintrag bleibt in der Verzeichnis-History erhalten.', mtInformation, [mbOK]);
+  FocusHistoryPane(Side);
+end;
+
+// Nur explizit gewaehlte Netz-/Wechselmedienpfade im Worker pruefen.
+// Pro Dateifenster hoechstens ein laufender Worker, auch nach einem Timeout.
+function TFreePDF64_Form.QueueHistoryProbe(SourceSide, TargetSide: Integer;
+  const Entry, Path: string; NewTab: Boolean): Boolean;
+var Root: string; I: Integer; Done: Boolean;
+begin
+  Result := False;
+  FHistoryProbeEntry[TargetSide] := '';
+  FDriveRequest[TargetSide] := 0;
+  FDriveTabRequest[TargetSide] := 0;
+  if IsNetworkShellPath(Path) then Exit;
+  Root := ReachabilityRoot(Path);
+  I := DriveLetterIndex(Root);
+  if DriveLetterMissing(I) then
+  begin
+    HistoryOpenFailed(TargetSide, Entry);
+    Exit(True);
+  end;
+  if (Root = '') or ((I >= 0) and
+     (GetDriveType(PChar(Root)) in [DRIVE_FIXED, DRIVE_RAMDISK])) then Exit;
+  Result := True;
+  if Assigned(FHistoryProbeJob[TargetSide]) then
+  begin
+    if not FHistoryProbeJob[TargetSide].TryRead(Done) then
+    begin
+      HistoryOpenFailed(TargetSide, Entry);
+      Exit;
+    end;
+    FHistoryProbeJob[TargetSide] := nil;
+  end;
+  try
+    FHistoryProbeJob[TargetSide] := NewDriveReachabilityJob(Path, True);
+    FHistoryProbeOrigin[TargetSide] := PaneDrivePath(TargetSide);
+    FHistoryProbeTab[TargetSide] := FFolderTabIndex[TargetSide];
+    FHistoryProbeSource[TargetSide] := SourceSide;
+    FHistoryProbeNewTab[TargetSide] := NewTab;
+    FHistoryProbeTick[TargetSide] := GetTickCount64;
+    FHistoryProbeEntry[TargetSide] := Entry;
+    FDriveRequestTimer.Enabled := True;
+  except
+    FHistoryProbeEntry[TargetSide] := '';
+    HistoryOpenFailed(TargetSide, Entry);
+  end;
+end;
+
+procedure TFreePDF64_Form.PollHistoryProbes;
+var Side, SourceSide: Integer; Entry: string; Ready, Available: Boolean;
+begin
+  for Side := 1 to 2 do
+  begin
+    if FHistoryProbeEntry[Side] = '' then Continue;
+    SourceSide := FHistoryProbeSource[Side];
+    Entry := FHistoryProbeEntry[Side];
+    if (FHistoryProbeTab[Side] <> FFolderTabIndex[Side]) or
+       not SameText(FHistoryProbeOrigin[Side], PaneDrivePath(Side)) or
+       (FHistoryEntries[SourceSide].IndexOf(Entry) < 0) then
+    begin
+      FHistoryProbeEntry[Side] := '';
+      Continue;
+    end;
+    Available := False;
+    Ready := Assigned(FHistoryProbeJob[Side]) and FHistoryProbeJob[Side].TryRead(Available);
+    if not Ready and (GetTickCount64 - FHistoryProbeTick[Side] < DriveProbeTimeout) then
+      Continue;
+    FHistoryProbeEntry[Side] := '';
+    if Ready then FHistoryProbeJob[Side] := nil;
+    if Ready and Available then
+    begin
+      if FHistoryProbeNewTab[Side] then OpenHistoryInNewTab(SourceSide, Side, Entry, True)
+      else OpenHistoryCurrentTab(Side, Entry, True);
+    end
+    else HistoryOpenFailed(Side, Entry);
+  end;
+end;
+
 procedure TFreePDF64_Form.ShowHistoryPopup(Side: Integer);
 var
   Box: TListBox;
@@ -11114,6 +11219,8 @@ begin
     FocusHistoryPane(Side);
     Exit;
   end;
+  FHistoryProbeEntry[1] := '';
+  FHistoryProbeEntry[2] := '';
   FavClose;
   HideHistoryPopup(3 - Side);
   Box := FHistoryLists[Side];
@@ -11370,7 +11477,7 @@ begin
     Box := FHistoryLists[Side];
     Index := Box.Items.IndexOf(Entry);
     OldTop := Box.TopIndex;
-    RemoveHistoryEntry(Side, Entry, True);
+    RemoveHistoryEntry(Side, Entry);
     if Index >= 0 then
     begin
       Box.Items.Delete(Index);
@@ -11411,7 +11518,7 @@ end;
 // Kontextmenue und Strg+Linksklick verwenden dieselbe strikte Navigation.
 // SourceSide bestimmt die History, TargetSide die neue Registerkarte.
 procedure TFreePDF64_Form.OpenHistoryInNewTab(SourceSide, TargetSide: Integer;
-  const Entry: string);
+  const Entry: string; PathChecked: Boolean);
 var Path: string;
 begin
   if not (SourceSide in [1, 2]) or not (TargetSide in [1, 2]) then Exit;
@@ -11420,13 +11527,10 @@ begin
      (Application.ModalLevel > 0) or not Assigned(FFolderTabs[TargetSide]) then Exit;
   Path := Entry;
   if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
-  if OpenDirectoryInNewTab(TargetSide, Path, True) then
+  if not PathChecked and QueueHistoryProbe(SourceSide, TargetSide, Entry, Path, True) then Exit;
+  if OpenDirectoryInNewTab(TargetSide, Path, True, PathChecked) then
     FocusHistoryPane(TargetSide)
-  else
-  begin
-    RemoveHistoryEntry(SourceSide, Entry);
-    FocusHistoryPane(SourceSide);
-  end;
+  else HistoryOpenFailed(TargetSide, Entry);
 end;
 
 // Den tatsaechlichen ListBox-Font fuer die Erkennung abgeschnittener Pfade
@@ -11775,7 +11879,8 @@ begin
   end;
 end;
 
-procedure TFreePDF64_Form.OpenHistoryCurrentTab(Side: Integer; const Entry: string);
+procedure TFreePDF64_Form.OpenHistoryCurrentTab(Side: Integer; const Entry: string;
+  PathChecked: Boolean);
 var
   Folder: TLMDShellFolder;
   L: TLMDShellList;
@@ -11795,9 +11900,10 @@ begin
     Path := Entry;
     // Die virtuelle Netzwerkumgebung hat keinen Dateisystempfad.
     if IsNetworkDisplayName(Path) then Path := NetworkShellPath;
-    if not HistoryPathAvailable(Path) then
+    if not PathChecked and QueueHistoryProbe(Side, Side, Entry, Path, False) then Exit;
+    if not PathChecked and not HistoryPathAvailable(Path) then
     begin
-      RemoveHistoryEntry(Side, Entry);
+      HistoryOpenFailed(Side, Entry);
       Exit;
     end;
 
@@ -11808,7 +11914,7 @@ begin
     if not Assigned(FFolderTabPaths[Side]) or (OldTab < 0) or
        (OldTab >= FFolderTabPaths[Side].Count) then Exit;
     OldPath := FFolderTabPaths[Side][OldTab];
-    CaptureFolderTabState(Side, OldTab);
+    if not DriveRootUnavailable(OldPath) then CaptureFolderTabState(Side, OldTab);
     Opened := False;
     FFolderTabBusy := True;
     Inc(FNavigationVisualHold);
@@ -11836,15 +11942,19 @@ begin
           // Ein fehlgeschlagenes ChDir darf keinen anderen Pfad hinterlassen.
           try
             ZipClosePane(Side, False);
-            if IsNetworkShellPath(OldPath) then OpenNetworkInPane(Side)
-            else Folder.ChDir(OldPath);
-            if IsSupportedArchive(OldPath) and FileExists(OldPath) then
+            if DriveRootUnavailable(OldPath) then Folder.ChDir(StableStartupFolder)
+            else
             begin
-              M := Default(TMessage);
-              M.WParam := Side;
-              WMZipPilot(M);
+              if IsNetworkShellPath(OldPath) then OpenNetworkInPane(Side)
+              else Folder.ChDir(OldPath);
+              if IsSupportedArchive(OldPath) and FileExists(OldPath) then
+              begin
+                M := Default(TMessage);
+                M.WParam := Side;
+                WMZipPilot(M);
+              end;
+              RestoreFolderTabState(Side, OldTab);
             end;
-            RestoreFolderTabState(Side, OldTab);
           except
             on E: Exception do OutputDebugString(PChar('FreePDF64 History restore: ' + E.Message));
           end;
@@ -11863,7 +11973,7 @@ begin
         UpdateZipNormalCommands;
       end;
     end;
-    if not Opened then RemoveHistoryEntry(Side, Entry);
+    if not Opened then HistoryOpenFailed(Side, Entry);
   finally
     FocusHistoryPane(Side);
   end;
@@ -13890,7 +14000,7 @@ end;
 
 // Gemeinsame Registerkartenlogik fuer Favoriten und Verzeichnis-History.
 function TFreePDF64_Form.OpenDirectoryInNewTab(Side: Integer; const Path: string;
-  StrictHistory: Boolean): Boolean;
+  StrictHistory, PathChecked: Boolean): Boolean;
 var
   T: TTabControl;
   N: Integer;
@@ -13901,7 +14011,7 @@ begin
      not Assigned(FFolderTabs[Side]) then Exit;
   if StrictHistory then
   begin
-    if not HistoryPathAvailable(Path) then Exit;
+    if not PathChecked and not HistoryPathAvailable(Path) then Exit;
   end
   else if not IsNetworkShellPath(Path) and not System.SysUtils.DirectoryExists(Path) then
   begin
@@ -21307,10 +21417,11 @@ end;
 
 // Keine Formularreferenz im Worker: selbst ein haengender SMB-Aufruf
 // darf weder den Hauptthread noch das Beenden des Programms blockieren.
-constructor TDriveReachabilityJob.Create(const Root: string);
+constructor TDriveReachabilityJob.Create(const Root: string; CheckDirectory: Boolean);
 begin
   inherited Create;
   FRoot := Root;
+  FCheckDirectory := CheckDirectory;
 end;
 
 procedure TDriveReachabilityJob.Execute;
@@ -21322,6 +21433,11 @@ begin
       OldMode := 0;
       if not FPSetThreadErrorMode(SEM_FAILCRITICALERRORS, @OldMode) then Exit;
       try
+        if FCheckDirectory then
+        begin
+          FReachable := HistoryPathAvailable(FRoot);
+          Exit;
+        end;
         if (Copy(FRoot, 1, 2) = '\\') or
            (GetDriveType(PChar(FRoot)) = DRIVE_REMOTE) then
           // Auch bei einer noch zugeordneten SMB-Freigabe eine echte
@@ -21355,10 +21471,11 @@ begin
   if Result then Reachable := FReachable;
 end;
 
-function NewDriveReachabilityJob(const Root: string): IDriveReachabilityJob;
+function NewDriveReachabilityJob(const Root: string;
+  CheckDirectory: Boolean): IDriveReachabilityJob;
 var Job: IDriveReachabilityJob; Worker: TThread;
 begin
-  Job := TDriveReachabilityJob.Create(Root);
+  Job := TDriveReachabilityJob.Create(Root, CheckDirectory);
   Worker := TThread.CreateAnonymousThread(
     procedure
     begin
@@ -21469,6 +21586,7 @@ begin
   if not FormLoaded or not (Side in [1, 2]) or FFolderTabBusy or
      TransferUIActive or SearchShellGuardActive or (FRefreshDepth <> 0) or
      FFolderChangeActive1 or FFolderChangeActive2 then Exit;
+  FHistoryProbeEntry[Side] := '';
   FDriveRequest[Side] := 0;
   FDriveTabRequest[Side] := 0;
   Root := StableStartupFolder;
@@ -22901,6 +23019,7 @@ begin
   Result := False;
   if FFolderTabBusy or TransferUIActive then Exit;
   if not Assigned(FFolderTabs[Side]) then Exit;
+  FHistoryProbeEntry[Side] := '';
   FDriveRequest[Side] := 0;
   FDriveTabRequest[Side] := 0;
   Old := FFolderTabIndex[Side];
@@ -22916,14 +23035,14 @@ begin
   Fallback := False;
   // Bekannter Laufwerksausfall: kein DirectoryExists und kein Durchlaufen
   // der Elternpfade eines nicht erreichbaren Netzlaufwerks.
-  if (Index <> Old) and (ForceSystemFallback or DriveRootUnavailable(Path)) then
+  if (Index <> Old) and not StrictHistory and (ForceSystemFallback or DriveRootUnavailable(Path)) then
   begin
     if StrictHistory or FolderTabLocked(Side, Index) then Exit;
     Path := StableStartupFolder;
     Fallback := True;
   end;
   // Nicht erreichbare Ziele nur beim Wechsel pruefen.
-  if (Index <> Old) and not Fallback and not IsNetworkShellPath(Path) and
+  if (Index <> Old) and not StrictHistory and not Fallback and not IsNetworkShellPath(Path) and
      not DirectoryExists(Path) and
      not (IsSupportedArchive(Path) and FileExists(Path)) then
   begin
@@ -22957,7 +23076,7 @@ begin
     Path := Candidate;
     Fallback := True;
   end;
-  ZipTarget := IsSupportedArchive(Path) and FileExists(Path);
+  ZipTarget := not StrictHistory and IsSupportedArchive(Path) and FileExists(Path);
   Inc(FNavigationVisualHold);
   try
   // Zwischenzustände beim Wechsel der Shell- und ZIP-Ansicht nicht zeichnen.
@@ -22969,7 +23088,7 @@ begin
     try
       if Index <> Old then
       begin
-        if not IsNetworkShellPath(Path) and not DirectoryExists(Path) and not ZipTarget then
+        if not StrictHistory and not IsNetworkShellPath(Path) and not DirectoryExists(Path) and not ZipTarget then
         begin
           if StrictHistory then Exit;
           raise Exception.Create('Das Verzeichnis ist nicht erreichbar: ' + Path);
@@ -23293,6 +23412,7 @@ var Path, Root: string; I, State: Integer; Kind: UINT;
 begin
   if not (Side in [1, 2]) or FFolderTabBusy or TransferUIActive or
      not Assigned(FFolderTabs[Side]) then Exit;
+  FHistoryProbeEntry[Side] := '';
   FDriveRequest[Side] := 0;
   FDriveTabRequest[Side] := 0;
   if (Index < 0) or (Index >= FFolderTabPaths[Side].Count) then Exit;
@@ -24277,6 +24397,7 @@ procedure TFreePDF64_Form.RequestDriveNavigation(Side, Index: Integer; NewTab: B
 var Root: string; Kind: UINT; State: Integer;
 begin
   if not (Side in [1, 2]) or not FormLoaded or FFolderTabBusy or TransferUIActive then Exit;
+  FHistoryProbeEntry[Side] := '';
   FDriveRequest[Side] := 0; // Eine neuere Aktion ersetzt den alten Auftrag.
   FDriveTabRequest[Side] := 0;
   if not (Index in [0..25]) then
@@ -24593,13 +24714,15 @@ procedure TFreePDF64_Form.DriveNavigationTick(Sender: TObject);
 var Side, I, State, Request: Integer; Root: string;
 begin
   if (FDriveRequest[1] = 0) and (FDriveRequest[2] = 0) and
-     (FDriveTabRequest[1] = 0) and (FDriveTabRequest[2] = 0) then
+     (FDriveTabRequest[1] = 0) and (FDriveTabRequest[2] = 0) and
+     (FHistoryProbeEntry[1] = '') and (FHistoryProbeEntry[2] = '') then
   begin
     FDriveRequestTimer.Enabled := False;
     Exit;
   end;
   if not DriveNavigationIdle then Exit;
   try
+    PollHistoryProbes;
     // Neue Laufwerksauswahl erst nach Abschluss (oder Timeout) des
     // Hintergrundtests ausfuehren. Ein inzwischen gewechselter Pfad
     // darf durch ein spaetes Ergebnis nicht zurueckgesetzt werden.
@@ -24665,7 +24788,8 @@ begin
   finally
     FDriveRequestTimer.Enabled := (FDriveRequest[1] <> 0) or
       (FDriveRequest[2] <> 0) or (FDriveTabRequest[1] <> 0) or
-      (FDriveTabRequest[2] <> 0);
+      (FDriveTabRequest[2] <> 0) or (FHistoryProbeEntry[1] <> '') or
+      (FHistoryProbeEntry[2] <> '');
   end;
 end;
 
