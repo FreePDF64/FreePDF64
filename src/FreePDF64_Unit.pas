@@ -1084,6 +1084,7 @@ type
       procedure NavigateRootL;
       procedure NavigateRootR;
       procedure ApplyInterfaceFonts;
+      procedure ReinitializeStartupListFonts;
       procedure VisitInterfaceFonts(AGroup: Integer; const AVisit: TProc<TFont>);
       procedure ApplyInterfaceFont(AGroup: Integer; const AName: string;
         ASize: Integer; AStyle: TFontStyles);
@@ -4896,7 +4897,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '30.12.2026';
+  Datum := '31.12.2026';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -13948,6 +13949,37 @@ begin
     EnableAlign;
   end;
   RefreshInterfaceFontLayout;
+end;
+
+procedure TFreePDF64_Form.ReinitializeStartupListFonts;
+begin
+  // Erst nach Wiederherstellung der Dateifenster aufrufen. Bei identischen
+  // Font-Einstellungen ueberspringt die VCL sonst die Font-Aenderung.
+  // Den manuellen Groessenwechsel einmalig nachvollziehen, damit auch LMD
+  // das native Font-Handle neu erhaelt. Schriftgewicht, Qualitaet und
+  // PixelsPerInch bleiben unveraendert; Size arbeitet in Punkt, nicht Pixeln.
+  DisableAlign;
+  try
+    VisitInterfaceFonts(1,
+      procedure(F: TFont)
+      var SavedSize: Integer;
+      begin
+        SavedSize := F.Size;
+        try
+          if SavedSize < 24 then F.Size := SavedSize + 1
+          else F.Size := SavedSize - 1;
+        finally
+          F.Size := SavedSize;
+        end;
+      end);
+  finally
+    EnableAlign;
+  end;
+  // Wie nach dem manuellen Speichern nur Layout/Zeilenabstand und
+  // sichtbare Listen aktualisieren, keine Verzeichnisse erneut laden.
+  RefreshInterfaceFontLayout;
+  ApplyInterfaceRowSpacing;
+  RedrawFileListSettings;
 end;
 
 procedure TFreePDF64_Form.ApplyInterfaceRowSpacing;
@@ -25500,6 +25532,9 @@ begin
     if FStartupBottomCollapsed then ToggleBottomDetails(FBottomToggle);
     if FFolderTabsMultiLine then QueueFolderTabLayout(nil);
     InitExplorerDrop;
+    // Einmalig mit der jetzt gueltigen VCL-Monitor-DPI und den
+    // wiederhergestellten Tabs (einschliesslich ZIP-Ansichten).
+    ReinitializeStartupListFonts;
     // Das Startlayout vor dem ersten regulaeren Zeichnen abschliessen.
     // Spaetere Resize-Nachrichten bleiben unveraendert.
     Perform(WM_APP + 173, 0, 0);
