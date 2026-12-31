@@ -13701,21 +13701,9 @@ begin
 end;
 
 procedure TFreePDF64_Form.ApplyFileIconSize(AValue: Integer);
-var Side, NewSize: Integer;
+var Side: Integer;
 begin
-  NewSize := NormalizeFileIconSize(AValue);
-  // Zusatzhoehe zuerst entfernen, bevor das native Control die neue
-  // Symbolhoehe misst. Erst danach den gewaehlten Abstand addieren.
-  if NewSize <> FFileIconSize then
-  begin
-    if LMDShellList1.HandleAllocated then SetNativeListRowSpacing(LMDShellList1.Handle,0);
-    if LMDShellList2.HandleAllocated then SetNativeListRowSpacing(LMDShellList2.Handle,0);
-    for Side := 1 to 2 do
-      if Assigned(FZipViews[Side]) then FZipViews[Side].SetExtraRowSpacing(0);
-  end;
-  FFileIconSize := NewSize;
-  if LMDShellList1.HandleAllocated then SetNativeShellIconSize(LMDShellList1.Handle,FFileIconSize);
-  if LMDShellList2.HandleAllocated then SetNativeShellIconSize(LMDShellList2.Handle,FFileIconSize);
+  FFileIconSize := NormalizeFileIconSize(AValue);
   for Side := 1 to 2 do
     if Assigned(FZipViews[Side]) then FZipViews[Side].SetIconSize(FFileIconSize);
   ApplyInterfaceRowSpacing;
@@ -14243,9 +14231,9 @@ begin
   for Side := 1 to 2 do
     if Assigned(FZipViews[Side]) then FZipViews[Side].SetExtraRowSpacing(FListExtraSpacing);
   if LMDShellList1.HandleAllocated then
-    SetNativeListRowSpacing(LMDShellList1.Handle, FListExtraSpacing, True);
+    SetNativeShellIconSize(LMDShellList1.Handle,FFileIconSize,FListExtraSpacing);
   if LMDShellList2.HandleAllocated then
-    SetNativeListRowSpacing(LMDShellList2.Handle, FListExtraSpacing, True);
+    SetNativeShellIconSize(LMDShellList2.Handle,FFileIconSize,FListExtraSpacing);
 end;
 
 procedure TFreePDF64_Form.ApplyInterfaceFonts;
@@ -19830,7 +19818,8 @@ begin
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
   FormatNativeAttributeCell(LMDShellList1, 1, Msg);
-  if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList1.HandleAllocated then
+  if ((FFileIconSize > 16) or (FListExtraSpacing > 0)) and
+     (Msg.Msg = CN_NOTIFY) and LMDShellList1.HandleAllocated then
     MapNativeShellIcon(LMDShellList1.Handle, Msg);
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
   ApplyMarkedItemDraw(LMDShellList1, LMDShellFolder1, 1, Msg);
@@ -20046,7 +20035,8 @@ begin
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
   FormatNativeAttributeCell(LMDShellList2, 2, Msg);
-  if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList2.HandleAllocated then
+  if ((FFileIconSize > 16) or (FListExtraSpacing > 0)) and
+     (Msg.Msg = CN_NOTIFY) and LMDShellList2.HandleAllocated then
     MapNativeShellIcon(LMDShellList2.Handle, Msg);
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
   ApplyMarkedItemDraw(LMDShellList2, LMDShellFolder2, 2, Msg);
@@ -29692,8 +29682,7 @@ begin
   else
     FPSetWindowSubclass(AList.Handle, FreePDF64ListSubclass,
       $F64002, NativeUInt(Self));
-  SetNativeShellIconSize(AList.Handle, FFileIconSize);
-  SetNativeListRowSpacing(AList.Handle, FListExtraSpacing);
+  SetNativeShellIconSize(AList.Handle,FFileIconSize,FListExtraSpacing);
   EnsureParentHeaderGuard(Side, AList.Handle);
   if (FParentCoverWnd[Side] <> 0) and IsWindow(FParentCoverWnd[Side]) then
     SetWindowPos(FParentCoverWnd[Side], HWND_TOP, 0, 0, 0, 0,
