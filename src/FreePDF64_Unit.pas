@@ -6655,6 +6655,8 @@ begin
 
   S := StatusBar1.Panels[1].Text;
 
+  // Die Breite immer mit der aktuell gewaehlten Statusschrift messen.
+  StatusBar1.Canvas.Font.Assign(StatusBar1.Font);
   TextBreite := StatusBar1.Canvas.TextWidth(S) + Rand;
 
   TextBreite := Min(TextBreite, Max(0, StatusBar1.ClientWidth - ScaleValue(80)));
@@ -13962,6 +13964,7 @@ begin
   begin
     AVisit(StatusBar_Left.Font);
     AVisit(StatusBar_Right.Font);
+    AVisit(StatusBar1.Font);
     Exit;
   end;
   AVisit(Font);
@@ -14008,6 +14011,9 @@ begin
   LayoutFunctionKeyButtons;
 end;
 
+type
+  TStatusBarFontAccess = class(TStatusBar);
+
 procedure TFreePDF64_Form.RefreshStatusFontLayout;
 var Measure: TBitmap;
   procedure LayoutStatus(AStatus: TStatusBar);
@@ -14016,12 +14022,24 @@ var Measure: TBitmap;
     if not Assigned(AStatus) then Exit;
     PPI := AStatus.CurrentPPI;
     Measure.Canvas.Font.Assign(AStatus.Font);
-    // Mindestens die bisherige Hoehe, bei groesserer Schrift entsprechend
-    // mehr Platz. Der native Statusbalken bleibt eine einzeilige Anzeige.
     H := Max(MulDiv(17, PPI, 96),
       Measure.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
+    // Die VCL erstellt nur das native Statusleistenfenster neu.
+    // Font, SimpleText, Panels und Ereignisse bleiben im VCL-Objekt erhalten.
+    // Kein direktes WM_SETFONT/WM_SIZE auf das alte Zeichnungsfenster senden:
+    // dadurch konnte bei einem Schriftwechsel der alte Text stehen bleiben.
+    if AStatus.HandleAllocated then
+      TStatusBarFontAccess(AStatus).RecreateWnd;
     if AStatus.Height <> H then AStatus.Height := H;
-    AStatus.Invalidate;
+  end;
+  procedure RedrawStatus(AStatus: TStatusBar);
+  begin
+    if AStatus.HandleAllocated then
+      // Vollstaendig inklusive Hintergrund zeichnen, nicht nur den Text.
+      RedrawWindow(AStatus.Handle, nil, 0,
+        RDW_INVALIDATE or RDW_ERASE or RDW_FRAME or RDW_UPDATENOW)
+    else
+      AStatus.Invalidate;
   end;
 begin
   if csDestroying in ComponentState then Exit;
@@ -14030,10 +14048,17 @@ begin
   try
     LayoutStatus(StatusBar_Left);
     LayoutStatus(StatusBar_Right);
+    LayoutStatus(StatusBar1);
   finally
     EnableAlign;
     Measure.Free;
   end;
+  // Erst nach dem Layout die Textbreite anpassen und die drei Leisten
+  // mit geloeschtem Hintergrund zeichnen.
+  StatusBarAnpassen;
+  RedrawStatus(StatusBar_Left);
+  RedrawStatus(StatusBar_Right);
+  RedrawStatus(StatusBar1);
 end;
 
 procedure TFreePDF64_Form.ApplyInterfaceFont(AGroup: Integer;
@@ -25334,6 +25359,11 @@ begin
   StatusBar_Right.Font.Name := ListFontName;
   StatusBar_Right.Font.Style := [];
   StatusBar_Right.Font.Size := 10;
+  StatusBar1.UseSystemFont := False;
+  StatusBar1.ParentFont := False;
+  StatusBar1.Font.Name := ListFontName;
+  StatusBar1.Font.Style := [];
+  StatusBar1.Font.Size := 10;
 
   // Die Suche gehört dauerhaft zum unteren Ausgabebereich.
   InitMemoSearch;
