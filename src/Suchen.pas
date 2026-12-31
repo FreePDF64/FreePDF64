@@ -216,7 +216,7 @@ implementation
 
 {$R *.dfm}
 
-uses Winapi.Dwmapi, System.Math, System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, uFreePDFSearchProcess, Suche_Info_Unit, uPortableViewerLauncher, uFreePDFTextAnalysis;
+uses uFreePDFDialogFonts, Winapi.Dwmapi, System.Math, System.Zip, System.Generics.Collections, uFreePDFFileConflict, FreePDF64_Unit, uFreePDFSearchProcess, Suche_Info_Unit, uPortableViewerLauncher, uFreePDFTextAnalysis;
 
 // Nur tatsächlich neu verwendete Werte in der gemeinsamen INI speichern.
 function SearchHistoryKey(ACombo: TComboBox): string;
@@ -2116,7 +2116,7 @@ begin
   Suche_Info.RichEdit1.SelStart := 0;
   Suche_Info.RichEdit1.SelLength := 0;
 
-  Suche_Info.ShowModal;
+  ShowFreePDFDialog(Suche_Info);
 end;
 
 procedure TSuche_Form.Kopieren1Click(Sender: TObject);

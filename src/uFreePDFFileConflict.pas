@@ -56,7 +56,7 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   const PrepareEntry: TTransferPrepareEntry = nil;
   const ListChildren: TTransferListChildren = nil);
 implementation
-uses Winapi.Windows, Winapi.MMSystem, System.Math, System.Types,
+uses uFreePDFDialogFonts, Winapi.Windows, Winapi.MMSystem, System.Math, System.Types,
   Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
   TTransferProgress = class(TForm)
@@ -843,20 +843,7 @@ begin
     D.PopupMode := pmExplicit; D.PopupParent := AOwner;
     D.Scaled := True; D.HandleNeeded; PPI := D.CurrentPPI;
     if PPI <= 0 then PPI := 96;
-    // Gleiche Schrift wie im Kopieren-/Bewegen-Bestätigungsdialog.
-    if Assigned(FreePDF64_Form) then
-    begin
-      D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-      if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
-        D.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height,
-          PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
-    end
-    else if Assigned(AOwner) then
-    begin
-      D.Font.Assign(AOwner.Font);
-      if AOwner.CurrentPPI > 0 then
-        D.Font.Height := MulDiv(AOwner.Font.Height, PPI, AOwner.CurrentPPI);
-    end;
+    ApplyFreePDFDialogFont(D);
     D.ClientWidth := S(480); D.ClientHeight := S(274);
     AddFile('Quelle', ASource, 10);
     AddFile('Vorhandenes Ziel', APath, 105);
@@ -1208,18 +1195,7 @@ begin
   D.PopupMode := pmExplicit;
   D.PopupParent := AOwner;
   D.HandleNeeded;
-  if Assigned(FreePDF64_Form) then
-  begin
-    D.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
-      D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
-  end
-  else if Assigned(AOwner) then
-  begin
-    D.Font.Assign(AOwner.Font);
-    if AOwner.CurrentPPI > 0 then
-      D.Font.Height := MulDiv(D.Font.Height, D.CurrentPPI, AOwner.CurrentPPI);
-  end;
+  ApplyFreePDFDialogFont(D);
   D.ClientWidth := S(520);
   D.ClientHeight := S(194);
 

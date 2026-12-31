@@ -104,7 +104,7 @@ var
 
 implementation
 
-uses
+uses uFreePDFDialogFonts,
   FreePDF64_Unit, Encrypt_Unit, DokuInfo_Unit, Seiten_Unit, Auswahl_Unit,
   FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit, Zusatz_Unit,
   Dateianlage_Unit;
@@ -441,14 +441,14 @@ procedure TEinstellungen_Form.SeitenBtClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
   Seiten_Form.Position := poMainFormCenter;
-  Seiten_Form.ShowModal;
+  ShowFreePDFDialog(Seiten_Form);
 end;
 
 procedure TEinstellungen_Form.UeberwachungBtnClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
   FreePDF64_Notify.Position := poMainFormCenter;
-  FreePDF64_Notify.ShowModal;
+  ShowFreePDFDialog(FreePDF64_Notify);
 end;
 
 procedure TEinstellungen_Form.ZusatzAnAusClick(Sender: TObject);
@@ -463,7 +463,7 @@ procedure TEinstellungen_Form.ZusatzClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden
   Zusatz_Form.Position := poMainFormCenter;
-  Zusatz_Form.ShowModal;
+  ShowFreePDFDialog(Zusatz_Form);
 end;
 
 // Pfad zu gswin64c.exe
@@ -587,7 +587,7 @@ procedure TEinstellungen_Form.DateianlageClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden
   Dateianlage_Form.Position := poMainFormCenter;
-  Dateianlage_Form.ShowModal;
+  ShowFreePDFDialog(Dateianlage_Form);
 end;
 
 procedure TEinstellungen_Form.EncryptBtClick(Sender: TObject);
@@ -595,7 +595,7 @@ begin
   // Form soll mittig angezeigt werden
   Encrypt_Form.Position := poMainFormCenter;
   // Aufruf der Verschlüsselungs-Form
-  Encrypt_Form.ShowModal;
+  ShowFreePDFDialog(Encrypt_Form);
 end;
 
 procedure TEinstellungen_Form.FormCloseQuery(Sender: TObject;
@@ -925,7 +925,7 @@ begin
   Einstellungen_Hilfe_Form.Left     := Self.Left + (Self.Width - Einstellungen_Hilfe_Form.Width) div 2;
   Einstellungen_Hilfe_Form.Top      := Self.Top + (Self.Height - Einstellungen_Hilfe_Form.Height) div 2;
 
-  Einstellungen_Hilfe_Form.ShowModal;
+  ShowFreePDFDialog(Einstellungen_Hilfe_Form);
 end;
 
 procedure TEinstellungen_Form.Label1Click(Sender: TObject);
@@ -1152,7 +1152,7 @@ procedure TEinstellungen_Form.PDFMarkClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden
   DokuInfo_Form.Position := poMainFormCenter;
-  DokuInfo_Form.ShowModal;
+  ShowFreePDFDialog(DokuInfo_Form);
 end;
 
 end.

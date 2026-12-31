@@ -270,11 +270,12 @@ begin
     'Hinzufügen zu Favoriten|Das aktuelle Verzeichnis über den Eintrag am unteren Listenende speichern, auch bei leerer Liste.' + #10 +
     'Rechtsklick|Favoriten umbenennen, den markierten Favoriten oder die komplette Favoritenliste löschen.' + #10 +
     'F2|Ausgewählten Favoriten umbenennen. Nur die Bezeichnung ändert sich, das Zielverzeichnis bleibt erhalten.' + #10 +
-    'Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
+    'Die Favoriten verwenden unabhängig von der Hauptfensterschrift die Windows-Menüschrift. Die Listenbreite passt sich den Favoritennamen an. Bei vielen Einträgen nutzt die Liste die verfügbare Fensterhöhe, auch bei geöffnetem Ausgabebereich (Memo).' + #10 +
     'Mauszeiger|Favoriten hervorheben, ohne die Listenposition zu verschieben. Bei Bedarf mit dem Mausrad oder der Scrollleiste blättern.' + #10 +
     'Der Eintrag Hinzufügen zu Favoriten ist durch eine Trennlinie abgesetzt und bleibt am unteren Ende auch beim Scrollen sichtbar.' + #10 +
     'Linke und rechte Favoriten werden getrennt gespeichert. Änderungen werden sofort in die FreePDF64.ini übernommen.' + #10 +
     '@Verzeichnis-History' + #10 +
+    'Schriftquelle|Unter Ansicht > Schriftarten zwischen Dateilistenschrift (Standard), Windows-Menüschrift und eigener Schrift wählen. Das Suchfeld verwendet dieselbe Schrift wie die History-Liste.' + #10 +
     'Pfeil neben Favoriten|Eigene History-Liste des jeweiligen Dateifensters öffnen oder schließen.' + #10 +
     'Alt+Pfeil runter|Verzeichnis-History des aktiven Dateifensters öffnen, auch im Archivmodus.' + #10 +
     'Suchfeld|Beim Öffnen sofort einen Teil des Verzeichnispfads eingeben. Die History wird live gefiltert, ohne auf Laufwerke zuzugreifen. Mit den Pfeiltasten zum Treffer und mit Enter öffnen. Strg+F aktiviert das Suchfeld; leeres Suchfeld zeigt alle Einträge.' + #10 +
@@ -384,7 +385,7 @@ begin
     'Enter / F3|Nächster Treffer; bei Bedarf automatisch ins Sichtfeld scrollen.' + #10 +
     'Umschalt+F3|Vorheriger Treffer.' + #10 +
     'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
-    'Ansicht > Schriftarten|Schriftart und Schriftgröße für Dateilisten und Hauptfenster getrennt einstellen, mit Vorschau und portabler Speicherung.' + #10 +
+    'Ansicht > Schriftarten|Drei Schriftgruppen mit Vorschau und portabler Speicherung: Dateiliste (auch ZIP), Hauptfenster (inkl. Laufwerksleisten, Registerkarten, Funktionstasten und Statuszeilen) und Dialogfenster (8 bis 10 pt). Die Favoriten verwenden die Windows-Menüschrift; für die History ist die Schriftquelle wählbar.' + #10 +
     'Strg+Mausrad|Schriftgröße im Memo ändern (8 bis 32 pt), auch bei Fokus im Suchfeld. Über Alle Einstellungen speichern dauerhaft übernehmen.' + #10 +
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +

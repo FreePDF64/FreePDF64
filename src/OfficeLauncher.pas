@@ -22,7 +22,7 @@ procedure ReleaseStartBox;
 
 implementation
 
-uses
+uses uFreePDFDialogFonts,
   Winapi.ActiveX, Winapi.ShlObj, System.Win.ComObj, System.Variants,
   System.Math, System.UITypes, Vcl.Graphics, Vcl.Dialogs;
 
@@ -1076,9 +1076,7 @@ begin
       Dlg.ScaleForPPI(CurrentPPI);
     PPI := Dlg.CurrentPPI;
     if PPI <= 0 then PPI := 96;
-    Dlg.Font.Assign(Font);
-    if CurrentPPI > 0 then
-      Dlg.Font.Height := MulDiv(Font.Height, PPI, CurrentPPI);
+    ApplyFreePDFDialogFont(Dlg);
     W := S(250);
     Dlg.ClientWidth := W;
     Prompt := TLabel.Create(Dlg);

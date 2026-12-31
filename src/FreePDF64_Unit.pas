@@ -719,6 +719,10 @@ type
       FHistoryEntries: array[1..2] of TStringList;
       FHistoryLists: array[1..2] of TListBox;
       FHistorySearch: array[1..2] of TEdit;
+      FHistoryFontMode: Integer;
+      FHistoryFontName: string;
+      FHistoryFontSize: Integer;
+      FHistoryFontStyle: TFontStyles;
       FHistoryMenuActive, FHistoryReady: Boolean;
       FHistoryPressedSide: Integer;
       FHistoryPressedButton: UINT;
@@ -1086,6 +1090,8 @@ type
       procedure NavigateRootL;
       procedure NavigateRootR;
       procedure ApplyInterfaceFonts;
+      procedure UpdateFavoriteMenuFont(Side: Integer);
+      procedure UpdateHistoryPopupFont(Side: Integer);
       procedure ReinitializeStartupListFonts;
       procedure VisitInterfaceFonts(AGroup: Integer; const AVisit: TProc<TFont>);
       procedure ApplyInterfaceFont(AGroup: Integer; const AName: string;
@@ -1410,7 +1416,7 @@ uses
   Info_Unit, FreePDF64_Notify_Unit, Einstellungen_Hilfe_Unit,
   Wasserzeichen_Unit, Zusatz_Unit, Splashscreen_Unit,
   Dateianlage_Unit, Status_Unit, Anleitung_Unit, uFreePDFSearchProcess, Winapi.CommDlg,
-  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher, LMDShUtils; 
+  uFreePDFFileConflict, FreePDF64PrinterConfig, uPortableViewerLauncher, System.Rtti, System.TypInfo, System.Zip, System.IOUtils, System.Hash, System.NetEncoding, System.JSON, uFreePDFImagePDF, uFreePDFFontAnalysis, uFreePDFTextAnalysis, uFreePDFDocumentTools, OfficeLauncher, LMDShUtils, uFreePDFDialogFonts; 
 
 {$R *.DFM}
 {$R FreePDF64.res}
@@ -2901,7 +2907,7 @@ begin
   if not Assigned(Status_Form) then
     Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poMainFormCenter;
-  Status_Form.ShowModal;
+  ShowFreePDFDialog(Status_Form);
 end;
 
 procedure QL;
@@ -2945,7 +2951,7 @@ begin
   if not Assigned(Status_Form) then
     Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poMainFormCenter;
-  Status_Form.ShowModal;
+  ShowFreePDFDialog(Status_Form);
 end;
 
 procedure TFreePDF64_Form.Statusinformationen1Click(Sender: TObject);
@@ -2954,7 +2960,7 @@ begin
   if not Assigned(Status_Form) then
     Application.CreateForm(TStatus_Form, Status_Form);
   Status_Form.Position := poScreenCenter;
-  Status_Form.ShowModal;
+  ShowFreePDFDialog(Status_Form);
 end;
 
 function UniInputQuery(const ACaption, APrompt: string;
@@ -3024,6 +3030,7 @@ begin
   try
     Form.BorderStyle := bsDialog;
     Form.Caption := ACaption;
+    ApplyFreePDFDialogFont(Form);
     Form.Canvas.Font := Form.Font;
 
     // Basisgröße
@@ -3324,7 +3331,7 @@ begin
   begin
     // Form soll mittig angezeigt werden.
     Wasserzeichen_Form.Position := poMainFormCenter;
-    if Wasserzeichen_Form.ShowModal <> mrOk then Exit;
+    if ShowFreePDFDialog(Wasserzeichen_Form) <> mrOk then Exit;
     ABBRUCH := False;
 
     if Wasserzeichen_Form.bgWatermark.Checked then
@@ -3714,7 +3721,7 @@ begin
     Application.CreateForm(TAnleitung_Form, Anleitung_Form);
   Anleitung_Form.Position := poMainFormCenter;
   Anleitung_Form.PrepareForShow;
-  Anleitung_Form.ShowModal;
+  ShowFreePDFDialog(Anleitung_Form);
 end;
 
 procedure TFreePDF64_Form.Favoritenspeichern1Click(Sender: TObject);
@@ -11214,6 +11221,57 @@ begin
   end;
 end;
 
+// Bildschirmfonts besitzen die DPI ihres Quellfonts. Hoehe nur einmal
+// in die Ziel-DPI umrechnen; kein doppeltes Skalieren durch Assign.
+procedure AssignScaledInterfaceFont(ADest, ASource: TFont; APPI: Integer);
+var H: Integer;
+begin
+  APPI := Max(1, APPI);
+  H := MulDiv(ASource.Height, APPI, Max(1, ASource.PixelsPerInch));
+  ADest.Assign(ASource);
+  ADest.PixelsPerInch := APPI;
+  ADest.Height := H;
+end;
+
+procedure TFreePDF64_Form.UpdateFavoriteMenuFont(Side: Integer);
+var Box: TListBox;
+begin
+  if Side = 1 then Box := FavLbL else Box := FavLbR;
+  Box.ParentFont := False;
+  AssignScaledInterfaceFont(Box.Font, Screen.MenuFont, Box.CurrentPPI);
+  Box.Font.Color := clBtnText;
+end;
+
+procedure TFreePDF64_Form.UpdateHistoryPopupFont(Side: Integer);
+var Box: TListBox; N: string;
+begin
+  Box := FHistoryLists[Side];
+  Box.ParentFont := False;
+  case FHistoryFontMode of
+    1: AssignScaledInterfaceFont(Box.Font, Screen.MenuFont, Box.CurrentPPI);
+    2:
+      begin
+        N := FHistoryFontName;
+        if Screen.Fonts.IndexOf(N) < 0 then N := 'Segoe UI';
+        Box.Font.PixelsPerInch := Box.CurrentPPI;
+        Box.Font.Name := N;
+        Box.Font.Size := FHistoryFontSize;
+        Box.Font.Style := FHistoryFontStyle;
+      end;
+  else
+    // Wie die Dateiliste des jeweiligen Fensters, auch im ZIP-Modus.
+    if Assigned(FZipViews[Side]) then
+      AssignScaledInterfaceFont(Box.Font, FZipViews[Side].ListView.Font, Box.CurrentPPI)
+    else if Side = 1 then
+      AssignScaledInterfaceFont(Box.Font, LMDShellList1.Font, Box.CurrentPPI)
+    else
+      AssignScaledInterfaceFont(Box.Font, LMDShellList2.Font, Box.CurrentPPI);
+  end;
+  Box.Font.Color := clBtnText;
+  AssignScaledInterfaceFont(FHistorySearch[Side].Font, Box.Font,
+    FHistorySearch[Side].CurrentPPI);
+end;
+
 procedure TFreePDF64_Form.ShowHistoryPopup(Side: Integer);
 var
   Box: TListBox;
@@ -11240,15 +11298,14 @@ begin
   begin
     Btn := HistoryBtnL;
     Folder := LMDShellFolder1;
-    Box.Font.Assign(FavLbL.Font);
   end
   else
   begin
     Btn := HistoryBtnR;
     Folder := LMDShellFolder2;
-    Box.Font.Assign(FavLbR.Font);
   end;
   if not Btn.Visible or not Btn.Enabled then Exit;
+  UpdateHistoryPopupFont(Side);
   Entry := '';
   if Assigned(FZipViews[Side]) then
     Entry := ExtractFileDir(FZipViews[Side].RootArchivePath)
@@ -11266,7 +11323,6 @@ begin
   end;
 
   Search.Text := '';
-  Search.Font.Assign(Box.Font);
   Box.Items.Assign(FHistoryEntries[Side]);
   PPI := CurrentPPI;
   if PPI <= 0 then PPI := 96;
@@ -12044,7 +12100,7 @@ begin
   if not Assigned(Info_Form) then
     Application.CreateForm(TInfo_Form, Info_Form);
   Info_Form.Position := poScreenCenter;
-  Info_Form.ShowModal;
+  ShowFreePDFDialog(Info_Form);
 end;
 
 procedure TFreePDF64_Form.berFreePDF641Click(Sender: TObject);
@@ -12056,7 +12112,7 @@ procedure TFreePDF64_Form.berwachung1Click(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
   FreePDF64_Notify.Position := poScreenCenter;
-  FreePDF64_Notify.ShowModal;
+  ShowFreePDFDialog(FreePDF64_Notify);
 end;
 
 // Bestätigung vor dem Kopieren oder Bewegen zwischen den Dateilisten.
@@ -12201,10 +12257,7 @@ begin
     Dlg.HandleNeeded;
     PPI := Dlg.CurrentPPI;
     if PPI <= 0 then PPI := 96;
-    Dlg.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
-      Dlg.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height,
-        PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+    ApplyFreePDFDialogFont(Dlg);
     W := S(500);
     Dlg.ClientWidth := W;
     Info := TLabel.Create(Dlg);
@@ -12352,9 +12405,7 @@ begin
     PPI := Dlg.CurrentPPI;
     if PPI <= 0 then
       PPI := 96;
-    Dlg.Font.Assign(FreePDF64_Form.LMDShellList1.Font);
-    if FreePDF64_Form.LMDShellList1.CurrentPPI > 0 then
-      Dlg.Font.Height := MulDiv(FreePDF64_Form.LMDShellList1.Font.Height, PPI, FreePDF64_Form.LMDShellList1.CurrentPPI);
+    ApplyFreePDFDialogFont(Dlg);
     W := S(500);
     Dlg.ClientWidth := W;
     Dlg.ClientHeight := S(244);
@@ -13586,7 +13637,12 @@ begin
   CF.Flags := CF_SCREENFONTS or CF_INITTOLOGFONTSTRUCT or
     CF_FORCEFONTEXIST or CF_LIMITSIZE;
   CF.nSizeMin := 8;
-  if B.Tag = 1 then CF.nSizeMax := 24 else CF.nSizeMax := 12;
+  case B.Tag of
+    1, 4: CF.nSizeMax := 24;
+    3: CF.nSizeMax := 10; // feste Dialoglayouts: wie bei TC kompakt halten
+  else
+    CF.nSizeMax := 12;
+  end;
   if not Winapi.CommDlg.ChooseFont(CF) then Exit;
 
   N := string(PChar(@LF.lfFaceName[0]));
@@ -13612,8 +13668,12 @@ begin
   L.Font.Style := Styles;
   L.Tag := 1;
   Info.Caption := InterfaceFontStyleText(L.Font);
-  // Die gewaehlte Schriftgruppe sofort aktualisieren, ohne INI-Schreibzugriff.
-  ApplyInterfaceFont(B.Tag, N, S, Styles);
+  if B.Tag = 4 then Info.Caption := 'Eigene Schrift: ' + Info.Caption;
+  // Hauptfenster und Dateilisten sofort aktualisieren, ohne INI-Schreibzugriff.
+  if B.Tag in [1, 2] then
+    ApplyInterfaceFont(B.Tag, N, S, Styles)
+  else if B.Tag = 4 then
+    TComboBox(B.Owner.FindComponent('HistoryFontMode')).ItemIndex := 2;
 end;
 
 procedure TFreePDF64_Form.SchriftZusatzabstandChange(Sender: TObject);
@@ -13678,16 +13738,18 @@ procedure TFreePDF64_Form.SchriftartenClick(Sender: TObject);
 var
   D: TForm;
   G: TGroupBox;
-  L, Info, Nav, Status: TLabel;
+  L, Info: TLabel;
   B: TButton;
-  Spacing, IconSize: TComboBox;
-  I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex,
-    FirstNavIndex, FirstStatusIndex: Integer;
-  PreviewY, SpacingY, IconY, ListGroupH, MainGroupY, MainGroupH, FooterY: Integer;
+  Spacing, IconSize, HistoryMode: TComboBox;
+  I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex: Integer;
+  PreviewY, SpacingY, IconY, ListGroupH, MainGroupY, MainGroupH, HistoryY, HistoryH, FooterY: Integer;
   Ini: TIniFile;
   OriginalTargets: TList<TFont>;
   OriginalFonts: TObjectList<TFont>;
   Accepted: Boolean;
+  DialogFontName: string;
+  DialogFontSize: Integer;
+  DialogFontStyle: TFontStyles;
   OriginalIconSize, OriginalSpacing: Integer;
   RememberFont: TProc<TFont>;
   function PX(N: Integer): Integer;
@@ -13726,10 +13788,6 @@ begin
     VisitInterfaceFonts(2, RememberFont);
     FirstListIndex := OriginalTargets.Count;
     VisitInterfaceFonts(1, RememberFont);
-    FirstNavIndex := OriginalTargets.Count;
-    VisitInterfaceFonts(3, RememberFont);
-    FirstStatusIndex := OriginalTargets.Count;
-    VisitInterfaceFonts(4, RememberFont);
     RememberFont := nil;
     D.Scaled := False;
     D.Position := poOwnerFormCenter;
@@ -13744,6 +13802,10 @@ begin
     D.Font.PixelsPerInch := DialogPPI;
     D.Font.Height := MulDiv(Einstellungen_Form.Font.Height, DialogPPI,
       Max(1, Einstellungen_Form.Font.PixelsPerInch));
+    GetFreePDFDialogFont(DialogFontName, DialogFontSize, DialogFontStyle);
+    D.Font.Name := DialogFontName;
+    D.Font.Size := DialogFontSize;
+    D.Font.Style := DialogFontStyle;
     ButtonW := MulDiv(Einstellungen_Form.OKBitBtn1.Width, DialogPPI, SettingsPPI);
     ButtonH := MulDiv(Einstellungen_Form.OKBitBtn1.Height, DialogPPI, SettingsPPI);
     // Kompakte Anordnung ohne Verkleinerung der Standardbuttons.
@@ -13753,21 +13815,23 @@ begin
     IconY := SpacingY + PX(28);
     ListGroupH := IconY + PX(26) + PX(5);
     MainGroupY := PX(6) + ListGroupH + PX(6);
-    // Hauptfenster, Navigation und Statuszeilen sind auf 12 pt begrenzt.
     MainGroupH := PreviewY + PX(30) + PX(5);
-    FooterY := MainGroupY + 3 * MainGroupH + 2 * PX(6) + PX(8);
+    HistoryY := MainGroupY + 2 * (MainGroupH + PX(6));
+    HistoryH := PreviewY + PX(42) + PX(32);
+    FooterY := HistoryY + HistoryH + PX(8);
     for I := 1 to 4 do
     begin
       G := TGroupBox.Create(D);
       G.Parent := D;
       if I = 1 then G.SetBounds(PX(8), PX(6), PX(486), ListGroupH)
+      else if I = 4 then G.SetBounds(PX(8), HistoryY, PX(486), HistoryH)
       else G.SetBounds(PX(8), MainGroupY + (I - 2) * (MainGroupH + PX(6)),
         PX(486), MainGroupH);
       case I of
         1: G.Caption := 'Schrift Dateiliste';
         2: G.Caption := 'Schrift Hauptfenster';
-        3: G.Caption := 'Schrift Laufwerksleisten, Registerkarten und Funktionstasten';
-        4: G.Caption := 'Schrift Statuszeilen';
+        3: G.Caption := 'Schrift Dialogfenster';
+        4: G.Caption := 'Verzeichnis-History (Schriftquelle)';
       end;
       Info := TLabel.Create(D);
       Info.Name := 'Info' + IntToStr(I);
@@ -13779,15 +13843,16 @@ begin
       B.Parent := G;
       B.SetBounds(PX(472) - ButtonW, PX(12), ButtonW, ButtonH);
       B.Caption := 'Schrift ändern';
+      if I = 4 then B.Caption := 'Eigene Schrift';
       B.Tag := I;
       B.OnClick := SchriftVorschauClick;
       L := TLabel.Create(D);
       L.Name := 'Preview' + IntToStr(I);
       L.Parent := G;
       L.AutoSize := False;
-      if I = 1 then L.SetBounds(PX(12), PreviewY, PX(460), PX(42))
+      if I in [1, 4] then L.SetBounds(PX(12), PreviewY, PX(460), PX(42))
       else L.SetBounds(PX(12), PreviewY, PX(460), PX(30));
-      L.Caption := 'Aa Bb Cc Dd Ee Ff 0123456789 äöüÄÖÜß';
+      L.Caption := 'Aa Bb Cc 0123456789 äöüÄÖÜß';
       L.ParentFont := False;
       L.Font.PixelsPerInch := DialogPPI;
       if I = 1 then
@@ -13798,23 +13863,38 @@ begin
       end
       else if I = 2 then
       begin
-        L.Font.Name := LMDShellTree1.Font.Name;
-        L.Font.Size := LMDShellTree1.Font.Size;
-        L.Font.Style := LMDShellTree1.Font.Style;
+        L.Font.Name := Font.Name;
+        L.Font.Size := Font.Size;
+        L.Font.Style := Font.Style;
       end
       else if I = 3 then
       begin
-        L.Font.Name := Btn_View.Font.Name;
-        L.Font.Size := Btn_View.Font.Size;
-        L.Font.Style := Btn_View.Font.Style;
+        L.Font.Name := DialogFontName;
+        L.Font.Size := DialogFontSize;
+        L.Font.Style := DialogFontStyle;
       end
       else
       begin
-        L.Font.Name := StatusBar_Left.Font.Name;
-        L.Font.Size := StatusBar_Left.Font.Size;
-        L.Font.Style := StatusBar_Left.Font.Style;
+        L.Font.Name := FHistoryFontName;
+        L.Font.Size := FHistoryFontSize;
+        L.Font.Style := FHistoryFontStyle;
       end;
       Info.Caption := InterfaceFontStyleText(L.Font);
+      if I = 4 then
+      begin
+        Info.Caption := 'Eigene Schrift: ' + Info.Caption;
+        // Die Musterzeile zeigt die gespeicherte eigene History-Schrift.
+        // Die Schriftquelle wird getrennt gespeichert.
+        HistoryMode := TComboBox.Create(D);
+        HistoryMode.Name := 'HistoryFontMode';
+        HistoryMode.Parent := G;
+        HistoryMode.Style := csDropDownList;
+        HistoryMode.SetBounds(PX(12), PreviewY + PX(43), PX(460), PX(26));
+        HistoryMode.Items.Add('Wie Dateiliste (Standard)');
+        HistoryMode.Items.Add('Windows-Menüschrift (wie Favoriten)');
+        HistoryMode.Items.Add('Eigene Schrift (Muster oben)');
+        HistoryMode.ItemIndex := FHistoryFontMode;
+      end;
       if I = 1 then
       begin
         L := TLabel.Create(D);
@@ -13868,14 +13948,30 @@ begin
     try
       Ini.WriteInteger('InterfaceFonts', 'ExtraRowSpacing', Spacing.ItemIndex);
       Ini.WriteInteger('InterfaceFonts', 'IconSize', FileIconSizeAtIndex(IconSize.ItemIndex));
-      for I := 1 to 4 do
+      for I := 1 to 2 do
       begin
         L := TLabel(D.FindComponent('Preview' + IntToStr(I)));
-        if L.Tag = 0 then Continue;
+        if (I = 1) and (L.Tag = 0) then Continue;
         Ini.WriteString('InterfaceFonts', 'Name' + IntToStr(I), L.Font.Name);
         Ini.WriteInteger('InterfaceFonts', 'Size' + IntToStr(I), L.Font.Size);
         Ini.WriteInteger('InterfaceFonts', 'Style' + IntToStr(I), InterfaceFontStyleToInt(L.Font.Style));
       end;
+      // Eigene Schluessel: Name3/Name4 alter Versionen waren Navigation/Status.
+      L := TLabel(D.FindComponent('Preview3'));
+      Ini.WriteString('InterfaceFonts', 'DialogName', L.Font.Name);
+      Ini.WriteInteger('InterfaceFonts', 'DialogSize', L.Font.Size);
+      Ini.WriteInteger('InterfaceFonts', 'DialogStyle', InterfaceFontStyleToInt(L.Font.Style));
+      SetFreePDFDialogFont(L.Font.Name, L.Font.Size, L.Font.Style);
+      L := TLabel(D.FindComponent('Preview4'));
+      FHistoryFontMode := EnsureRange(HistoryMode.ItemIndex, 0, 2);
+      FHistoryFontName := L.Font.Name;
+      FHistoryFontSize := L.Font.Size;
+      FHistoryFontStyle := L.Font.Style;
+      Ini.WriteInteger('InterfaceFonts', 'HistoryFontMode', FHistoryFontMode);
+      Ini.WriteString('InterfaceFonts', 'HistoryFontName', FHistoryFontName);
+      Ini.WriteInteger('InterfaceFonts', 'HistoryFontSize', FHistoryFontSize);
+      Ini.WriteInteger('InterfaceFonts', 'HistoryFontStyle',
+        InterfaceFontStyleToInt(FHistoryFontStyle));
     finally
       Ini.Free;
     end;
@@ -13894,12 +13990,8 @@ begin
       // Nur bei tatsaechlich gewaehlter Schrift ist eine Ruecknahme noetig.
       L := TLabel(D.FindComponent('Preview1'));
       Info := TLabel(D.FindComponent('Preview2'));
-      Nav := TLabel(D.FindComponent('Preview3'));
-      Status := TLabel(D.FindComponent('Preview4'));
       if (Assigned(L) and (L.Tag <> 0)) or
-         (Assigned(Info) and (Info.Tag <> 0)) or
-         (Assigned(Nav) and (Nav.Tag <> 0)) or
-         (Assigned(Status) and (Status.Tag <> 0)) then
+         (Assigned(Info) and (Info.Tag <> 0)) then
       begin
         DisableAlign;
         try
@@ -13907,11 +13999,7 @@ begin
           if Assigned(Info) and (Info.Tag <> 0) then
             RestoreFontRange(0, FirstListIndex);
           if Assigned(L) and (L.Tag <> 0) then
-            RestoreFontRange(FirstListIndex, FirstNavIndex);
-          if Assigned(Nav) and (Nav.Tag <> 0) then
-            RestoreFontRange(FirstNavIndex, FirstStatusIndex);
-          if Assigned(Status) and (Status.Tag <> 0) then
-            RestoreFontRange(FirstStatusIndex, OriginalTargets.Count);
+            RestoreFontRange(FirstListIndex, OriginalTargets.Count);
         finally
           EnableAlign;
         end;
@@ -13922,8 +14010,11 @@ begin
           ApplyInterfaceRowSpacing;
           RedrawFileListSettings;
         end;
-        if Assigned(Nav) and (Nav.Tag <> 0) then RefreshNavigationFontLayout;
-        if Assigned(Status) and (Status.Tag <> 0) then RefreshStatusFontLayout;
+        if Assigned(Info) and (Info.Tag <> 0) then
+        begin
+          RefreshNavigationFontLayout;
+          RefreshStatusFontLayout;
+        end;
       end;
     end;
     D.Free;
@@ -13971,25 +14062,26 @@ begin
   AVisit(LMDShellTree1.Font);
   AVisit(LMDShellTree2.Font);
 
-  AVisit(FavLbL.Font);
-  AVisit(FavLbR.Font);
   for I := 0 to ComponentCount-1 do
     if Components[I] is TSpeedButton then
     begin
-      // F2 bis F8 gehoeren exklusiv zur Navigationsschrift.
-      if (TSpeedButton(Components[I]).Parent <> PanelBottom) or
-         (Components[I] = FBottomToggle) then AVisit(TSpeedButton(Components[I]).Font);
+      // Menue-Abschlusszeilen werden beim Oeffnen aus der Windows-Menueschrift gesetzt.
+      // F2 bis F8 werden in der internen Navigationsgruppe besucht.
+      if (Components[I] <> FFavoriteAdd[1]) and (Components[I] <> FFavoriteAdd[2]) and
+         ((TSpeedButton(Components[I]).Parent <> PanelBottom) or
+          (Components[I] = FBottomToggle)) then AVisit(TSpeedButton(Components[I]).Font);
     end
     else if Components[I] is TButton then AVisit(TButton(Components[I]).Font)
     else if Components[I] is TBitBtn then AVisit(TBitBtn(Components[I]).Font);
-  // Navigation und Statuszeilen haben unabhaengige Schriftgruppen.
+  // Interne Untergruppen bleiben fuer die DPI-/Start-Neuinitialisierung erhalten,
+  // sind aber jetzt Teil der gemeinsamen Hauptfensterschrift.
+  VisitInterfaceFonts(3, AVisit);
+  VisitInterfaceFonts(4, AVisit);
 end;
 
 procedure TFreePDF64_Form.RefreshInterfaceFontLayout;
 var Side: Integer;
 begin
-  if Assigned(FHistoryLists[1]) then FHistoryLists[1].Font.Assign(FavLbL.Font);
-  if Assigned(FHistoryLists[2]) then FHistoryLists[2].Font.Assign(FavLbR.Font);
   for Side := 1 to 2 do
   begin
     FSizeColumnDirty[Side] := True;
@@ -14080,6 +14172,12 @@ begin
     EnableAlign;
   end;
   case AGroup of
+    2:
+      begin
+        RefreshNavigationFontLayout;
+        RefreshStatusFontLayout;
+        RefreshInterfaceFontLayout;
+      end;
     3: RefreshNavigationFontLayout;
     4: RefreshStatusFontLayout;
   else
@@ -14163,9 +14261,9 @@ end;
 procedure TFreePDF64_Form.ApplyInterfaceFonts;
 var
   Ini: TIniFile;
-  ListName, MainName, NavName, StatusName: string;
-  ListSize, MainSize, NavSize, StatusSize: Integer;
-  ListStyle, MainStyle, NavStyle, StatusStyle: TFontStyles;
+  ListName, MainName, MainKey: string;
+  ListSize, MainSize: Integer;
+  ListStyle, MainStyle: TFontStyles;
   HasInterfaceFonts: Boolean;
 begin
   Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
@@ -14176,38 +14274,42 @@ begin
     ListName := Ini.ReadString('InterfaceFonts', 'Name1', '');
     ListSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size1', 10), 8, 24);
     ListStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style1', 0));
-    MainName := Ini.ReadString('InterfaceFonts', 'Name2', '');
-    MainSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size2', 10), 8, 12);
-    MainStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style2', 0));
-    NavName := Ini.ReadString('InterfaceFonts', 'Name3', 'Aptos Display');
-    if NavName = '' then NavName := 'Aptos Display';
-    NavSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size3', 10), 8, 12);
-    NavStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style3', 0));
-    StatusName := Ini.ReadString('InterfaceFonts', 'Name4', 'Aptos Display');
-    if StatusName = '' then StatusName := 'Aptos Display';
-    StatusSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size4', 10), 8, 12);
-    StatusStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style4', 0));
+    // Vorhandene Hauptfensterschrift hat Vorrang, ansonsten die ehemalige
+    // Navigationsschrift (danach Statusschrift), zuletzt Aptos Display 10.
+    MainKey := '2';
+    if Ini.ReadString('InterfaceFonts', 'Name2', '') = '' then
+    begin
+      MainKey := '3';
+      if Ini.ReadString('InterfaceFonts', 'Name3', '') = '' then MainKey := '4';
+    end;
+    MainName := Ini.ReadString('InterfaceFonts', 'Name' + MainKey, 'Aptos Display');
+    if MainName = '' then MainName := 'Aptos Display';
+    MainSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size' + MainKey, 10), 8, 12);
+    MainStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style' + MainKey, 0));
+    FHistoryFontMode := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'HistoryFontMode', 0), 0, 2);
+    FHistoryFontName := Ini.ReadString('InterfaceFonts', 'HistoryFontName', 'Aptos Display');
+    if Screen.Fonts.IndexOf(FHistoryFontName) < 0 then FHistoryFontName := 'Segoe UI';
+    FHistoryFontSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'HistoryFontSize', 10), 8, 24);
+    FHistoryFontStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'HistoryFontStyle', 0));
   finally
     Ini.Free;
   end;
   if ListName <> '' then ApplyInterfaceFont(1, ListName, ListSize, ListStyle);
-  if MainName <> '' then ApplyInterfaceFont(2, MainName, MainSize, MainStyle);
-  ApplyInterfaceFont(3, NavName, NavSize, NavStyle);
-  ApplyInterfaceFont(4, StatusName, StatusSize, StatusStyle);
+  ApplyInterfaceFont(2, MainName, MainSize, MainStyle);
   if HasInterfaceFonts then ApplyFileIconSize(FFileIconSize);
 end;
 
 procedure TFreePDF64_Form.Einstellungen1Click(Sender: TObject);
 begin
   // Aufruf der Einstellungen-Form
-  Einstellungen_Form.ShowModal;
+  ShowFreePDFDialog(Einstellungen_Form);
 end;
 
 procedure TFreePDF64_Form.Einstellungenndern2Click(Sender: TObject);
 begin
   // Aufruf der Einstellungen-Form
   Einstellungen_Form.Position := poScreenCenter;
-  Einstellungen_Form.ShowModal;
+  ShowFreePDFDialog(Einstellungen_Form);
 end;
 
 procedure TFreePDF64_Form.Exit1Click(Sender: TObject);
@@ -14597,8 +14699,9 @@ begin
   if (MaxWidth <= 0) or (MaxHeight <= 0) then Exit;
 
   HasItems := Box.Items.Count > 0;
+  UpdateFavoriteMenuFont(Side);
   Box.Canvas.Font.Assign(Box.Font);
-  AddButton.Font.Assign(Box.Font);
+  AssignScaledInterfaceFont(AddButton.Font, Box.Font, AddButton.CurrentPPI);
   AddButton.Margin := MulDiv(8, PPI, 96);
   ListWidth := MulDiv(60, PPI, 96);
   for I := 0 to Box.Items.Count - 1 do
@@ -14804,7 +14907,7 @@ begin
   if not Assigned(Favoriten_Form) then
     Application.CreateForm(TFavoriten_Form, Favoriten_Form);
   PositionFavoriteDialog(Favoriten_Form, FavLinks);
-  Favoriten_Form.ShowModal;
+  ShowFreePDFDialog(Favoriten_Form);
   Favoritenspeichern1Click(Self);
 end;
 
@@ -14820,7 +14923,7 @@ begin
   if not Assigned(Favoriten2_Form) then
     Application.CreateForm(TFavoriten2_Form, Favoriten2_Form);
   PositionFavoriteDialog(Favoriten2_Form, FavRechts);
-  Favoriten2_Form.ShowModal;
+  ShowFreePDFDialog(Favoriten2_Form);
   Favoritenspeichern1Click(Self);
 end;
 
@@ -20513,7 +20616,7 @@ begin
   if not Assigned(Einstellungen_Hilfe_Form) then
     Application.CreateForm(TEinstellungen_Hilfe_Form, Einstellungen_Hilfe_Form);
   Einstellungen_Hilfe_Form.Position := poScreenCenter;
-  Einstellungen_Hilfe_Form.ShowModal;
+  ShowFreePDFDialog(Einstellungen_Hilfe_Form);
 end;
 
 procedure TFreePDF64_Form.SuchenHistorylschen1Click(Sender: TObject);
@@ -21475,6 +21578,7 @@ begin
     if FHistoryMenuActive then Winapi.Windows.EndMenu;
     HideHistoryPopup(1);
     HideHistoryPopup(2);
+    FavClose;
   end;
   UpdatePrinterStatus(True);
 end;
@@ -24717,9 +24821,9 @@ begin
       Popup.PopupMode := pmExplicit;
       Popup.PopupParent := Self;
       Popup.Color := clBtnFace;
-      // Alt+F1/F2-Auswahl behält die bisherige Hauptfensterschrift.
-      if Side = 1 then Popup.Font.Assign(FavLbL.Font)
-      else Popup.Font.Assign(FavLbR.Font);
+      // Laufwerksauswahl gehoert zur Hauptfensterschrift, nicht zur Favoriten-Menueschrift.
+      if Popup.CurrentPPI <> Self.CurrentPPI then Popup.ScaleForPPI(Self.CurrentPPI);
+      AssignScaledInterfaceFont(Popup.Font, FDriveBars[Side].Font, Popup.CurrentPPI);
       // Bereits vorhandene Laufwerkssymbole nutzen, ohne Shell-Abfragen.
       Popup.DriveIcons := TImageList.Create(Popup);
       Popup.DriveIcons.Width := MulDiv(16, Self.CurrentPPI, 96);
@@ -25337,16 +25441,13 @@ begin
   FavLbR.IntegralHeight := False;
   FavLbL.ParentFont := False;
   FavLbR.ParentFont := False;
-  FavLbL.Font.Assign(LMDShellList1.Font);
-  FavLbR.Font.Assign(LMDShellList2.Font);
+  UpdateFavoriteMenuFont(1);
+  UpdateFavoriteMenuFont(2);
   FavLbL.Color := clBtnFace;
   FavLbR.Color := clBtnFace;
   FavLbL.Font.Color := clBtnText;
   FavLbR.Font.Color := clBtnText;
 
-  // Verzeichnis-History und Favoriten verwenden exakt dieselbe Schrift.
-  FHistoryLists[1].Font.Assign(FavLbL.Font);
-  FHistoryLists[2].Font.Assign(FavLbR.Font);
 
   // Einheitliche Schrift fuer die Statuszeilen (auch im ZIP-Modus).
   StatusBar_Left.UseSystemFont := False;
@@ -25872,6 +25973,7 @@ begin
     FBottomToggle.Align := alRight;
     FBottomToggle.Width := MulDiv(26, CurrentPPI, 96);
     FBottomToggle.Caption := '▼';
+    FBottomToggle.Font.Assign(Btn_View.Font);
     FBottomToggle.Hint := 'Ausgabebereich ein-/ausklappen';
     FBottomToggle.ShowHint := True;
     FBottomToggle.OnClick := ToggleBottomDetails;
@@ -29029,7 +29131,7 @@ begin
   Popup_Aufruf := False;
 
   // Form soll mittig angezeigt werden.
-  Auswahl_Form.ShowModal;
+  ShowFreePDFDialog(Auswahl_Form);
   // Wenn Abbrechen geklickt wurde...
   if ABBRUCH = True then
     Exit;
@@ -29499,7 +29601,7 @@ begin
 
   // Form soll mittig angezeigt werden.
   FreePDF64_Notify.Position := poMainFormCenter;
-  FreePDF64_Notify.ShowModal;
+  ShowFreePDFDialog(FreePDF64_Notify);
 
   UpdatePrinterStatus;
 end;
@@ -29550,7 +29652,7 @@ procedure TFreePDF64_Form.MonitoringBtnClick(Sender: TObject);
 begin
   // Form soll mittig angezeigt werden.
   FreePDF64_Notify.Position := poMainFormCenter;
-  FreePDF64_Notify.ShowModal;
+  ShowFreePDFDialog(FreePDF64_Notify);
 
   UpdatePrinterStatus;
 end;
@@ -32686,8 +32788,6 @@ begin
     Dlg.BorderIcons := [biSystemMenu];
     Dlg.Position := poScreenCenter;
     Dlg.Scaled := True;
-    Dlg.Font.Name := 'Segoe UI';
-    Dlg.Font.Size := 10;
     Dlg.Color := clWindow;
 
     { DPI der aktuellen VCL-Umgebung ermitteln }
@@ -32695,6 +32795,8 @@ begin
     PPI := Dlg.CurrentPPI;
     if PPI <= 0 then
       PPI := 96;
+
+    ApplyFreePDFDialogFont(Dlg);
 
     { Fenstergröße in logischen 96-DPI-Pixeln }
     W := S(660);

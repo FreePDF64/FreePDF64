@@ -3,6 +3,7 @@
 uses
   Winapi.Windows,
   Winapi.Messages,
+  uFreePDFDialogFonts in 'uFreePDFDialogFonts.pas',
   uFreePDFSearchProcess in 'uFreePDFSearchProcess.pas',
   uPortableViewerLauncher in 'uPortableViewerLauncher.pas',
   uFreePDFImagePDF in 'uFreePDFImagePDF.pas',
