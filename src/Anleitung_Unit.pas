@@ -329,7 +329,7 @@ begin
     'Der Mauszeiger über einer Registerkarte zeigt den vollständigen Pfad. Beim Wechsel normaler Registerkarten werden Cursorposition, sichtbarer Listenbereich, Sortierung und rote Markierungen innerhalb der Sitzung gespeichert. ZIP-Archive können ebenfalls in Registerkarten geöffnet und beim Wechsel erneut angezeigt werden.');
   FChapters.Add('Dateioperationen');
   FContent.Add('@Dateien öffnen und umbenennen' + #10 +
-    'F2|Umbenennen.' + #10 +
+    'F2|Ausgewählte Datei oder ausgewählten Ordner umbenennen (auch innerhalb eines beschreibbaren ZIP-Archivs).' + #10 +
     'F3|PS/PDF/Bilder sowie Textdateien anzeigen. Archive (ZIP, GZ, TGZ, TAR, TAR.GZ) mit Enter öffnen.' + #10 +
     'F4|Im Editor öffnen.' + #10 +
     '@Dateien und Ordner verwalten' + #10 +
@@ -350,6 +350,7 @@ begin
   FContent.Add('Alt+F5|Packen (nur ZIP).' + #10 +
     'Alt+F9|Entpacken.' + #10 +
     'Enter|Archive und Archiveinträge öffnen.' + #10 +
+    'F2|Datei oder Ordner im geöffneten ZIP umbenennen. Bei Ordnern werden alle enthaltenen Einträge mit umbenannt. Vorhandene Namen werden nicht überschrieben; das Archiv wird erst nach erfolgreicher Prüfung ersetzt.' + #10 +
     'F3 / F4|Vorschau bzw. Editor. Archive selbst werden nicht als Text angezeigt.' + #10 +
     'F5 / F6|Dateien aus dem Archiv kopieren; Bewegen nur bei ZIP.' + #10 +
     'Leertaste|Archiveintrag markieren oder entmarkieren; beim Markieren eines Archivordners zusätzlich seine unkomprimierte Größe anzeigen.' + #10 +
@@ -362,7 +363,7 @@ begin
     'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.' + #10 +
     '@Verschachtelte Archive' + #10 +
     'Doppelklick oder Enter|Ein unterstütztes Archiv innerhalb eines Archivs direkt in derselben FreePDF64-Dateiliste öffnen, auch über mehrere Ebenen.' + #10 +
-    'Innere Archive sind schreibgeschützt. Vorschau (F3), Schnellsuche und Kopieren (F5) in normale Verzeichnisse sind möglich. Bearbeiten, Bewegen, Löschen und Kopieren in innere Archive sind nicht möglich.' + #10 +
+    'Innere Archive sind schreibgeschützt. Vorschau (F3), Schnellsuche und Kopieren (F5) in normale Verzeichnisse sind möglich. Umbenennen, Bearbeiten, Bewegen, Löschen und Kopieren in innere Archive sind nicht möglich.' + #10 +
     '@Temporäre Arbeitsdateien' + #10 +
     'FreePDF64 bereinigt nicht mehr benötigte eigene ZIP-Tempordner automatisch, soweit das gefahrlos möglich ist. Bei älteren oder nicht eindeutig zuordenbaren externen Arbeitskopien kann beim Beenden eine Rückfrage erscheinen.' + #10 +
     'Behalten ist die Standardaktion. Endgültig löschen nur wählen, wenn alle betreffenden externen Programme geschlossen sind und die Dateien nicht mehr benötigt werden. Gesperrte, zur Löschung freigegebene Dateien werden bei einem späteren Start erneut geprüft.');

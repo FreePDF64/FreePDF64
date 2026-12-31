@@ -141,7 +141,8 @@ type
     procedure OpenArchive(const AFileName: string);
     procedure SaveTabState(S: TStrings);
     procedure LoadTabState(S: TStrings; CopyMarks: Boolean = True);
-    procedure ReloadArchive(const FocusName: string = '');
+    procedure ReloadArchive(const FocusName: string = ''; AFocusFile: Boolean = False);
+    function SelectedRenameEntry(out EntryPath, Name: string; out IsFolder: Boolean): Boolean;
     procedure ReloadAfterTransfer;
     procedure ActivateItem;
     procedure NavigateUp;
@@ -1761,7 +1762,7 @@ begin
   List.Invalidate;
 end;
 
-procedure TFreePDFZipList.ReloadArchive(const FocusName: string);
+procedure TFreePDFZipList.ReloadArchive(const FocusName: string; AFocusFile: Boolean);
 var A, P: string; S: Integer; D, Found: Boolean; E: TEntry;
 begin
   A := ArchiveName; P := CurrentPath; S := SortIndex; D := Ascending;
@@ -1774,7 +1775,7 @@ begin
     if Found then Break;
     P := Copy(P, 1, LastDelimiter('/', Copy(P, 1, Length(P)-1)));
   end;
-  CurrentPath := P; SortIndex := S; Ascending := D; Rebuild(FocusName);
+  CurrentPath := P; SortIndex := S; Ascending := D; Rebuild(FocusName, True, AFocusFile);
 end;
 procedure TFreePDFZipList.ReloadAfterTransfer;
 var
@@ -2526,6 +2527,22 @@ begin
     else if Assigned(FOnOpenFile) then FOnOpenFile(Self);
   end;
 end;
+function TFreePDFZipList.SelectedRenameEntry(out EntryPath, Name: string;
+  out IsFolder: Boolean): Boolean;
+var I: Integer;
+begin
+  Result := False;
+  EntryPath := ''; Name := ''; IsFolder := False;
+  I := NativeSelectedIndex;
+  if (I < 0) or (I >= Entries.Count) or Entries[I].IsParent then Exit;
+  // F2 betrifft wie in der normalen Dateiliste nur den Cursor-Eintrag,
+  // niemals implizit die gesamte rote Mehrfachmarkierung.
+  Name := Entries[I].Name;
+  IsFolder := Entries[I].Folder;
+  EntryPath := StringReplace(CurrentPath + Name, '/', '\', [rfReplaceAll]);
+  Result := True;
+end;
+
 function TFreePDFZipList.FocusedFilePath: string;
 var I: Integer;
 begin

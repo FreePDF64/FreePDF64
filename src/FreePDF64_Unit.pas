@@ -1069,6 +1069,7 @@ type
       procedure ZipCopyOut(AMove: Boolean = False);
       procedure ZipCopyIn(AMove: Boolean);
       procedure ZipModify(CreateFolder: Boolean);
+      procedure ZipRename(ASide: Integer);
       procedure ZipOpenFile(Sender: TObject);
       procedure UpdateZipNormalCommands;
       procedure WMSelectionCaption(var Msg: TMessage); message WM_APP + 200;
@@ -3988,6 +3989,21 @@ begin
     begin FZipViews[2].ActivateItem; Exit(True); end;
   end;
   if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
+    (Message.CharCode = VK_F2) and
+    (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) then
+  begin
+    if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then
+    begin
+      if (NativeUInt(Message.KeyData) and $40000000) = 0 then ZipRename(1);
+      Exit(True);
+    end;
+    if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then
+    begin
+      if (NativeUInt(Message.KeyData) and $40000000) = 0 then ZipRename(2);
+      Exit(True);
+    end;
+  end;
+  if FormLoaded and (Screen.ActiveForm = Self) and not TransferUIActive and
     (Message.CharCode in [VK_F3, VK_F4]) and
     (KeyDataToShiftState(Message.KeyData) * [ssShift, ssCtrl, ssAlt] = []) and
     (FActiveListSide in [1, 2]) and Assigned(FZipViews[FActiveListSide]) and
@@ -4336,6 +4352,13 @@ begin
       begin Key := 0; FZipViews[2].SelectArchiveItems; Exit; end;
       if (ActiveControl = LMDShellList1) or (ActiveControl = LMDShellList2) then
       begin Key := 0; Allemarkieren1Click(Sender); Exit; end;
+    end;
+    if (Key = VK_F2) and (Shift = []) and not TransferUIActive then
+    begin
+      if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then
+      begin Key := 0; ZipRename(1); Exit; end;
+      if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then
+      begin Key := 0; ZipRename(2); Exit; end;
     end;
     if (Key in [VK_F3, VK_F4]) and (Shift = []) and
        (FActiveListSide in [1, 2]) and Assigned(FZipViews[FActiveListSide]) and
@@ -8450,6 +8473,16 @@ var
   CenterControl: TWinControl;
   TargetList: TLMDShellList;
 begin
+  if TransferUIActive then Exit;
+  if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then
+  begin ZipRename(1); Exit; end;
+  if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then
+  begin ZipRename(2); Exit; end;
+  // Die Schaltfläche und das Menü arbeiten mit dem aktiven Dateifenster.
+  if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) and
+     not (LMDShellList1.Focused or LMDShellList2.Focused or
+          LMDShellTree1.Focused or LMDShellTree2.Focused) then
+  begin ZipRename(FActiveListSide); Exit; end;
   OldPath := '';
   CenterControl := LMDShellList1;
   TargetList := nil;
@@ -16406,6 +16439,18 @@ begin
       Exit;
     end;
   end;
+  // F2 im Archiv vor der VCL-Menü-/Tastenverarbeitung abfangen.
+  if (Msg.message = WM_KEYDOWN) and (Msg.wParam = VK_F2) and
+     FormLoaded and (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
+     (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0) and
+     (GetKeyState(VK_SHIFT) >= 0) then
+    for Side := 1 to 2 do
+      if Assigned(FZipViews[Side]) and FZipViews[Side].ListView.Focused then
+      begin
+        Handled := True;
+        if (NativeUInt(Msg.lParam) and $40000000) = 0 then ZipRename(Side);
+        Exit;
+      end;
   // Strg+Mausrad nur über dem sichtbaren Memo abfangen, unabhängig vom
   // Tastaturfokus. Keine normale Scroll- oder Nachladeaktion weiterleiten.
   if Msg.message = WM_MOUSEWHEEL then
@@ -16710,7 +16755,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
          (C = FFavoritePopup[2]) then Continue;
       if (C = Btn_Copy) or (C = Btn_Move) or (C = Btn_View) or (C = BtnEditor) or (C = MemoBtnSlot) or (C = MemoBtnHost) or (C = MemoBtn) or
-         (C = Memo1) or (C = Btn_NewFolder) or (C = Btn_Delete) then Continue;
+         (C = Memo1) or (C = Btn_NewFolder) or (C = Btn_Delete) or
+         (C = Btn_Rename) then Continue;
       if (C is TWinControl) and (TWinControl(C).ControlCount > 0) then
         Walk(TWinControl(C))
       else if C.Enabled then
@@ -16731,7 +16777,7 @@ procedure TFreePDF64_Form.ZipTestGuard;
     if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) or
        (M = Eigenschaften1) or (M = FDirectorySizesMenu) or
        (M = Suche2) or (M = ShowFolders1) or
-       (M = Einstellungen1) or (M = Aktualisieren1) then Exit;
+       (M = Einstellungen1) or (M = Aktualisieren1) or (M = Umbenennen1) then Exit;
     // Programmweite Menues einschliesslich aller Untermenues auch im
     // ZIP-Fenster freigeben. Die LMD-Aktionen unter Anderes werden dort
     // ohne Fokus auf eine normale Shell-Liste ausgefuehrt.
@@ -16739,7 +16785,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
     if IsAncestorOf(Schnellsuche1) or IsAncestorOf(Exit1) or
        IsAncestorOf(StartBoxMenu) or IsAncestorOf(Eigenschaften1) or
        IsAncestorOf(Suche2) or IsAncestorOf(ShowFolders1) or
-       IsAncestorOf(Einstellungen1) or IsAncestorOf(Aktualisieren1) then
+       IsAncestorOf(Einstellungen1) or IsAncestorOf(Aktualisieren1) or
+       IsAncestorOf(Umbenennen1) then
     begin
       for J := 0 to M.Count - 1 do GuardMenu(M.Items[J]);
     end
@@ -20883,6 +20930,238 @@ begin
   finally
     Z.Free; ProgressHandler.Free; Names.Free; Entries.Free; Paths.Free; DeleteZipRoot(Root);
     RefreshTransferList(R); RefreshTransferList(L);
+  end;
+end;
+
+// Wie die übrigen ZIP-Schreiboperationen: erst eine separate ZIP-Datei
+// vollständig schreiben und prüfen, erst dann das Original ersetzen.
+procedure RenameZipEntry(const Archive, OldEntry, NewEntry: string; Folder: Boolean);
+var Z, OutZip, CheckZip: TZipFile;
+  Names: TStringList;
+  NewNames: TArray<string>;
+  Headers: TArray<TZipHeader>;
+  Progress: TZipProgressHandler;
+  Empty: TMemoryStream;
+  Root, WorkDir, Tmp, N, Raw, Dest, F, Digest: string;
+  I, Found: Integer;
+  G: TGUID;
+  IsDir, Selected: Boolean;
+  H, CheckHeader: TZipHeader;
+  ArchiveLock: THandle;
+  Attr: DWORD;
+
+  function AtOrBelow(const Path, Parent: string): Boolean;
+  begin
+    Result := SameText(Path, Parent) or
+      SameText(Copy(Path, 1, Length(Parent)+1), Parent + '\');
+  end;
+
+begin
+  if not SameText(ExtractFileExt(Archive), '.zip') then
+    raise Exception.Create('Dieses Archiv ist schreibgeschützt.');
+  if not SafeZipName(OldEntry) or not SafeZipName(NewEntry) then
+    raise Exception.Create('Ungültiger ZIP-Pfad.');
+  if OldEntry = NewEntry then Exit;
+  Z := nil; OutZip := nil; CheckZip := nil; Empty := nil;
+  Names := nil; Progress := nil; Root := ''; Tmp := '';
+  ArchiveLock := LockArchiveMutation;
+  try
+    ReportArchiveProgress('ZIP-Archiv wird geprüft ...', 0, 0);
+    Digest := ZipFileDigest(Archive);
+    Z := TZipFile.Create;
+    Z.Open(Archive, zmRead);
+    Names := TStringList.Create;
+    Names.Sorted := True;
+    Names.CaseSensitive := False;
+    Names.Duplicates := dupError;
+    SetLength(NewNames, Z.FileCount);
+    SetLength(Headers, Z.FileCount);
+    Found := 0;
+    // Vorab alle Namen prüfen, auch implizite Ordner (ohne eigenen
+    // Verzeichniseintrag). Niemals vorhandene Einträge überschreiben.
+    for I := 0 to Z.FileCount - 1 do
+    begin
+      if TransferPreparationCancelled then Abort;
+      Raw := StringReplace(Z.FileNames[I], '/', '\', [rfReplaceAll]);
+      N := ExcludeTrailingPathDelimiter(Raw);
+      if not SafeZipName(N) then
+        raise Exception.Create('Unsicherer ZIP-Eintrag: ' + N);
+      IsDir := Raw[Length(Raw)] = '\';
+      H := Z.FileInfo[I];
+      // Beim Neupacken dürfen verschlüsselte oder besondere Unix-Einträge
+      // (z. B. symbolische Links) nicht stillschweigend verändert werden.
+      if ((H.Flag and 1) <> 0) or
+         (((H.MadeByVersion shr 8) = 3) and
+          ((H.ExternalAttributes shr 28) in [1, 2, 6, 10, 12])) or
+         (IsDir and (H.UncompressedSize64 <> 0)) then
+        raise Exception.Create('Dieses ZIP enthält nicht unterstützte Spezial- oder verschlüsselte Einträge.');
+      Headers[I] := H;
+      Selected := ((N = OldEntry) and (IsDir = Folder)) or
+        (Folder and (Copy(N, 1, Length(OldEntry)+1) = OldEntry + '\'));
+      if Selected then
+      begin
+        Inc(Found);
+        Dest := NewEntry + Copy(N, Length(OldEntry)+1, MaxInt);
+      end
+      else
+      begin
+        if AtOrBelow(N, NewEntry) then
+          raise Exception.Create('Eine Datei oder ein Ordner mit diesem Namen ist bereits vorhanden.');
+        Dest := N;
+      end;
+      if Names.IndexOf(Dest) >= 0 then
+        raise Exception.Create('Mehrdeutiger ZIP-Eintrag: ' + Dest);
+      Names.Add(Dest);
+      NewNames[I] := StringReplace(Dest, '\', '/', [rfReplaceAll]);
+      if IsDir then NewNames[I] := NewNames[I] + '/';
+    end;
+    if (Found = 0) or (not Folder and (Found <> 1)) then
+      raise Exception.Create('Der ZIP-Eintrag wurde nicht eindeutig gefunden.');
+
+    Root := ZipTempRoot;
+    WorkDir := TPath.Combine(Root, 'rename');
+    if not ForceDirectories(WorkDir) then RaiseLastOSError;
+    if CreateGUID(G) <> 0 then
+      raise Exception.Create('Temporärer ZIP-Name konnte nicht erstellt werden.');
+    Tmp := Archive + '.' + GUIDToString(G) + '.tmp';
+    Empty := TMemoryStream.Create;
+    Progress := TZipProgressHandler.Create;
+    OutZip := TZipFile.Create;
+    Z.OnProgress := Progress.Progress;
+    OutZip.OnProgress := Progress.Progress;
+    OutZip.Open(Tmp, zmWrite);
+    OutZip.Comment := Z.Comment;
+    for I := 0 to Z.FileCount - 1 do
+    begin
+      Progress.CurrentName := NewNames[I];
+      ReportArchiveProgress(Progress.CurrentName, I, Z.FileCount);
+      Raw := StringReplace(Z.FileNames[I], '/', '\', [rfReplaceAll]);
+      if Raw[Length(Raw)] = '\' then
+      begin
+        Empty.Clear;
+        OutZip.Add(Empty, NewNames[I], zcStored);
+      end
+      else
+      begin
+        // Jeweils nur eine Datei im Arbeitsverzeichnis. Kein vollständiges
+        // Entpacken auf die Festplatte und kein Start externer Programme.
+        F := TPath.Combine(WorkDir, ExtractFileName(Raw));
+        Z.Extract(I, WorkDir, False);
+        if not FileExists(F) then
+          raise Exception.Create('ZIP-Entpacken fehlgeschlagen: ' + Raw);
+        Attr := GetFileAttributes(PChar(F));
+        if Attr = INVALID_FILE_ATTRIBUTES then RaiseLastOSError;
+        ClearZipFileReadOnly(F, Attr);
+        if Headers[I].ModifiedDateTime <> 0 then
+          if FileSetDate(F, Integer(Headers[I].ModifiedDateTime)) <> 0 then
+            raise Exception.Create('Dateidatum konnte nicht erhalten werden: ' + Raw);
+        if (Attr and FILE_ATTRIBUTE_READONLY) <> 0 then
+          if not SetFileAttributes(PChar(F), Attr) then RaiseLastOSError;
+        if Headers[I].CompressionMethod = 0 then
+          OutZip.Add(F, NewNames[I], zcStored)
+        else OutZip.Add(F, NewNames[I]);
+        ClearZipFileReadOnly(F, GetFileAttributes(PChar(F)));
+        if not System.SysUtils.DeleteFile(F) then RaiseLastOSError;
+      end;
+      if Z.FileComment[I] <> '' then OutZip.FileComment[I] := Z.FileComment[I];
+    end;
+    OutZip.Close;
+    ReportArchiveProgress('Neue ZIP-Datei wird geprüft ...', 0, Length(NewNames));
+    CheckZip := TZipFile.Create;
+    CheckZip.Open(Tmp, zmRead);
+    if CheckZip.FileCount <> Length(NewNames) then
+      raise Exception.Create('Die ZIP-Prüfung ist fehlgeschlagen (Eintragsanzahl).');
+    if CheckZip.Comment <> Z.Comment then
+      raise Exception.Create('Der ZIP-Kommentar konnte nicht erhalten werden.');
+    for I := 0 to High(NewNames) do
+    begin
+      if TransferPreparationCancelled then Abort;
+      CheckHeader := CheckZip.FileInfo[I];
+      if (StringReplace(CheckZip.FileNames[I], '\', '/', [rfReplaceAll]) <> NewNames[I]) or
+         (CheckHeader.UncompressedSize64 <> Headers[I].UncompressedSize64) or
+         (CheckHeader.CRC32 <> Headers[I].CRC32) or
+         (CheckZip.FileComment[I] <> Z.FileComment[I]) then
+        raise Exception.Create('Die ZIP-Prüfung ist fehlgeschlagen: ' + NewNames[I]);
+    end;
+    CheckZip.Close;
+    Z.Close;
+    ReportArchiveProgress('Originalarchiv wird geprüft ...', 0, 0);
+    if ZipFileDigest(Archive) <> Digest then
+      raise Exception.Create('Das ZIP-Archiv wurde zwischenzeitlich geändert.');
+    if TransferPreparationCancelled then Abort;
+    if not Winapi.Windows.MoveFileEx(PChar(Tmp), PChar(Archive),
+      MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
+    Tmp := '';
+  finally
+    try
+      try
+        try CheckZip.Free; finally OutZip.Free; end;
+      finally Z.Free; end;
+    finally
+      Progress.Free; Empty.Free; Names.Free;
+      try
+        if Tmp <> '' then System.SysUtils.DeleteFile(Tmp);
+        DeleteZipRoot(Root);
+      finally UnlockArchiveMutation(ArchiveLock); end;
+    end;
+  end;
+end;
+
+procedure TFreePDF64_Form.ZipRename(ASide: Integer);
+var V, Other: TFreePDFZipList;
+  Archive, Entry, OldName, NewName, Ext, NewEntry: string;
+  IsFolder: Boolean;
+  SelectionLength: Integer;
+begin
+  if TransferUIActive or not (ASide in [1,2]) then Exit;
+  V := FZipViews[ASide];
+  if not Assigned(V) then Exit;
+  FActiveListSide := ASide;
+  if not V.SelectedRenameEntry(Entry, OldName, IsFolder) then Exit;
+  if V.ArchiveReadOnly then
+  begin
+    ShowMessage('Dieses Archiv ist schreibgeschützt.');
+    Exit;
+  end;
+  Archive := V.ArchivePath;
+  NewName := OldName;
+  SelectionLength := Length(NewName);
+  if not IsFolder then
+  begin
+    Ext := ExtractFileExt(NewName);
+    if (Ext <> '') and (Length(Ext) < Length(NewName)) then
+      Dec(SelectionLength, Length(Ext));
+  end;
+  try
+    try
+      if not UniInputQuery('Umbenennen', 'Neuer Name:', NewName, '', False, False,
+        V.ListView, SelectionLength) then Exit;
+      if NewName = OldName then Exit;
+      if (NewName <> Trim(NewName)) or (Pos('/', NewName) > 0) or
+         (Pos('\', NewName) > 0) or not SafeZipName(NewName) then
+        raise Exception.Create('Ungültiger Datei- oder Verzeichnisname.');
+      NewEntry := Copy(Entry, 1, Length(Entry)-Length(OldName)) + NewName;
+      RunArchiveProgress(Self, 'ZIP-Eintrag umbenennen', procedure
+      begin
+        RenameZipEntry(Archive, Entry, NewEntry, IsFolder);
+      end);
+      FZipMetaPath[1] := ''; FZipMetaPath[2] := '';
+      V.ReloadArchive(NewName, not IsFolder);
+      Other := FZipViews[3-ASide];
+      if Assigned(Other) and not Other.IsNested and SameText(Other.ArchivePath, Archive) then
+        Other.ReloadAfterTransfer;
+      SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW or SHCNF_FLUSHNOWAIT, PChar(Archive), nil);
+    except
+      on E: EAbort do ;
+      on E: Exception do MessageDlg('ZIP-Umbenennen: ' + E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    if FZipViews[ASide] = V then
+    begin
+      FActiveListSide := ASide;
+      if V.ListView.CanFocus then V.ListView.SetFocus;
+      ZipPathChanged(V);
+    end;
   end;
 end;
 
