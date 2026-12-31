@@ -56,7 +56,7 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   const PrepareEntry: TTransferPrepareEntry = nil;
   const ListChildren: TTransferListChildren = nil);
 implementation
-uses Winapi.Windows, System.Math, System.Types,
+uses Winapi.Windows, Winapi.MMSystem, System.Math, System.Types,
   Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
   TTransferProgress = class(TForm)
@@ -1971,6 +1971,16 @@ begin
       // Die Zusatzanzeige für die Rückfrage/das Ergebnis ausblenden.
       if Assigned(FMini) then FMini.Hide;
       MessageDlg(Summary, mtWarning, [mbOK], 0);
+    end
+    else if (Job.DoneCount > 0) and (Job.DoneCount = Job.Paths.Count) then
+    begin
+      // Genau einmal pro vollstaendig erfolgreichem Hintergrundauftrag.
+      // Nicht auf die Soundwiedergabe warten; bei fehlender WAV-Datei
+      // den Windows-Systemton verwenden. Kein zusaetzlicher Timer.
+      if not Winapi.MMSystem.PlaySound(
+        PChar(ExtractFilePath(Application.ExeName) + 'sounds\confirmation.wav'),
+        0, SND_ASYNC or SND_FILENAME or SND_NODEFAULT) then
+        Winapi.Windows.MessageBeep(MB_OK);
     end;
     FLastStatusUntil := GetTickCount64 + 5000;
   finally
