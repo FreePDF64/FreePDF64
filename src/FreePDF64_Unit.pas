@@ -1136,7 +1136,7 @@ type
       function SwitchFolderTab(Side, Index: Integer;
         StrictHistory: Boolean = False; ForceSystemFallback: Boolean = False): Boolean;
       procedure RequestFolderTabNavigation(Side, Index: Integer);
-      procedure LayoutDriveBar(Side: Integer);
+      procedure LayoutDriveBar(Side: Integer; MeasureButtons: Boolean = False);
       procedure DriveBarResize(Sender: TObject);
       procedure RebuildDriveBars(AMask: DWORD);
       procedure DriveBarClick(Sender: TObject);
@@ -13902,12 +13902,8 @@ begin
     if Components[I] is TSpeedButton then AVisit(TSpeedButton(Components[I]).Font)
     else if Components[I] is TButton then AVisit(TButton(Components[I]).Font)
     else if Components[I] is TBitBtn then AVisit(TBitBtn(Components[I]).Font);
-  for Side := 1 to 2 do
-  begin
-    if Assigned(FDriveBars[Side]) then AVisit(FDriveBars[Side].Font);
-    if Assigned(FFolderTabPanel[Side]) then AVisit(FFolderTabPanel[Side].Font);
-    if Assigned(FFolderTabs[Side]) then AVisit(FFolderTabs[Side].Font);
-  end;
+  // Laufwerks- und Registerkartenleisten haben eine eigene feste Schrift.
+  // Die Hauptfensterschrift darf diese nicht ueberschreiben.
 end;
 
 procedure TFreePDF64_Form.RefreshInterfaceFontLayout;
@@ -13915,8 +13911,6 @@ var Side: Integer;
 begin
   if Assigned(FHistoryLists[1]) then FHistoryLists[1].Font.Assign(FavLbL.Font);
   if Assigned(FHistoryLists[2]) then FHistoryLists[2].Font.Assign(FavLbR.Font);
-  if Assigned(FDriveBars[1]) then FDriveBars[1].Font.Assign(FavLbL.Font);
-  if Assigned(FDriveBars[2]) then FDriveBars[2].Font.Assign(FavLbR.Font);
   for Side := 1 to 2 do
   begin
     FSizeColumnDirty[Side] := True;
@@ -13951,7 +13945,32 @@ begin
   RefreshInterfaceFontLayout;
 end;
 
+// Feste, normale Navigationsschrift; bei fehlendem Aptos wie in der Dateiliste.
+procedure InitNavigationFont(AFont: TFont; APPI: Integer);
+var N: string;
+begin
+  N := 'Aptos Display';
+  if Screen.Fonts.IndexOf(N) < 0 then N := 'Segoe UI';
+  AFont.PixelsPerInch := APPI;
+  AFont.Name := N;
+  AFont.Style := [];
+  AFont.Size := 10;
+end;
+
+procedure ReinitializeInterfaceFont(F: TFont);
+var SavedSize: Integer;
+begin
+  SavedSize := F.Size;
+  try
+    if SavedSize < 24 then F.Size := SavedSize + 1
+    else F.Size := SavedSize - 1;
+  finally
+    F.Size := SavedSize;
+  end;
+end;
+
 procedure TFreePDF64_Form.ReinitializeStartupListFonts;
+var Side: Integer;
 begin
   // Erst nach Wiederherstellung der Dateifenster aufrufen. Bei identischen
   // Font-Einstellungen ueberspringt die VCL sonst die Font-Aenderung.
@@ -13962,21 +13981,22 @@ begin
   try
     VisitInterfaceFonts(1,
       procedure(F: TFont)
-      var SavedSize: Integer;
       begin
-        SavedSize := F.Size;
-        try
-          if SavedSize < 24 then F.Size := SavedSize + 1
-          else F.Size := SavedSize - 1;
-        finally
-          F.Size := SavedSize;
-        end;
+        ReinitializeInterfaceFont(F);
       end);
+    // Die Kindcontrols erben die Schrift und erhalten dieselben
+    // Font-Change-Nachrichten (native Tabs einschliesslich WM_SETFONT).
+    for Side := 1 to 2 do
+    begin
+      if Assigned(FDriveBars[Side]) then ReinitializeInterfaceFont(FDriveBars[Side].Font);
+      if Assigned(FFolderTabPanel[Side]) then ReinitializeInterfaceFont(FFolderTabPanel[Side].Font);
+    end;
   finally
     EnableAlign;
   end;
   // Wie nach dem manuellen Speichern nur Layout/Zeilenabstand und
   // sichtbare Listen aktualisieren, keine Verzeichnisse erneut laden.
+  for Side := 1 to 2 do LayoutDriveBar(Side, True);
   RefreshInterfaceFontLayout;
   ApplyInterfaceRowSpacing;
   RedrawFileListSettings;
@@ -22728,8 +22748,7 @@ begin
     P.Top := FDriveBars[Side].Top + FDriveBars[Side].Height;
     P.Align := alTop;
     P.ParentFont := False;
-    P.Font.Name := LMDShellList1.Font.Name;
-    P.Font.Size := 10;
+    InitNavigationFont(P.Font, P.CurrentPPI);
     // Eigene deckende Trennleiste statt TShape: auch bei nur einem
     // logischen Pixel Höhe zuverlässig sichtbar, unabhängig vom Theme.
     Line := TPanel.Create(P);
@@ -22749,6 +22768,7 @@ begin
     with FFolderTabs[Side] do
     begin
       Parent := P;
+      ParentFont := True;
       Align := alClient;
       Tag := Side;
       TabStop := False;
@@ -24043,8 +24063,7 @@ begin
       Top := 0;
       Align := alTop;
       ParentFont := False;
-      if Side = 1 then Font.Assign(FavLbL.Font)
-      else Font.Assign(FavLbR.Font);
+      InitNavigationFont(Font, CurrentPPI);
       DoubleBuffered := True;
       TabStop := False;
       Tag := Side;
@@ -24072,6 +24091,7 @@ var
   begin
     B := TSpeedButton.Create(FDriveBars[Side]);
     B.Parent := FDriveBars[Side];
+    B.ParentFont := True;
     B.SetBounds(X, 0, AWidth, H);
     B.Caption := ACaption;
     B.Hint := AHint;
@@ -24147,6 +24167,7 @@ begin
       AddButton(28, '..', 'Eine Ebene nach oben', MulDiv(18, CurrentPPI, 96));
       FDriveInfo[Side] := TLabel.Create(FDriveBars[Side]);
       FDriveInfo[Side].Parent := FDriveBars[Side];
+      FDriveInfo[Side].ParentFont := True;
       FDriveInfo[Side].Left := X + MulDiv(6, CurrentPPI, 96);
       FDriveInfo[Side].AutoSize := False;
       FDriveInfo[Side].Layout := tlCenter;
@@ -24158,7 +24179,7 @@ begin
     finally
       FDriveBars[Side].EnableAlign;
     end;
-    LayoutDriveBar(Side);
+    LayoutDriveBar(Side, True);
   end;
 end;
 
@@ -24168,12 +24189,13 @@ begin
     LayoutDriveBar(TScrollBox(Sender).Tag);
 end;
 
-procedure TFreePDF64_Form.LayoutDriveBar(Side: Integer);
+procedure TFreePDF64_Form.LayoutDriveBar(Side: Integer; MeasureButtons: Boolean);
 var
   Bar: TScrollBox;
   L: TLabel;
-  I, X, Y, H, Gap, W, TextW, NewH: Integer;
+  I, X, Y, H, Gap, W, TextW, NewH, ButtonW, MinWidth: Integer;
   C: TControl;
+  B: TSpeedButton;
   Measure: TBitmap;
 begin
   if (Side < 1) or (Side > 2) then Exit;
@@ -24183,33 +24205,40 @@ begin
   if not Assigned(Bar) or not Assigned(L) then Exit;
   if Bar.ClientWidth <= 0 then Exit;
   // Die Breite mit der tatsächlich verwendeten Schrift ermitteln.
-  Measure := TBitmap.Create;
-  try
-    Measure.Canvas.Font.Assign(L.Font);
-    TextW := Measure.Canvas.TextWidth(L.Caption);
-  finally
-    Measure.Free;
-  end;
   H := MulDiv(22, CurrentPPI, 96);
   Gap := MulDiv(6, CurrentPPI, 96);
   W := Bar.ClientWidth;
   X := 0;
   Y := 0;
+  Measure := TBitmap.Create;
   Bar.OnResize := nil;
   Bar.DisableAlign;
   try
+    Measure.Canvas.Font.Assign(L.Font);
+    TextW := Measure.Canvas.TextWidth(L.Caption);
     for I := 0 to Bar.ControlCount - 1 do
     begin
       C := Bar.Controls[I];
       if not (C is TSpeedButton) then Continue;
-      if (X > 0) and (X + C.Width > W) then
+      ButtonW := C.Width;
+      // Nur beim Neuaufbau und nach der einmaligen Font-Initialisierung
+      // die Buttonbreiten anhand der echten Schrift und Glyphen pruefen.
+      if MeasureButtons then
+      begin
+        B := TSpeedButton(C);
+        MinWidth := Measure.Canvas.TextWidth(B.Caption) + MulDiv(6, Bar.CurrentPPI, 96);
+        if not B.Glyph.Empty then
+          Inc(MinWidth, B.Glyph.Width + MulDiv(4, Bar.CurrentPPI, 96));
+        ButtonW := Max(ButtonW, MinWidth);
+      end;
+      if (X > 0) and (X + ButtonW > W) then
       begin
         X := 0;
         Inc(Y, H);
       end;
-      if (C.Left <> X) or (C.Top <> Y) then
-        C.SetBounds(X, Y, C.Width, H);
-      Inc(X, C.Width);
+      if (C.Left <> X) or (C.Top <> Y) or (C.Width <> ButtonW) then
+        C.SetBounds(X, Y, ButtonW, H);
+      Inc(X, ButtonW);
     end;
     if (L.Caption <> '') and (X + Gap + TextW + Gap > W) then
     begin
@@ -24223,6 +24252,7 @@ begin
     NewH := Y + H;
     if Bar.Height <> NewH then Bar.Height := NewH;
   finally
+    Measure.Free;
     Bar.EnableAlign;
     Bar.OnResize := DriveBarResize;
   end;
@@ -24378,7 +24408,9 @@ begin
       Popup.PopupMode := pmExplicit;
       Popup.PopupParent := Self;
       Popup.Color := clBtnFace;
-      Popup.Font.Assign(FDriveBars[Side].Font);
+      // Alt+F1/F2-Auswahl behält die bisherige Hauptfensterschrift.
+      if Side = 1 then Popup.Font.Assign(FavLbL.Font)
+      else Popup.Font.Assign(FavLbR.Font);
       // Bereits vorhandene Laufwerkssymbole nutzen, ohne Shell-Abfragen.
       Popup.DriveIcons := TImageList.Create(Popup);
       Popup.DriveIcons.Width := MulDiv(16, Self.CurrentPPI, 96);
