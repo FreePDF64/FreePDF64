@@ -12249,14 +12249,34 @@ begin
   end;
 end;
 
+type
+  TFileTransferConfirmDialog = class(TForm)
+  public
+    BackgroundButton: TButton;
+    procedure BackgroundKeyUp(Sender: TObject; var Key: Word; Shift: TShiftState);
+  end;
+
+procedure TFileTransferConfirmDialog.BackgroundKeyUp(Sender: TObject;
+  var Key: Word; Shift: TShiftState);
+begin
+  // Erst beim Loslassen bestätigen: gehaltenes F2 darf nach dem
+  // Schließen des Dialogs nicht die Umbenennung in der Dateiliste starten.
+  if (Key = VK_F2) and (Shift * [ssShift, ssCtrl, ssAlt] = []) and
+     Assigned(BackgroundButton) and BackgroundButton.Enabled then
+  begin
+    Key := 0;
+    ModalResult := BackgroundButton.ModalResult;
+  end;
+end;
+
 function ConfirmFileTransfer(Paths: TStrings;
   ASource, ADest: TLMDShellFolder; const AAction: string;
   Totals: TTransferTotals; const ATargetPath: string = '';
-  ABackground: Boolean = False): Boolean;
+  ABackground: Boolean = False): Integer;
 var
-  Dlg: TForm;
+  Dlg: TFileTransferConfirmDialog;
   Footer: TPanel;
-  BtnOK, BtnCancel: TButton;
+  BtnOK, BtnBackground, BtnCancel: TButton;
   ItemText, Summary: string;
   PPI, W: Integer;
 
@@ -12294,7 +12314,7 @@ var
   end;
 
 begin
-  Result := False;
+  Result := mrCancel;
   if (Paths.Count = 0) or not Assigned(ASource.ActiveFolder) or
     not Assigned(ADest.ActiveFolder) then Exit;
 
@@ -12305,14 +12325,11 @@ begin
 
   Summary := TransferCountSummary(Paths, Totals);
 
-  Dlg := TForm.CreateNew(Application.MainForm);
+  Dlg := TFileTransferConfirmDialog.CreateNew(Application.MainForm);
   try
     Dlg.Caption := 'FreePDF64 - ' + AAction;
-    if ABackground then
-    begin
-      Dlg.Caption := Dlg.Caption + ' im Hintergrund';
-      if BackgroundTransferActive then Dlg.Caption := Dlg.Caption + ' (weiterer Auftrag)';
-    end;
+    if ABackground and BackgroundTransferActive then
+      Dlg.Caption := Dlg.Caption + ' (Hintergrundauftrag läuft)';
     Dlg.BorderStyle := bsDialog;
     Dlg.BorderIcons := [biSystemMenu];
     Dlg.Position := poOwnerFormCenter;
@@ -12349,17 +12366,26 @@ begin
 
     BtnOK := TButton.Create(Dlg);
     BtnOK.Parent := Footer;
+    BtnOK.Caption := 'OK';
+    BtnOK.ModalResult := mrOk; // normaler, modaler Transfer
+    BtnBackground := nil;
     if ABackground then
     begin
-      BtnOK.SetBounds(W - S(294), S(5), S(180), S(28));
-      BtnOK.Caption := 'Im Hintergrund starten';
+      BtnOK.SetBounds(W - S(432), S(5), S(94), S(28));
+      // Keine parallelen normalen und Hintergrund-F5/F6-Transfers:
+      // Konfliktrückfragen und Änderungen an denselben Pfaden bleiben seriell.
+      BtnOK.Enabled := not BackgroundTransferActive;
+      BtnBackground := TButton.Create(Dlg);
+      BtnBackground.Parent := Footer;
+      BtnBackground.SetBounds(W - S(330), S(5), S(216), S(28));
+      BtnBackground.Caption := 'Im Hintergrund starten (F2)';
+      BtnBackground.ModalResult := mrYes;
+      Dlg.BackgroundButton := BtnBackground;
+      Dlg.KeyPreview := True;
+      Dlg.OnKeyUp := Dlg.BackgroundKeyUp;
     end
     else
-    begin
       BtnOK.SetBounds(W - S(208), S(5), S(94), S(28));
-      BtnOK.Caption := 'OK';
-    end;
-    BtnOK.ModalResult := mrOk;
 
     BtnCancel := TButton.Create(Dlg);
     BtnCancel.Parent := Footer;
@@ -12367,9 +12393,17 @@ begin
     BtnCancel.Caption := 'Abbrechen';
     BtnCancel.ModalResult := mrCancel;
     BtnCancel.Cancel := True;
-    BtnOK.Default := True;
-    Dlg.ActiveControl := BtnOK;
-    Result := Dlg.ShowModal = mrOk;
+    if BtnOK.Enabled then
+    begin
+      BtnOK.Default := True;
+      Dlg.ActiveControl := BtnOK;
+    end
+    else if Assigned(BtnBackground) then
+    begin
+      BtnBackground.Default := True;
+      Dlg.ActiveControl := BtnBackground;
+    end;
+    Result := Dlg.ShowModal;
   finally
     Dlg.Free;
   end;
@@ -13213,8 +13247,8 @@ procedure TFreePDF64_Form.TransferMainSelection(AList, ATargetList: TLMDShellLis
 var
   Paths: TStringList;
   Totals: TTransferTotals;
-  Side, CursorIndex, DoneCount, ConflictCount, FailedCount: Integer;
-  Dest, ActionName, ZipRoot, P: string;
+  Side, CursorIndex, DoneCount, ConflictCount, FailedCount, Choice, I: Integer;
+  Dest, ActionName, ZipRoot, P, NormalPath: string;
   ZipSource, Cancelled, Changed, NeedRefresh, RefreshSource, ArchiveWritten: Boolean;
   ZipReader: TZipSelectionReader;
   Prepare: TTransferPrepare;
@@ -13258,17 +13292,40 @@ begin
         if SameText(Copy(Dest, 1, Length(IncludeTrailingPathDelimiter(ExpandFileName(P)))),
           IncludeTrailingPathDelimiter(ExpandFileName(P))) then Exit;
     end;
-    // Normale Dateien/Ordner: nie die Cursor-Wiederherstellung eines später
-    // eventuell ganz anderen Tabs vorbereiten. Der Auftrag besitzt seine Pfade.
     if not ZipSource and not ZipFolder(ATargetList) then
+      for I := 0 to Paths.Count - 1 do
+      begin
+        // Dieselbe Pfadprüfung und Normalisierung wie für die Warteschlange.
+        P := Paths[I];
+        NormalPath := ExcludeTrailingPathDelimiter(ExpandFileName(P));
+        if (NormalPath = '') or SameText(NormalPath, ExtractFileDrive(NormalPath)) or
+           (ExtractFileName(NormalPath) = '') or (Pos('::{', P) = 1) then
+        begin
+          MessageDlg('Bitte normale Dateien oder Ordner auswählen, keine Laufwerks- oder Freigabewurzeln.',
+            mtWarning, [mbOK], 0);
+          Exit;
+        end;
+        Paths[I] := NormalPath;
+      end;
+    Choice := ConfirmFileTransfer(Paths, ASource, ADest, ActionName, Totals,
+      ATargetPath, not ZipSource and not ZipFolder(ATargetList));
+    // Hintergrundaufträge besitzen ihre Pfade; keine Cursor-Wiederherstellung
+    // für einen später eventuell ganz anderen Tab vorbereiten.
+    if Choice = mrYes then
     begin
-      if ConfirmFileTransfer(Paths, ASource, ADest, ActionName, Totals, ATargetPath, True) then
-        EnqueueBackgroundTransfer(Self, Paths, Dest, ActionName, AMove, Totals);
+      EnqueueBackgroundTransfer(Self, Paths, Dest, ActionName, AMove, Totals);
       Exit;
     end;
+    if Choice <> mrOk then Exit;
+    if not ZipSource and not ZipFolder(ATargetList) and BackgroundTransferActive then
+    begin
+      MessageDlg('Bitte zuerst die laufenden Hintergrundübertragungen abschließen.',
+        mtInformation, [mbOK], 0);
+      Exit;
+    end;
+    // OK: vorhandenen modalen Transferweg inklusive Cursor/Markierungen nutzen.
     BeginDeleteSelection(AList, Rows, CursorIndex);
     try
-      if not ConfirmFileTransfer(Paths, ASource, ADest, ActionName, Totals, ATargetPath) then Exit;
       if ZipFolder(ATargetList) then
       begin
         CopySelectionIntoZip(Self, AList, ATargetList, Dest, Paths, ZipSource,

@@ -1341,7 +1341,7 @@ begin
     RaiseLastOSError;
   // Kein Owner-HWND: beim Minimieren/Tray des Hauptfensters bleibt die
   // Anzeige sichtbar. WS_EX_TOOLWINDOW verhindert einen Taskleisteneintrag.
-  FWindow := CreateWindowEx(WS_EX_TOOLWINDOW or WS_EX_TOPMOST or WS_EX_NOACTIVATE,
+  FWindow := CreateWindowEx(WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE,
     PChar(BackgroundMiniClassName), PChar('FreePDF64 – Hintergrundübertragung'),
     WS_POPUP, 0, 0, MiniWidth, MiniHeight, 0, 0, HInstance, Pointer(Self));
   if FWindow = 0 then RaiseLastOSError;
@@ -1381,6 +1381,7 @@ end;
 procedure TBackgroundMiniWindow.Place;
 var MainWnd: HWND; Mon: Vcl.Forms.TMonitor;
   R, Work: TRect; DPI: Integer; Changed: Boolean;
+  PositionFlags: UINT;
 begin
   if FWindow = 0 then Exit;
   MainWnd := FOwner.Handle;
@@ -1410,8 +1411,14 @@ begin
      (R.Right <> FBounds.Right) or (R.Bottom <> FBounds.Bottom) then
   begin
     FBounds := R;
-    SetWindowPos(FWindow, HWND_TOPMOST, R.Left, R.Top,
-      R.Right - R.Left, R.Bottom - R.Top, SWP_NOACTIVATE or SWP_SHOWWINDOW);
+    // Nur beim Einblenden in der normalen Z-Reihenfolge nach oben setzen.
+    // Bei DPI-/Monitorwechseln und Fortschrittsupdates die Z-Reihenfolge
+    // beibehalten, damit andere Fenster nicht verdeckt werden.
+    PositionFlags := SWP_NOACTIVATE or SWP_SHOWWINDOW;
+    if IsWindowVisible(FWindow) then
+      PositionFlags := PositionFlags or SWP_NOZORDER;
+    SetWindowPos(FWindow, HWND_TOP, R.Left, R.Top,
+      R.Right - R.Left, R.Bottom - R.Top, PositionFlags);
     InvalidateRect(FWindow, nil, False);
   end;
 end;
@@ -1438,8 +1445,8 @@ begin
          ((C = mcStop) and not FStopEnabled) then Exit(mcNone);
       Exit(C);
     end;
-  // Ein Klick auf Titel, Dateiname oder Fortschritt öffnet die Details.
-  if PtInRect(Rect(S(2), S(2), S(MiniWidth - 2), S(104)), P) then Exit(mcOpen);
+  // Nur die Schaltfläche Öffnen zeigt den großen Fortschrittsdialog.
+  // Titel, Dateiname und Fortschritt sind reine Anzeigeflächen.
   Result := mcNone;
 end;
 
@@ -1619,7 +1626,10 @@ begin
       Progress := FOwner.Bar.Position;
       Status := Status + Format(' | Datei %d %%', [Progress div 10]);
     end;
-  end;
+  end
+  else if FOwner.FJobs.Count > 0 then
+    // Bereits während der Vorbereitung den passenden Titel anzeigen.
+    Title := FOwner.FJobs[0].Action + ' im Hintergrund';
   Progress := EnsureRange(Progress, 0, 1000);
   PauseText := FOwner.FPauseButton.Caption;
   PauseEnabled := FOwner.FPauseButton.Enabled;
@@ -1833,8 +1843,11 @@ begin
     TotalBar.Position := 0;
     TotalInfo.Caption := 'Gesamtfortschritt';
     ByteInfo.Caption := 'Daten: 0 Bytes';
-    ShowDetails;
   end;
+  // Ein Hintergrundstart öffnet unmittelbar die kleine Anzeige; auch
+  // ein weiterer Auftrag bleibt in der vorhandenen Warteschlange.
+  FMiniRequested := True;
+  if Visible then Hide;
   UpdateBackgroundDisplay;
 end;
 
@@ -1955,7 +1968,7 @@ begin
       if Job.Failure <> '' then Summary := Summary + sLineBreak + Trim(Job.Failure);
       if FJobs.Count > 0 then Summary := Summary + sLineBreak +
         Format('Wartende Aufträge: %d (werden anschließend gestartet).', [FJobs.Count]);
-      // Rückfrage/Ergebnis soll nicht von einem Topmost-Fenster verdeckt sein.
+      // Die Zusatzanzeige für die Rückfrage/das Ergebnis ausblenden.
       if Assigned(FMini) then FMini.Hide;
       MessageDlg(Summary, mtWarning, [mbOK], 0);
     end;
