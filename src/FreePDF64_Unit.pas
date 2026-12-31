@@ -856,6 +856,8 @@ type
       FSizeColumnDirty: array[1..2] of Boolean;
       FSizeColumnPPI, FSizeColumnWidth: array[1..2] of Integer;
       FSizeColumnFont: array[1..2] of HFONT;
+      FAttrColumnMinWidth, FAttrColumnPPI: array[1..2] of Integer;
+      FAttrColumnFont: array[1..2] of HFONT;
       FSizeColumnPath: array[1..2] of string;
       FHeaderTracking: array[1..2] of Boolean;
       FListSubclassHandle1, FListSubclassHandle2: HWND;
@@ -1247,6 +1249,9 @@ type
         FileCount, DirCount: Integer; TotalSize: Int64; const DirectoryNames: TArray<string>);
       procedure UpdateDirectorySizeStatus(Side: Integer);
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
+      procedure FormatNativeAttributeCell(AList: TLMDShellList; Side: Integer;
+        var Msg: TMessage);
+      function AttributeColumnMinWidth(AList: TLMDShellList; Side: Integer): Integer;
       function TryFileCellDisplayText(AList: TLMDShellList; Item: TListItem;
         Side, Sub: Integer; out SizeText: string): Boolean;
       function DrawActiveFileSelection(AList: TLMDShellList;
@@ -15511,6 +15516,105 @@ begin
   end;
 end;
 
+// Vier feste Positionen: R = Read-only, A = Archiv, S = System, H = Hidden.
+const
+  FileAttributeLabels: array[0..15] of string =
+    ('----', 'R---', '-A--', 'RA--', '--S-', 'R-S-', '-AS-', 'RAS-',
+     '---H', 'R--H', '-A-H', 'RA-H', '--SH', 'R-SH', '-ASH', 'RASH');
+  FileAttributeLabelsA: array[0..15] of AnsiString =
+    ('----', 'R---', '-A--', 'RA--', '--S-', 'R-S-', '-AS-', 'RAS-',
+     '---H', 'R--H', '-A-H', 'RA-H', '--SH', 'R-SH', '-ASH', 'RASH');
+
+type
+  PFPAttributeDispInfo = ^TFPAttributeDispInfo;
+  TFPAttributeDispInfo = record
+    hdr: TNMHdr;
+    item: TLVItem; // A/W besitzen identisches Layout, auch unter Win64
+  end;
+
+function TryFileAttributeMask(const Value: string; out Mask: Integer): Boolean;
+var I: Integer;
+begin
+  Mask := 0;
+  // Nur bekannte Attribute umformatieren, keine fremden Shell-Texte.
+  for I := 1 to Length(Value) do
+    case Value[I] of
+      'R', 'r': Mask := Mask or 1;
+      'A', 'a': Mask := Mask or 2;
+      'S', 's': Mask := Mask or 4;
+      'H', 'h': Mask := Mask or 8;
+      ' ', '-', '.': ;
+    else
+      Exit(False);
+    end;
+  Result := True;
+end;
+
+procedure TFreePDF64_Form.FormatNativeAttributeCell(AList: TLMDShellList;
+  Side: Integer; var Msg: TMessage);
+var
+  D: PFPAttributeDispInfo;
+  Raw: string;
+  Mask: Integer;
+  First: TListItem;
+begin
+  if (Msg.Msg <> CN_NOTIFY) or (Msg.LParam = 0) or not FormLoaded then Exit;
+  D := PFPAttributeDispInfo(Msg.LParam);
+  if ((D^.hdr.code <> LVN_GETDISPINFOW) and (D^.hdr.code <> LVN_GETDISPINFOA)) or
+     (D^.hdr.hwndFrom <> AList.Handle) or (D^.item.iSubItem <> 4) or
+     ((D^.item.mask and LVIF_TEXT) = 0) or (D^.item.pszText = nil) or
+     (NativeInt(Pointer(D^.item.pszText)) = -1) then Exit;
+  if Assigned(FZipViews[Side]) or FNetworkView[Side] or
+     (FSelectionFolder[Side] = '') or StartsWithColons(FSelectionFolder[Side]) then Exit;
+  if D^.item.iItem < 0 then Exit;
+  // Rueckgabewert vor einer eventuell verschachtelten LMD-Textabfrage
+  // kopieren, damit ein interner LMD-Puffer nicht erneut benutzt wird.
+  if D^.hdr.code = LVN_GETDISPINFOA then
+    Raw := string(PAnsiChar(D^.item.pszText))
+  else
+    Raw := string(D^.item.pszText);
+  if not TryFileAttributeMask(Raw, Mask) then Exit;
+  // Der synthetische Elterneintrag bleibt unveraendert. Nur diese eine
+  // Zeile benoetigt eine Namensabfrage aus dem bestehenden LMD-Cache.
+  if D^.item.iItem = 0 then
+  begin
+    if AList.Items.Count = 0 then Exit;
+    First := AList.Items[0];
+    if not Assigned(First) or (First.Caption = '..') then Exit;
+  end;
+  // Statische Texte besitzen dauerhafte Lebensdauer; den LMD-Puffer nicht
+  // beschreiben und keine umformatierten Werte im nativen Cache speichern.
+  if D^.hdr.code = LVN_GETDISPINFOA then
+    D^.item.pszText := PChar(Pointer(PAnsiChar(FileAttributeLabelsA[Mask])))
+  else
+    D^.item.pszText := PChar(FileAttributeLabels[Mask]);
+  D^.item.mask := D^.item.mask and not LVIF_DI_SETITEM;
+end;
+
+function TFreePDF64_Form.AttributeColumnMinWidth(AList: TLMDShellList;
+  Side: Integer): Integer;
+var Measure: TBitmap; I, W: Integer;
+begin
+  if (FAttrColumnMinWidth[Side] = 0) or
+     (FAttrColumnPPI[Side] <> AList.CurrentPPI) or
+     (FAttrColumnFont[Side] <> AList.Font.Handle) then
+  begin
+    Measure := TBitmap.Create;
+    try
+      Measure.Canvas.Font.Assign(AList.Font);
+      W := Measure.Canvas.TextWidth('Attr.');
+      for I := Low(FileAttributeLabels) to High(FileAttributeLabels) do
+        W := Max(W, Measure.Canvas.TextWidth(FileAttributeLabels[I]));
+      FAttrColumnMinWidth[Side] := W + MulDiv(10, AList.CurrentPPI, 96);
+      FAttrColumnPPI[Side] := AList.CurrentPPI;
+      FAttrColumnFont[Side] := AList.Font.Handle;
+    finally
+      Measure.Free;
+    end;
+  end;
+  Result := FAttrColumnMinWidth[Side];
+end;
+
 function TFreePDF64_Form.TryFileCellDisplayText(AList: TLMDShellList;
   Item: TListItem; Side, Sub: Integer; out SizeText: string): Boolean;
 var
@@ -15576,7 +15680,8 @@ function TFreePDF64_Form.DrawActiveFileSelection(AList: TLMDShellList;
 var
   CD: PNMLVCustomDraw;
   Wnd, Header: HWND;
-  I, Idx, ColCount, Pad, CellPad, SavedDC, IconWidth, IconHeight, SelectedCount: Integer;
+  I, Idx, ColCount, Pad, CellPad, SavedDC, IconWidth, IconHeight, SelectedCount,
+    AttrMask: Integer;
   DC: HDC;
   Item: TListItem;
   RowRect, IconRect, LabelRect, R: TRect;
@@ -15677,6 +15782,11 @@ begin
   begin
     if I - 1 < Item.SubItems.Count then Texts[I] := Item.SubItems[I - 1]
     else Texts[I] := '';
+    if (I = 4) and (Caption <> '..') and not Assigned(FZipViews[ASide]) and
+       not FNetworkView[ASide] and (FSelectionFolder[ASide] <> '') and
+       not StartsWithColons(FSelectionFolder[ASide]) and
+       TryFileAttributeMask(Texts[I], AttrMask) then
+      Texts[I] := FileAttributeLabels[AttrMask];
     if (I in [1, 3]) and (Cells[I].Right > Cells[I].Left) then
       if TryFileCellDisplayText(AList, Item, ASide, I, CustomText) then
       begin
@@ -19601,6 +19711,7 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
+  FormatNativeAttributeCell(LMDShellList1, 1, Msg);
   if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList1.HandleAllocated then
     MapNativeShellIcon(LMDShellList1.Handle, Msg);
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
@@ -19816,6 +19927,7 @@ begin
   if ((Msg.Msg = WM_NOTIFY) or (Msg.Msg = CN_NOTIFY)) and (Msg.LParam <> 0) then
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
+  FormatNativeAttributeCell(LMDShellList2, 2, Msg);
   if (FFileIconSize > 16) and (Msg.Msg = CN_NOTIFY) and LMDShellList2.HandleAllocated then
     MapNativeShellIcon(LMDShellList2.Handle, Msg);
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);
@@ -30708,6 +30820,8 @@ begin
   begin
     ActualWidths[I] := SendMessage(AList.Handle, LVM_GETCOLUMNWIDTH, I, 0);
     if FStableWidths[Side, I] <= 0 then FStableWidths[Side, I] := ActualWidths[I];
+    if I = 4 then FStableWidths[Side, I] :=
+      Max(FStableWidths[Side, I], AttributeColumnMinWidth(AList, Side));
     Inc(OtherTotal, FStableWidths[Side, I]);
     if ActualWidths[I] <> FStableWidths[Side, I] then
       WidthsChanged := True;

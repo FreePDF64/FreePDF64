@@ -287,7 +287,14 @@ begin
     'Verzeichnis-History löschen|Beide History-Listen nach Bestätigung leeren, ohne die Verzeichnisse zu löschen.' + #10 +
     'Pro Dateifenster werden maximal 200 Verzeichnisse in der History gespeichert. Zuletzt verwendete Verzeichnisse stehen oben. Beim Beenden von FreePDF64 werden beide History-Listen automatisch in FreePDF64.ini gespeichert.' + #10 +
     '@Dateiattribute' + #10 +
-    'Die Spalte Attr. zeigt die Windows-Dateiattribute an. Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
+    'Die Spalte Attr. zeigt in beiden normalen Dateifenstern vier feste Attributpositionen in der Reihenfolge RASH an:' + #10 +
+    'R|Schreibgeschützt (Read-only).' + #10 +
+    'A|Archiv.' + #10 +
+    'S|Systemdatei.' + #10 +
+    'H|Versteckt (Hidden).' + #10 +
+    '-|Das Attribut an dieser Position ist nicht gesetzt.' + #10 +
+    'Beispiele: ---- = keines der vier Attribute gesetzt; -A-- = Archiv; -A-H = Archiv und Versteckt; -ASH = Archiv, System und Versteckt; RASH = alle vier Attribute gesetzt.' + #10 +
+    'Ein Klick auf die Spaltenüberschrift sortiert nach Attributen. Die Spaltenbreite wird über Alle Einstellungen speichern gesichert. ZIP-Ansichten behalten ihre bisherigen Spalten.' + #10 +
     'Ansicht – Systemdateien anzeigen|Systemdateien in beiden Dateilisten lokaler Laufwerke unabhängig von der Explorer-Einstellung anzeigen. Versteckte Systemdateien erfordern zusätzlich Versteckte Dateien anzeigen. Die Einstellung wird über Alle Einstellungen speichern gesichert. Für Baumansichten gelten weiterhin die Einschränkungen der Windows-Shell.' + #10 +
     '@OneDrive-Status' + #10 +
     'In erkannten OneDrive-Verzeichnissen erscheint in beiden Dateifenstern die Spalte Status.' + #10 +
