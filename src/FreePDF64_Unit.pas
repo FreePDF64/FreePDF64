@@ -13742,7 +13742,7 @@ var
   B: TButton;
   Spacing, IconSize, HistoryMode: TComboBox;
   I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex: Integer;
-  PreviewY, SpacingY, IconY, ListGroupH, MainGroupY, MainGroupH, HistoryY, HistoryH, FooterY: Integer;
+  PreviewY, OptionsY, ListGroupH, MainGroupY, MainGroupH, HistoryY, HistoryH, FooterY: Integer;
   Ini: TIniFile;
   OriginalTargets: TList<TFont>;
   OriginalFonts: TObjectList<TFont>;
@@ -13808,24 +13808,24 @@ begin
     D.Font.Style := DialogFontStyle;
     ButtonW := MulDiv(Einstellungen_Form.OKBitBtn1.Width, DialogPPI, SettingsPPI);
     ButtonH := MulDiv(Einstellungen_Form.OKBitBtn1.Height, DialogPPI, SettingsPPI);
-    // Kompakte Anordnung ohne Verkleinerung der Standardbuttons.
-    // Die Dateilistenvorschau hat weiterhin Platz für bis zu 24 pt.
-    PreviewY := PX(12) + ButtonH + PX(3);
-    SpacingY := PreviewY + PX(42) + PX(2);
-    IconY := SpacingY + PX(28);
-    ListGroupH := IconY + PX(26) + PX(5);
-    MainGroupY := PX(6) + ListGroupH + PX(6);
-    MainGroupH := PreviewY + PX(30) + PX(5);
-    HistoryY := MainGroupY + 2 * (MainGroupH + PX(6));
-    HistoryH := PreviewY + PX(42) + PX(32);
-    FooterY := HistoryY + HistoryH + PX(8);
+    // Kompaktes Layout in logischen Pixeln. Die Footer-Buttons behalten
+    // ihre Standardmasse; die Schriftwahl verwendet kompakte Buttons.
+    // Dateiliste und History behalten die volle 24-pt-Vorschau.
+    PreviewY := PX(39);
+    OptionsY := PreviewY + PX(42) + PX(2);
+    ListGroupH := OptionsY + PX(26) + PX(3);
+    MainGroupY := PX(4) + ListGroupH + PX(4);
+    MainGroupH := PreviewY + PX(24) + PX(3);
+    HistoryY := MainGroupY + 2 * (MainGroupH + PX(4));
+    HistoryH := OptionsY + PX(26) + PX(3);
+    FooterY := HistoryY + HistoryH + PX(5);
     for I := 1 to 4 do
     begin
       G := TGroupBox.Create(D);
       G.Parent := D;
-      if I = 1 then G.SetBounds(PX(8), PX(6), PX(486), ListGroupH)
+      if I = 1 then G.SetBounds(PX(8), PX(4), PX(486), ListGroupH)
       else if I = 4 then G.SetBounds(PX(8), HistoryY, PX(486), HistoryH)
-      else G.SetBounds(PX(8), MainGroupY + (I - 2) * (MainGroupH + PX(6)),
+      else G.SetBounds(PX(8), MainGroupY + (I - 2) * (MainGroupH + PX(4)),
         PX(486), MainGroupH);
       case I of
         1: G.Caption := 'Schrift Dateiliste';
@@ -13841,7 +13841,7 @@ begin
       Info.Font.PixelsPerInch := DialogPPI;
       B := TButton.Create(D);
       B.Parent := G;
-      B.SetBounds(PX(472) - ButtonW, PX(12), ButtonW, ButtonH);
+      B.SetBounds(PX(472) - ButtonW, PX(14), ButtonW, PX(24));
       B.Caption := 'Schrift ändern';
       if I = 4 then B.Caption := 'Eigene Schrift';
       B.Tag := I;
@@ -13851,7 +13851,7 @@ begin
       L.Parent := G;
       L.AutoSize := False;
       if I in [1, 4] then L.SetBounds(PX(12), PreviewY, PX(460), PX(42))
-      else L.SetBounds(PX(12), PreviewY, PX(460), PX(30));
+      else L.SetBounds(PX(12), PreviewY, PX(460), PX(24));
       L.Caption := 'Aa Bb Cc 0123456789 äöüÄÖÜß';
       L.ParentFont := False;
       L.Font.PixelsPerInch := DialogPPI;
@@ -13889,7 +13889,7 @@ begin
         HistoryMode.Name := 'HistoryFontMode';
         HistoryMode.Parent := G;
         HistoryMode.Style := csDropDownList;
-        HistoryMode.SetBounds(PX(12), PreviewY + PX(43), PX(460), PX(26));
+        HistoryMode.SetBounds(PX(12), OptionsY, PX(460), PX(26));
         HistoryMode.Items.Add('Wie Dateiliste (Standard)');
         HistoryMode.Items.Add('Windows-Menüschrift (wie Favoriten)');
         HistoryMode.Items.Add('Eigene Schrift (Muster oben)');
@@ -13900,12 +13900,14 @@ begin
         L := TLabel.Create(D);
         L.Parent := G;
         L.AutoSize := False;
-        L.SetBounds(PX(12), SpacingY + PX(3), PX(290), PX(22));
-        L.Caption := 'Vertikaler Zusatzabstand (px):';
+        L.SetBounds(PX(12), OptionsY + PX(3), PX(166), PX(22));
+        L.Caption := 'Zusatzabstand (px):';
+        L.Hint := 'Vertikaler Zusatzabstand in logischen Pixeln';
+        L.ShowHint := True;
         Spacing := TComboBox.Create(D);
         Spacing.Parent := G;
         Spacing.Style := csDropDownList;
-        Spacing.SetBounds(PX(310), SpacingY, PX(162), PX(26));
+        Spacing.SetBounds(PX(180), OptionsY, PX(60), PX(26));
         for J := 0 to 10 do Spacing.Items.Add(IntToStr(J));
         Spacing.ItemIndex := EnsureRange(FListExtraSpacing, 0, 10);
         Spacing.Hint := 'Zusatzabstand in logischen Pixeln (0 = Standard)';
@@ -13914,12 +13916,12 @@ begin
         L := TLabel.Create(D);
         L.Parent := G;
         L.AutoSize := False;
-        L.SetBounds(PX(12), IconY + PX(3), PX(286), PX(22));
+        L.SetBounds(PX(252), OptionsY + PX(3), PX(98), PX(22));
         L.Caption := 'Symbolgröße:';
         IconSize := TComboBox.Create(D);
         IconSize.Parent := G;
         IconSize.Style := csDropDownList;
-        IconSize.SetBounds(PX(310), IconY, PX(162), PX(26));
+        IconSize.SetBounds(PX(352), OptionsY, PX(120), PX(26));
         for J := 0 to 4 do
           IconSize.Items.Add(IntToStr(FileIconSizeAtIndex(J)) + ' × ' +
             IntToStr(FileIconSizeAtIndex(J)));
@@ -13942,7 +13944,7 @@ begin
     B.Cancel := True;
     B.ModalResult := mrCancel;
     D.ClientWidth := PX(502);
-    D.ClientHeight := FooterY + ButtonH + PX(7);
+    D.ClientHeight := FooterY + ButtonH + PX(5);
     if D.ShowModal <> mrOk then Exit;
     Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
     try
