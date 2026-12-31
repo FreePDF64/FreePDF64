@@ -1089,6 +1089,9 @@ type
       procedure ApplyInterfaceFont(AGroup: Integer; const AName: string;
         ASize: Integer; AStyle: TFontStyles);
       procedure RefreshInterfaceFontLayout;
+      procedure RefreshNavigationFontLayout;
+      procedure RefreshStatusFontLayout;
+      procedure LayoutFunctionKeyButtons;
       procedure ApplyInterfaceRowSpacing;
       procedure ApplyFileIconSize(AValue: Integer);
       procedure RedrawFileListSettings;
@@ -13602,7 +13605,7 @@ begin
   L.Font.Style := Styles;
   L.Tag := 1;
   Info.Caption := InterfaceFontStyleText(L.Font);
-  // Die Datei-Fenster/Hauptansicht sofort aktualisieren, ohne INI-Schreibzugriff.
+  // Die gewaehlte Schriftgruppe sofort aktualisieren, ohne INI-Schreibzugriff.
   ApplyInterfaceFont(B.Tag, N, S, Styles);
 end;
 
@@ -13668,10 +13671,11 @@ procedure TFreePDF64_Form.SchriftartenClick(Sender: TObject);
 var
   D: TForm;
   G: TGroupBox;
-  L, Info: TLabel;
+  L, Info, Nav, Status: TLabel;
   B: TButton;
   Spacing, IconSize: TComboBox;
-  I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex, RestoreIndex: Integer;
+  I, J, DialogPPI, SettingsPPI, ButtonW, ButtonH, FirstListIndex,
+    FirstNavIndex, FirstStatusIndex: Integer;
   PreviewY, SpacingY, IconY, ListGroupH, MainGroupY, MainGroupH, FooterY: Integer;
   Ini: TIniFile;
   OriginalTargets: TList<TFont>;
@@ -13682,6 +13686,12 @@ var
   function PX(N: Integer): Integer;
   begin
     Result := MulDiv(N, DialogPPI, 96);
+  end;
+  procedure RestoreFontRange(First, AfterLast: Integer);
+  var K: Integer;
+  begin
+    for K := First to AfterLast - 1 do
+      OriginalTargets[K].Assign(OriginalFonts[K]);
   end;
 begin
   Spacing := nil;
@@ -13709,6 +13719,10 @@ begin
     VisitInterfaceFonts(2, RememberFont);
     FirstListIndex := OriginalTargets.Count;
     VisitInterfaceFonts(1, RememberFont);
+    FirstNavIndex := OriginalTargets.Count;
+    VisitInterfaceFonts(3, RememberFont);
+    FirstStatusIndex := OriginalTargets.Count;
+    VisitInterfaceFonts(4, RememberFont);
     RememberFont := nil;
     D.Scaled := False;
     D.Position := poOwnerFormCenter;
@@ -13732,16 +13746,22 @@ begin
     IconY := SpacingY + PX(28);
     ListGroupH := IconY + PX(26) + PX(5);
     MainGroupY := PX(6) + ListGroupH + PX(6);
-    // Der Hauptfensterfont ist auf 12 pt begrenzt.
+    // Hauptfenster, Navigation und Statuszeilen sind auf 12 pt begrenzt.
     MainGroupH := PreviewY + PX(30) + PX(5);
-    FooterY := MainGroupY + MainGroupH + PX(8);
-    for I := 1 to 2 do
+    FooterY := MainGroupY + 3 * MainGroupH + 2 * PX(6) + PX(8);
+    for I := 1 to 4 do
     begin
       G := TGroupBox.Create(D);
       G.Parent := D;
       if I = 1 then G.SetBounds(PX(8), PX(6), PX(486), ListGroupH)
-      else G.SetBounds(PX(8), MainGroupY, PX(486), MainGroupH);
-      if I = 1 then G.Caption := 'Schrift Dateiliste' else G.Caption := 'Schrift Hauptfenster';
+      else G.SetBounds(PX(8), MainGroupY + (I - 2) * (MainGroupH + PX(6)),
+        PX(486), MainGroupH);
+      case I of
+        1: G.Caption := 'Schrift Dateiliste';
+        2: G.Caption := 'Schrift Hauptfenster';
+        3: G.Caption := 'Schrift Laufwerksleisten, Registerkarten und Funktionstasten';
+        4: G.Caption := 'Schrift Statuszeilen';
+      end;
       Info := TLabel.Create(D);
       Info.Name := 'Info' + IntToStr(I);
       Info.Parent := G;
@@ -13769,11 +13789,23 @@ begin
         L.Font.Size := LMDShellList1.Font.Size;
         L.Font.Style := LMDShellList1.Font.Style;
       end
-      else
+      else if I = 2 then
+      begin
+        L.Font.Name := LMDShellTree1.Font.Name;
+        L.Font.Size := LMDShellTree1.Font.Size;
+        L.Font.Style := LMDShellTree1.Font.Style;
+      end
+      else if I = 3 then
       begin
         L.Font.Name := Btn_View.Font.Name;
         L.Font.Size := Btn_View.Font.Size;
         L.Font.Style := Btn_View.Font.Style;
+      end
+      else
+      begin
+        L.Font.Name := StatusBar_Left.Font.Name;
+        L.Font.Size := StatusBar_Left.Font.Size;
+        L.Font.Style := StatusBar_Left.Font.Style;
       end;
       Info.Caption := InterfaceFontStyleText(L.Font);
       if I = 1 then
@@ -13829,7 +13861,7 @@ begin
     try
       Ini.WriteInteger('InterfaceFonts', 'ExtraRowSpacing', Spacing.ItemIndex);
       Ini.WriteInteger('InterfaceFonts', 'IconSize', FileIconSizeAtIndex(IconSize.ItemIndex));
-      for I := 1 to 2 do
+      for I := 1 to 4 do
       begin
         L := TLabel(D.FindComponent('Preview' + IntToStr(I)));
         if L.Tag = 0 then Continue;
@@ -13846,7 +13878,7 @@ begin
   finally
     if not Accepted then
     begin
-      // Beide Vorschauwerte zuruecknehmen, ohne die INI anzufassen.
+      // Vorschauwerte zuruecknehmen, ohne die INI anzufassen.
       if (FFileIconSize <> OriginalIconSize) or (FListExtraSpacing <> OriginalSpacing) then
       begin
         FListExtraSpacing := OriginalSpacing;
@@ -13855,21 +13887,36 @@ begin
       // Nur bei tatsaechlich gewaehlter Schrift ist eine Ruecknahme noetig.
       L := TLabel(D.FindComponent('Preview1'));
       Info := TLabel(D.FindComponent('Preview2'));
+      Nav := TLabel(D.FindComponent('Preview3'));
+      Status := TLabel(D.FindComponent('Preview4'));
       if (Assigned(L) and (L.Tag <> 0)) or
-         (Assigned(Info) and (Info.Tag <> 0)) then
+         (Assigned(Info) and (Info.Tag <> 0)) or
+         (Assigned(Nav) and (Nav.Tag <> 0)) or
+         (Assigned(Status) and (Status.Tag <> 0)) then
       begin
         DisableAlign;
         try
-          if Assigned(Info) and (Info.Tag <> 0) then RestoreIndex := 0
-          else RestoreIndex := FirstListIndex;
-          for I := RestoreIndex to OriginalTargets.Count-1 do
-            OriginalTargets[I].Assign(OriginalFonts[I]);
+          // Nur wirklich bearbeitete Gruppen zuruecksetzen, Hauptfont zuerst.
+          if Assigned(Info) and (Info.Tag <> 0) then
+            RestoreFontRange(0, FirstListIndex);
+          if Assigned(L) and (L.Tag <> 0) then
+            RestoreFontRange(FirstListIndex, FirstNavIndex);
+          if Assigned(Nav) and (Nav.Tag <> 0) then
+            RestoreFontRange(FirstNavIndex, FirstStatusIndex);
+          if Assigned(Status) and (Status.Tag <> 0) then
+            RestoreFontRange(FirstStatusIndex, OriginalTargets.Count);
         finally
           EnableAlign;
         end;
-        RefreshInterfaceFontLayout;
-        ApplyInterfaceRowSpacing;
-        RedrawFileListSettings;
+        if (Assigned(L) and (L.Tag <> 0)) or
+           (Assigned(Info) and (Info.Tag <> 0)) then
+        begin
+          RefreshInterfaceFontLayout;
+          ApplyInterfaceRowSpacing;
+          RedrawFileListSettings;
+        end;
+        if Assigned(Nav) and (Nav.Tag <> 0) then RefreshNavigationFontLayout;
+        if Assigned(Status) and (Status.Tag <> 0) then RefreshStatusFontLayout;
       end;
     end;
     D.Free;
@@ -13890,20 +13937,44 @@ begin
       if Assigned(FZipViews[Side]) then AVisit(FZipViews[Side].ListView.Font);
     Exit;
   end;
+  if AGroup = 3 then
+  begin
+    for Side := 1 to 2 do
+    begin
+      if Assigned(FDriveBars[Side]) then AVisit(FDriveBars[Side].Font);
+      if Assigned(FFolderTabPanel[Side]) then AVisit(FFolderTabPanel[Side].Font);
+    end;
+    AVisit(Btn_Rename.Font);
+    AVisit(Btn_View.Font);
+    AVisit(BtnEditor.Font);
+    AVisit(Btn_Copy.Font);
+    AVisit(Btn_Move.Font);
+    AVisit(Btn_NewFolder.Font);
+    AVisit(Btn_Delete.Font);
+    Exit;
+  end;
+  if AGroup = 4 then
+  begin
+    AVisit(StatusBar_Left.Font);
+    AVisit(StatusBar_Right.Font);
+    Exit;
+  end;
   AVisit(Font);
   AVisit(LMDShellTree1.Font);
   AVisit(LMDShellTree2.Font);
 
   AVisit(FavLbL.Font);
   AVisit(FavLbR.Font);
-  AVisit(StatusBar_Left.Font);
-  AVisit(StatusBar_Right.Font);
   for I := 0 to ComponentCount-1 do
-    if Components[I] is TSpeedButton then AVisit(TSpeedButton(Components[I]).Font)
+    if Components[I] is TSpeedButton then
+    begin
+      // F2 bis F8 gehoeren exklusiv zur Navigationsschrift.
+      if (TSpeedButton(Components[I]).Parent <> PanelBottom) or
+         (Components[I] = FBottomToggle) then AVisit(TSpeedButton(Components[I]).Font);
+    end
     else if Components[I] is TButton then AVisit(TButton(Components[I]).Font)
     else if Components[I] is TBitBtn then AVisit(TBitBtn(Components[I]).Font);
-  // Laufwerks- und Registerkartenleisten haben eine eigene feste Schrift.
-  // Die Hauptfensterschrift darf diese nicht ueberschreiben.
+  // Navigation und Statuszeilen haben unabhaengige Schriftgruppen.
 end;
 
 procedure TFreePDF64_Form.RefreshInterfaceFontLayout;
@@ -13921,6 +13992,42 @@ begin
     FitShellListColumns(LMDShellList1);
     FitShellListColumns(LMDShellList2);
     UpdateFolderTabLayout(3);
+  end;
+end;
+
+procedure TFreePDF64_Form.RefreshNavigationFontLayout;
+var Side: Integer;
+begin
+  for Side := 1 to 2 do LayoutDriveBar(Side, True);
+  UpdateFolderTabLayout(3);
+  LayoutFunctionKeyButtons;
+end;
+
+procedure TFreePDF64_Form.RefreshStatusFontLayout;
+var Measure: TBitmap;
+  procedure LayoutStatus(AStatus: TStatusBar);
+  var H, PPI: Integer;
+  begin
+    if not Assigned(AStatus) then Exit;
+    PPI := AStatus.CurrentPPI;
+    Measure.Canvas.Font.Assign(AStatus.Font);
+    // Mindestens die bisherige Hoehe, bei groesserer Schrift entsprechend
+    // mehr Platz. Der native Statusbalken bleibt eine einzeilige Anzeige.
+    H := Max(MulDiv(17, PPI, 96),
+      Measure.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
+    if AStatus.Height <> H then AStatus.Height := H;
+    AStatus.Invalidate;
+  end;
+begin
+  if csDestroying in ComponentState then Exit;
+  Measure := TBitmap.Create;
+  DisableAlign;
+  try
+    LayoutStatus(StatusBar_Left);
+    LayoutStatus(StatusBar_Right);
+  finally
+    EnableAlign;
+    Measure.Free;
   end;
 end;
 
@@ -13942,10 +14049,15 @@ begin
   finally
     EnableAlign;
   end;
-  RefreshInterfaceFontLayout;
+  case AGroup of
+    3: RefreshNavigationFontLayout;
+    4: RefreshStatusFontLayout;
+  else
+    RefreshInterfaceFontLayout;
+  end;
 end;
 
-// Feste, normale Navigationsschrift; bei fehlendem Aptos wie in der Dateiliste.
+// Standard der Navigationsschrift; bei fehlendem Aptos wie in der Dateiliste.
 procedure InitNavigationFont(AFont: TFont; APPI: Integer);
 var N: string;
 begin
@@ -13970,7 +14082,6 @@ begin
 end;
 
 procedure TFreePDF64_Form.ReinitializeStartupListFonts;
-var Side: Integer;
 begin
   // Erst nach Wiederherstellung der Dateifenster aufrufen. Bei identischen
   // Font-Einstellungen ueberspringt die VCL sonst die Font-Aenderung.
@@ -13986,17 +14097,23 @@ begin
       end);
     // Die Kindcontrols erben die Schrift und erhalten dieselben
     // Font-Change-Nachrichten (native Tabs einschliesslich WM_SETFONT).
-    for Side := 1 to 2 do
-    begin
-      if Assigned(FDriveBars[Side]) then ReinitializeInterfaceFont(FDriveBars[Side].Font);
-      if Assigned(FFolderTabPanel[Side]) then ReinitializeInterfaceFont(FFolderTabPanel[Side].Font);
-    end;
+    VisitInterfaceFonts(3,
+      procedure(F: TFont)
+      begin
+        ReinitializeInterfaceFont(F);
+      end);
+    VisitInterfaceFonts(4,
+      procedure(F: TFont)
+      begin
+        ReinitializeInterfaceFont(F);
+      end);
   finally
     EnableAlign;
   end;
   // Wie nach dem manuellen Speichern nur Layout/Zeilenabstand und
   // sichtbare Listen aktualisieren, keine Verzeichnisse erneut laden.
-  for Side := 1 to 2 do LayoutDriveBar(Side, True);
+  RefreshNavigationFontLayout;
+  RefreshStatusFontLayout;
   RefreshInterfaceFontLayout;
   ApplyInterfaceRowSpacing;
   RedrawFileListSettings;
@@ -14016,27 +14133,38 @@ end;
 procedure TFreePDF64_Form.ApplyInterfaceFonts;
 var
   Ini: TIniFile;
-  ListName, MainName: string;
-  ListSize, MainSize: Integer;
-  ListStyle, MainStyle: TFontStyles;
+  ListName, MainName, NavName, StatusName: string;
+  ListSize, MainSize, NavSize, StatusSize: Integer;
+  ListStyle, MainStyle, NavStyle, StatusStyle: TFontStyles;
+  HasInterfaceFonts: Boolean;
 begin
   Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
   try
     FListExtraSpacing := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'ExtraRowSpacing', 0), 0, 10);
     FFileIconSize := NormalizeFileIconSize(Ini.ReadInteger('InterfaceFonts', 'IconSize', 16));
-    if not Ini.SectionExists('InterfaceFonts') then Exit;
+    HasInterfaceFonts := Ini.SectionExists('InterfaceFonts');
     ListName := Ini.ReadString('InterfaceFonts', 'Name1', '');
     ListSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size1', 10), 8, 24);
     ListStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style1', 0));
     MainName := Ini.ReadString('InterfaceFonts', 'Name2', '');
     MainSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size2', 10), 8, 12);
     MainStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style2', 0));
+    NavName := Ini.ReadString('InterfaceFonts', 'Name3', 'Aptos Display');
+    if NavName = '' then NavName := 'Aptos Display';
+    NavSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size3', 10), 8, 12);
+    NavStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style3', 0));
+    StatusName := Ini.ReadString('InterfaceFonts', 'Name4', 'Aptos Display');
+    if StatusName = '' then StatusName := 'Aptos Display';
+    StatusSize := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'Size4', 10), 8, 12);
+    StatusStyle := InterfaceFontStyleFromInt(Ini.ReadInteger('InterfaceFonts', 'Style4', 0));
   finally
     Ini.Free;
   end;
   if ListName <> '' then ApplyInterfaceFont(1, ListName, ListSize, ListStyle);
   if MainName <> '' then ApplyInterfaceFont(2, MainName, MainSize, MainStyle);
-  ApplyFileIconSize(FFileIconSize);
+  ApplyInterfaceFont(3, NavName, NavSize, NavStyle);
+  ApplyInterfaceFont(4, StatusName, StatusSize, StatusStyle);
+  if HasInterfaceFonts then ApplyFileIconSize(FFileIconSize);
 end;
 
 procedure TFreePDF64_Form.Einstellungen1Click(Sender: TObject);
@@ -19958,28 +20086,7 @@ begin
   MenuItemRightJustify(Hilfe1);
 
   // Buttons ausrichten
-  I := Width div 7;
-
-  Btn_Rename.Align := alLeft;
-  Btn_Rename.Width := I;
-
-  BtnEditor.Align := alLeft;
-  BtnEditor.Width := I;
-
-  Btn_View.Align := alLeft;
-  Btn_View.Width := I;
-
-  Btn_Copy.Align := alLeft;
-  Btn_Copy.Width := I;
-
-  Btn_Move.Align := alLeft;
-  Btn_Move.Width := I;
-
-  Btn_NewFolder.Align := alLeft;
-  Btn_NewFolder.Width := I;
-
-  Btn_Delete.Align := alClient;
-  Btn_Delete.Width := I;
+  LayoutFunctionKeyButtons;
   // Der Navigations-Platzhalter muss vor dem ersten abgefangenen
   // LVM_SETITEMCOUNT bereitstehen (auch bei kaltem Windows-Start).
   InitParentDummy;
@@ -20148,9 +20255,77 @@ begin
     Ziellabel.Width - 250);
 end;
 
-procedure TFreePDF64_Form.FormResize(Sender: TObject);
+procedure TFreePDF64_Form.LayoutFunctionKeyButtons;
 var
-  Laenge: Integer;
+  Buttons: array[0..6] of TSpeedButton;
+  Need: array[0..6] of Integer;
+  Measure: TBitmap;
+  I, X, W, H, TotalNeed, MaxNeed, BW, Remain, PPI: Integer;
+begin
+  if not Assigned(PanelBottom) or not Assigned(Btn_Delete) or
+     (csDestroying in ComponentState) then Exit;
+  Buttons[0] := Btn_Rename;
+  Buttons[1] := Btn_View;
+  Buttons[2] := BtnEditor;
+  Buttons[3] := Btn_Copy;
+  Buttons[4] := Btn_Move;
+  Buttons[5] := Btn_NewFolder;
+  Buttons[6] := Btn_Delete;
+  for I := 0 to High(Buttons) do
+    if not Assigned(Buttons[I]) then Exit;
+  PPI := PanelBottom.CurrentPPI;
+  W := PanelBottom.ClientWidth - 2 * (PanelBottom.BevelWidth + PanelBottom.BorderWidth);
+  if Assigned(FBottomToggle) and FBottomToggle.Visible then Dec(W, FBottomToggle.Width);
+  if W < 7 then Exit;
+  H := MulDiv(26, PPI, 96);
+  TotalNeed := 0;
+  MaxNeed := 0;
+  Measure := TBitmap.Create;
+  try
+    for I := 0 to High(Buttons) do
+    begin
+      Measure.Canvas.Font.Assign(Buttons[I].Font);
+      Need[I] := Max(1, Measure.Canvas.TextWidth(Buttons[I].Caption) + MulDiv(10, PPI, 96));
+      Inc(TotalNeed, Need[I]);
+      MaxNeed := Max(MaxNeed, Need[I]);
+      H := Max(H, Measure.Canvas.TextHeight('Ag') + MulDiv(8, PPI, 96));
+    end;
+  finally
+    Measure.Free;
+  end;
+  PanelBottom.DisableAlign;
+  try
+    if PanelBottom.Height <> H then PanelBottom.Height := H;
+    X := PanelBottom.BevelWidth + PanelBottom.BorderWidth;
+    Remain := W;
+    for I := 0 to High(Buttons) do
+    begin
+      // Normalerweise gleich breite Buttons. Bei knapperem Platz
+      // Textbedarf beruecksichtigen, ohne den letzten Button zu verdraengen.
+      if W div 7 >= MaxNeed then BW := W div 7
+      else if W >= TotalNeed then BW := Need[I] + (W - TotalNeed) div 7
+      else BW := Max(1, MulDiv(W, Need[I], TotalNeed));
+      if I = High(Buttons) then
+      begin
+        Buttons[I].Align := alClient;
+        BW := Remain;
+      end
+      else
+      begin
+        Buttons[I].Align := alLeft;
+        BW := EnsureRange(BW, 1, Remain - (High(Buttons) - I));
+      end;
+      Buttons[I].Left := X;
+      Buttons[I].Width := BW;
+      Inc(X, BW);
+      Dec(Remain, BW);
+    end;
+  finally
+    PanelBottom.EnableAlign;
+  end;
+end;
+
+procedure TFreePDF64_Form.FormResize(Sender: TObject);
 begin
   // Bei echter Groessenaenderung auch ein offenes History-Kontextmenue
   // beenden; keine Anzeige mit veralteten Fenstergrenzen stehen lassen.
@@ -20180,22 +20355,7 @@ begin
       PanelR.Width := (PanelL.Width + PanelR.Width) div 2;
   end;
 
-  // Die Buttons werden dargestellt und ausgerichtet!
-  Laenge := FreePDF64_Form.Width div 7;
-  Btn_Rename.Left := 1;
-  Btn_Rename.Width := Laenge;
-  Btn_Delete.Left := 2;
-  Btn_Delete.Width := Laenge;
-  Btn_NewFolder.Left := 3;
-  Btn_NewFolder.Width := Laenge;
-  Btn_Move.Left := 4;
-  Btn_Move.Width := Laenge;
-  Btn_Copy.Left := 5;
-  Btn_Copy.Width := Laenge;
-  BtnEditor.Left := 6;
-  BtnEditor.Width := Laenge;
-  Btn_View.Left := 7;
-  Btn_View.Width := Laenge;
+  LayoutFunctionKeyButtons;
 
   // Anzeige der Arbeitsspeicherbelegung anpassen
   StatusBarAnpassen;
@@ -22684,6 +22844,9 @@ begin
       BaseHeight := MulDiv(27, T.CurrentPPI, 96) + LineHeight;
       DesiredHeight := BaseHeight;
       ApplyMode(FFolderTabsMultiLine);
+      if not FFolderTabsMultiLine and (T.Tabs.Count > 0) and
+         (SendMessage(T.Handle, TCM_GETITEMRECT, 0, LPARAM(@R)) <> 0) then
+        DesiredHeight := Max(DesiredHeight, R.Bottom + LineHeight);
       if FFolderTabsMultiLine then
       begin
         // Native Zeilenrechtecke enthalten bereits die physische DPI-Groesse.
@@ -24205,8 +24368,8 @@ begin
   if not Assigned(Bar) or not Assigned(L) then Exit;
   if Bar.ClientWidth <= 0 then Exit;
   // Die Breite mit der tatsächlich verwendeten Schrift ermitteln.
-  H := MulDiv(22, CurrentPPI, 96);
-  Gap := MulDiv(6, CurrentPPI, 96);
+  H := MulDiv(22, Bar.CurrentPPI, 96);
+  Gap := MulDiv(6, Bar.CurrentPPI, 96);
   W := Bar.ClientWidth;
   X := 0;
   Y := 0;
@@ -24216,19 +24379,27 @@ begin
   try
     Measure.Canvas.Font.Assign(L.Font);
     TextW := Measure.Canvas.TextWidth(L.Caption);
+    H := Max(H, Measure.Canvas.TextHeight('Ag') + MulDiv(5, Bar.CurrentPPI, 96));
     for I := 0 to Bar.ControlCount - 1 do
     begin
       C := Bar.Controls[I];
       if not (C is TSpeedButton) then Continue;
       ButtonW := C.Width;
-      // Nur beim Neuaufbau und nach der einmaligen Font-Initialisierung
-      // die Buttonbreiten anhand der echten Schrift und Glyphen pruefen.
+      // Bei Neuaufbau oder Schriftwechsel aus Basisbreite und Textbedarf
+      // neu bestimmen, damit auch kleinere Schrift wieder schmalere Buttons ergibt.
       if MeasureButtons then
       begin
         B := TSpeedButton(C);
         MinWidth := Measure.Canvas.TextWidth(B.Caption) + MulDiv(6, Bar.CurrentPPI, 96);
         if not B.Glyph.Empty then
           Inc(MinWidth, B.Glyph.Width + MulDiv(4, Bar.CurrentPPI, 96));
+        case B.Tag mod 100 of
+          26: ButtonW := MulDiv(36, Bar.CurrentPPI, 96);
+          27: ButtonW := MulDiv(16, Bar.CurrentPPI, 96);
+          28: ButtonW := MulDiv(18, Bar.CurrentPPI, 96);
+        else
+          ButtonW := MulDiv(34, Bar.CurrentPPI, 96);
+        end;
         ButtonW := Max(ButtonW, MinWidth);
       end;
       if (X > 0) and (X + ButtonW > W) then
@@ -24236,7 +24407,8 @@ begin
         X := 0;
         Inc(Y, H);
       end;
-      if (C.Left <> X) or (C.Top <> Y) or (C.Width <> ButtonW) then
+      if (C.Left <> X) or (C.Top <> Y) or (C.Width <> ButtonW) or
+         (C.Height <> H) then
         C.SetBounds(X, Y, ButtonW, H);
       Inc(X, ButtonW);
     end;
