@@ -57,8 +57,15 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   const ListChildren: TTransferListChildren = nil);
 implementation
 uses uFreePDFDialogFonts, Winapi.Windows, Winapi.MMSystem, System.Math, System.Types,
-  Winapi.Messages, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
+  Winapi.Messages, Winapi.CommCtrl, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls,
+  Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
+  TTransferReservationPaths = array[0..3] of string;
+  TTransferReservation = class
+    // Vollständige Quell-/Zielpfade und, soweit auflösbar, ihre Windows-Aliase.
+    Paths: TTransferReservationPaths;
+  end;
+
   TTransferProgress = class(TForm)
   public
     Bar, TotalBar: TProgressBar;
@@ -66,7 +73,7 @@ type
     Timer: TTimer;
     Worker: TThread;
     StopFlag, FinishedFlag, ItemPercent, ItemIndex, CleanupFlag: Integer;
-    PauseFlag, PauseReachedFlag, WaitingFlag: Integer;
+    PauseFlag, PauseReachedFlag, WaitingFlag, PathWaitFlag: Integer;
     BackgroundMode: Boolean;
     StopButton: TButton;
     CompleteUI: TProc;
@@ -114,7 +121,7 @@ type
   TBackgroundMiniWindow = class
   private
     FOwner: TBackgroundProgress;
-    FWindow: HWND;
+    FWindow, FProgressWindow: HWND;
     FClassRegistered: Boolean;
     FPPI: Integer;
     FBounds: TRect;
@@ -172,6 +179,8 @@ type
   end;
 var
   BackgroundProgress: TBackgroundProgress;
+  TransferReservations: TList<TTransferReservation>;
+  TransferReservationVersion: UInt64;
   TransferUIDepth: Integer;
   SearchShellGuard: Boolean;
 
@@ -593,6 +602,142 @@ begin
   end;
 end;
 
+// Reservierungen gelten jeweils für einen vollständigen Eintrag (einschließlich
+// seiner Untereinträge). Nur die Liste wird gesperrt, nie Dateisystem-I/O oder
+// Rückfragen. Nicht überlappende Aufträge arbeiten gleichzeitig.
+function ReservationAlias(const Path: string): string;
+var Parent: string;
+begin
+  Result := TransferFinalPath(Path);
+  if Result = '' then
+  begin
+    Parent := TransferFinalPath(ExtractFileDir(Path));
+    if Parent <> '' then
+      Result := IncludeTrailingPathDelimiter(Parent) + ExtractFileName(Path);
+  end;
+end;
+
+function ReservationsOverlap(const A, B: TTransferReservationPaths): Boolean;
+var X, Y, L, R: string;
+begin
+  for X in A do
+    if X <> '' then
+    begin
+      L := IncludeTrailingPathDelimiter(X);
+      for Y in B do
+        if Y <> '' then
+        begin
+          R := IncludeTrailingPathDelimiter(Y);
+          if SameText(Copy(L, 1, Length(R)), R) or
+             SameText(Copy(R, 1, Length(L)), L) then Exit(True);
+        end;
+    end;
+  Result := False;
+end;
+
+procedure ReleaseTransferReservation(var Reservation: TTransferReservation);
+begin
+  if not Assigned(Reservation) then Exit;
+  System.TMonitor.Enter(TransferReservations);
+  try
+    TransferReservations.Remove(Reservation);
+    Inc(TransferReservationVersion);
+  finally
+    System.TMonitor.Exit(TransferReservations);
+  end;
+  FreeAndNil(Reservation);
+end;
+
+function AcquireTransferReservation(var Reservation: TTransferReservation;
+  const Source, Target: string; Progress: TTransferProgress): Boolean;
+var Candidate: TTransferReservation; Snapshot: TArray<TTransferReservationPaths>;
+  I: Integer; Version: UInt64; Overlaps, AliasesResolved: Boolean;
+  procedure RegisterCandidate;
+  begin
+    TransferReservations.Add(Candidate);
+    Inc(TransferReservationVersion);
+    Reservation := Candidate;
+    Candidate := nil;
+  end;
+begin
+  if Assigned(Reservation) then Exit(True);
+  Candidate := TTransferReservation.Create;
+  try
+    Candidate.Paths[0] := ExcludeTrailingPathDelimiter(ExpandFileName(Source));
+    Candidate.Paths[1] := ExcludeTrailingPathDelimiter(ExpandFileName(Target));
+    AliasesResolved := False;
+    repeat
+      if Assigned(Progress) and not Progress.WaitUntilRunning then Exit(False);
+      System.TMonitor.Enter(TransferReservations);
+      try
+        // Einzelne Transfers bleiben schnell: keine zusätzlichen Dateisystem-
+        // Abfragen, solange kein zweiter Eintrag gleichzeitig verarbeitet wird.
+        if TransferReservations.Count = 0 then
+        begin
+          RegisterCandidate;
+          Exit(True);
+        end;
+        Version := TransferReservationVersion;
+        SetLength(Snapshot, TransferReservations.Count);
+        for I := 0 to High(Snapshot) do
+          Snapshot[I] := TransferReservations[I].Paths;
+      finally
+        System.TMonitor.Exit(TransferReservations);
+      end;
+
+      Overlaps := False;
+      for I := 0 to High(Snapshot) do
+        if ReservationsOverlap(Candidate.Paths, Snapshot[I]) then
+        begin Overlaps := True; Break; end;
+      if not Overlaps then
+      begin
+        // Aliase erst bei tatsächlicher Parallelität ermitteln; keine
+        // Dateisystem-Abfrage unter dem Monitor-Lock (auch nicht auf Shares).
+        if not AliasesResolved then
+        begin
+          Candidate.Paths[2] := ReservationAlias(Candidate.Paths[0]);
+          Candidate.Paths[3] := ReservationAlias(Candidate.Paths[1]);
+          AliasesResolved := True;
+        end;
+        for I := 0 to High(Snapshot) do
+        begin
+          if Snapshot[I][2] = '' then Snapshot[I][2] := ReservationAlias(Snapshot[I][0]);
+          if Snapshot[I][3] = '' then Snapshot[I][3] := ReservationAlias(Snapshot[I][1]);
+          if ReservationsOverlap(Candidate.Paths, Snapshot[I]) then
+          begin Overlaps := True; Break; end;
+        end;
+      end;
+
+      System.TMonitor.Enter(TransferReservations);
+      try
+        // Der andere Worker kann inzwischen fertig sein oder einen neuen
+        // Eintrag bearbeiten. In diesem Fall den aktuellen Zustand prüfen.
+        if Version <> TransferReservationVersion then Continue;
+        if not Overlaps then
+        begin
+          RegisterCandidate;
+          Exit(True);
+        end;
+      finally
+        System.TMonitor.Exit(TransferReservations);
+      end;
+      // Ein normaler Auftrag darf nicht auf einen Hintergrundauftrag warten,
+      // dessen Rückfrage wegen des modalen Fortschrittsdialogs blockiert wäre.
+      // Stattdessen erhält er eine Wiederholen/Überspringen/Abbruch-Rückfrage.
+      if not Assigned(Progress) or not Progress.BackgroundMode then Exit(False);
+      // Ein Hintergrundauftrag wartet im Worker, bis der normale Auftrag
+      // den benötigten Pfad freigibt. Pause und Abbruch bleiben möglich.
+      InterlockedExchange(Progress.PathWaitFlag, 1);
+      Sleep(50);
+    until False;
+  finally
+    if Assigned(Progress) and Progress.BackgroundMode and
+       (InterlockedCompareExchange(Progress.PathWaitFlag, 0, 0) <> 0) then
+      InterlockedExchange(Progress.PathWaitFlag, 0);
+    Candidate.Free;
+  end;
+end;
+
 function TransferPathsOverlap(const Source, Target: string; IsDirectory: Boolean;
   TargetAttr: DWORD; ResolveAliases: Boolean): Boolean;
 var A, B, Parent: string;
@@ -994,6 +1139,7 @@ var
     SourceAttr, TargetAttr: DWORD;
     N, Choice, ErrorCode: Integer;
     ReplaceOne, CanReplace, IsDir, FastMoved, Prepared: Boolean;
+    Reservation: TTransferReservation;
 
     function DoDirectory(out Outcome: TTransferItemResult): Integer;
     var R: TSearchRec; Code: Integer; Names: TStringList; Name: string;
@@ -1060,8 +1206,19 @@ var
   begin
     Target := InitialTarget;
     Prepared := False;
+    Reservation := nil;
+    try
     repeat
       if Stopped then Exit(tirCancelled);
+      if TopLevel and not AcquireTransferReservation(Reservation, Src, Target, Progress) then
+      begin
+        if Stopped then Exit(tirCancelled);
+        Choice := AskError(Src, Target, ERROR_SHARING_VIOLATION);
+        if Choice = mrRetry then Continue;
+        if Choice = mrAll then SkipAll := True;
+        if Choice in [mrIgnore, mrAll] then Exit(tirFailed);
+        Exit(tirCancelled);
+      end;
       ReplaceOne := False;
       TargetAttr := GetFileAttributes(PChar(Target));
       if SkipConflicts and not AutoRename and (TargetAttr <> INVALID_FILE_ATTRIBUTES) then
@@ -1112,6 +1269,13 @@ var
                   TargetAttr := GetFileAttributes(PChar(Target));
                   if Stopped then Exit(tirCancelled);
                 until TargetAttr = INVALID_FILE_ATTRIBUTES;
+                if TopLevel then
+                begin
+                  // Der neue Name muss ebenfalls exklusiv reserviert und
+                  // erneut auf bereits vorhandene Dateien geprüft werden.
+                  ReleaseTransferReservation(Reservation);
+                  Continue;
+                end;
               end;
           else Exit(tirCancelled);
           end;
@@ -1164,6 +1328,9 @@ var
       if Choice in [mrIgnore, mrAll] then Exit(tirFailed);
       Exit(tirCancelled);
     until False;
+    finally
+      ReleaseTransferReservation(Reservation);
+    end;
   end;
 
 begin
@@ -1284,7 +1451,11 @@ begin
   if Msg = WM_NCDESTROY then
   begin
     SetWindowLongPtr(Wnd, GWLP_USERDATA, 0);
-    if Assigned(Mini) then Mini.FWindow := 0;
+    if Assigned(Mini) then
+    begin
+      Mini.FWindow := 0;
+      Mini.FProgressWindow := 0;
+    end;
     Exit(DefWindowProc(Wnd, Msg, WParam, LParam));
   end;
   if not Assigned(Mini) then Exit(DefWindowProc(Wnd, Msg, WParam, LParam));
@@ -1301,7 +1472,7 @@ begin
 end;
 
 constructor TBackgroundMiniWindow.Create(AOwner: TBackgroundProgress);
-var WC: TWndClass;
+var WC: TWndClass; ICC: TInitCommonControlsEx;
 begin
   inherited Create;
   FOwner := AOwner;
@@ -1319,8 +1490,24 @@ begin
   // Anzeige sichtbar. WS_EX_TOOLWINDOW verhindert einen Taskleisteneintrag.
   FWindow := CreateWindowEx(WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE,
     PChar(BackgroundMiniClassName), PChar('FreePDF64 – Hintergrundübertragung'),
-    WS_POPUP, 0, 0, MiniWidth, MiniHeight, 0, 0, HInstance, Pointer(Self));
+    WS_POPUP or WS_CLIPCHILDREN, 0, 0, MiniWidth, MiniHeight, 0, 0,
+    HInstance, Pointer(Self));
   if FWindow = 0 then RaiseLastOSError;
+  // Derselbe native Windows-Common-Control-Fortschrittsbalken wie TProgressBar
+  // im normalen Transferdialog. Keine festgelegte Vorder-/Hintergrundfarbe.
+  ICC := Default(TInitCommonControlsEx);
+  ICC.dwSize := SizeOf(ICC);
+  ICC.dwICC := ICC_PROGRESS_CLASS;
+  if InitCommonControlsEx(ICC) then
+  begin
+    FProgressWindow := CreateWindowEx(0, PChar('msctls_progress32'), nil,
+      WS_CHILD or WS_VISIBLE, 0, 0, 0, 0, FWindow, 0, HInstance, nil);
+    if FProgressWindow <> 0 then
+    begin
+      SendMessage(FProgressWindow, PBM_SETRANGE32, 0, 1000);
+      SendMessage(FProgressWindow, PBM_SETPOS, 0, 0);
+    end;
+  end;
 end;
 
 destructor TBackgroundMiniWindow.Destroy;
@@ -1387,6 +1574,9 @@ begin
      (R.Right <> FBounds.Right) or (R.Bottom <> FBounds.Bottom) then
   begin
     FBounds := R;
+    if FProgressWindow <> 0 then
+      SetWindowPos(FProgressWindow, 0, S(8), S(48), S(308), S(12),
+        SWP_NOZORDER or SWP_NOACTIVATE);
     // Nur beim Einblenden in der normalen Z-Reihenfolge nach oben setzen.
     // Bei DPI-/Monitorwechseln und Fortschrittsupdates die Z-Reihenfolge
     // beibehalten, damit andere Fenster nicht verdeckt werden.
@@ -1486,14 +1676,18 @@ begin
     Winapi.Windows.FrameRect(CanvasDC, R, GetSysColorBrush(COLOR_3DSHADOW));
     TextLine(FTitle, Rect(S(8), S(6), S(287), S(27)), True, False, True);
     TextLine(FFileName, Rect(S(8), S(28), S(316), S(45)), False, False, True);
-    Track := Rect(S(8), S(48), S(316), S(60));
-    Winapi.Windows.FillRect(CanvasDC, Track, GetSysColorBrush(COLOR_WINDOW));
-    Winapi.Windows.FrameRect(CanvasDC, Track, GetSysColorBrush(COLOR_3DSHADOW));
-    InflateRect(Track, -S(1), -S(1));
-    Fill := Track;
-    Fill.Right := Fill.Left + MulDiv(Track.Right - Track.Left, FProgress, 1000);
-    if Fill.Right > Fill.Left then
-      Winapi.Windows.FillRect(CanvasDC, Fill, GetSysColorBrush(COLOR_HIGHLIGHT));
+    if FProgressWindow = 0 then
+    begin
+      // Nur bei nicht verfügbarem Common Control: klassische Systemfarben.
+      Track := Rect(S(8), S(48), S(316), S(60));
+      Winapi.Windows.FillRect(CanvasDC, Track, GetSysColorBrush(COLOR_WINDOW));
+      Winapi.Windows.FrameRect(CanvasDC, Track, GetSysColorBrush(COLOR_3DSHADOW));
+      InflateRect(Track, -S(1), -S(1));
+      Fill := Track;
+      Fill.Right := Fill.Left + MulDiv(Track.Right - Track.Left, FProgress, 1000);
+      if Fill.Right > Fill.Left then
+        Winapi.Windows.FillRect(CanvasDC, Fill, GetSysColorBrush(COLOR_HIGHLIGHT));
+    end;
     TextLine(FStatus, Rect(S(8), S(64), S(316), S(82)), False, False, True);
     TextLine(FRate, Rect(S(8), S(83), S(316), S(101)), False, False, True);
     Button(mcOpen, 'Öffnen', True);
@@ -1618,6 +1812,8 @@ begin
   FFileName := FileName;
   FStatus := Status;
   FRate := Rate;
+  if (FProgressWindow <> 0) and (FProgress <> Progress) then
+    SendMessage(FProgressWindow, PBM_SETPOS, Progress, 0);
   FProgress := Progress;
   FPauseText := PauseText;
   FPauseEnabled := PauseEnabled;
@@ -1710,11 +1906,13 @@ begin
     Result := FJob.Action + ': Pause angefordert'
   else if InterlockedCompareExchange(WaitingFlag, 0, 0) <> 0 then
     Result := FJob.Action + ': Rückfrage'
+  else if InterlockedCompareExchange(PathWaitFlag, 0, 0) <> 0 then
+    Result := FJob.Action + ': Pfad belegt'
   else if (TotalBar.Style = pbstNormal) and Assigned(Totals) and
     Totals.Summary.Complete then
     Result := Format('%s: %d %%', [FJob.Action, TotalBar.Position div 10])
   else Result := FJob.Action + ' läuft';
-  if FJobs.Count > 0 then Result := Result + Format(' (+%d)', [FJobs.Count]);
+  if FJobs.Count > 0 then Result := Result + Format(' (+%d wartend)', [FJobs.Count]);
 end;
 
 procedure TBackgroundProgress.UpdateBackgroundDisplay;
@@ -1840,6 +2038,7 @@ begin
   PauseFlag := 0;
   PauseReachedFlag := 0;
   WaitingFlag := 0;
+  PathWaitFlag := 0;
   CompletedFiles := 0;
   CompletedFolders := 0;
   CompletedBytes := 0;
@@ -1981,7 +2180,8 @@ begin
   NowTick := GetTickCount64;
   if FJob.MoveFiles or (InterlockedCompareExchange(PauseFlag, 0, 0) <> 0) or
      (InterlockedCompareExchange(StopFlag, 0, 0) <> 0) or
-     (InterlockedCompareExchange(WaitingFlag, 0, 0) <> 0) then
+     (InterlockedCompareExchange(WaitingFlag, 0, 0) <> 0) or
+     (InterlockedCompareExchange(PathWaitFlag, 0, 0) <> 0) then
   begin
     FRateTick := NowTick; FRateBytes := Bytes; FBytesPerSecond := 0;
     FRateInfo.Caption := '';
@@ -2617,5 +2817,11 @@ begin
       PostMessage(FreePDF64_Form.Handle, WM_APP + 175, 0, 0);
   end;
 end;
+
+initialization
+  TransferReservations := TList<TTransferReservation>.Create;
+
+finalization
+  TransferReservations.Free;
 
 end.

@@ -12430,17 +12430,18 @@ begin
     BtnOK.Parent := Footer;
     BtnOK.Caption := 'OK';
     BtnOK.ModalResult := mrOk; // normaler, modaler Transfer
-    BtnBackground := nil;
     if ABackground then
     begin
       BtnOK.SetBounds(W - S(432), S(5), S(94), S(28));
-      // Keine parallelen normalen und Hintergrund-F5/F6-Transfers:
-      // Konfliktrückfragen und Änderungen an denselben Pfaden bleiben seriell.
-      BtnOK.Enabled := not BackgroundTransferActive;
+      // OK bleibt auch bei laufendem Hintergrundauftrag verfügbar.
+      // F2 reiht den neuen Auftrag weiterhin in die Hintergrundwarteschlange ein.
       BtnBackground := TButton.Create(Dlg);
       BtnBackground.Parent := Footer;
       BtnBackground.SetBounds(W - S(330), S(5), S(216), S(28));
-      BtnBackground.Caption := 'Im Hintergrund starten (F2)';
+      if BackgroundTransferActive then
+        BtnBackground.Caption := 'In Warteschlange (F2)'
+      else
+        BtnBackground.Caption := 'Im Hintergrund starten (F2)';
       BtnBackground.ModalResult := mrYes;
       Dlg.BackgroundButton := BtnBackground;
       Dlg.KeyPreview := True;
@@ -12455,16 +12456,8 @@ begin
     BtnCancel.Caption := 'Abbrechen';
     BtnCancel.ModalResult := mrCancel;
     BtnCancel.Cancel := True;
-    if BtnOK.Enabled then
-    begin
-      BtnOK.Default := True;
-      Dlg.ActiveControl := BtnOK;
-    end
-    else if Assigned(BtnBackground) then
-    begin
-      BtnBackground.Default := True;
-      Dlg.ActiveControl := BtnBackground;
-    end;
+    BtnOK.Default := True;
+    Dlg.ActiveControl := BtnOK;
     Result := Dlg.ShowModal;
   finally
     Dlg.Free;
@@ -13379,13 +13372,8 @@ begin
       Exit;
     end;
     if Choice <> mrOk then Exit;
-    if not ZipSource and not ZipFolder(ATargetList) and BackgroundTransferActive then
-    begin
-      MessageDlg('Bitte zuerst die laufenden Hintergrundübertragungen abschließen.',
-        mtInformation, [mbOK], 0);
-      Exit;
-    end;
-    // OK: vorhandenen modalen Transferweg inklusive Cursor/Markierungen nutzen.
+    // OK: sofortiger normaler Transfer, auch bei laufendem Hintergrundauftrag.
+    // Gleichzeitige Zugriffe auf dieselben Pfade sichert TransferOne ab.
     BeginDeleteSelection(AList, Rows, CursorIndex);
     try
       if ZipFolder(ATargetList) then
