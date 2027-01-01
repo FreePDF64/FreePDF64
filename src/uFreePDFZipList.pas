@@ -2555,7 +2555,7 @@ begin
       StringReplace(CurrentPath + Entries[I].Name, '/', '\', [rfReplaceAll]);
 end;
 function TFreePDFZipList.StatusText: string;
-var I, SF, SD, NativeIndex: Integer; SB, Total: UInt64; E: TEntry;
+var I, SF, SD: Integer; SB, Total: UInt64; E: TEntry;
     Partial, MarkPartial: Boolean; Prefix: string;
   procedure AddSelected(const A: TEntry);
   begin
@@ -2572,19 +2572,14 @@ var I, SF, SD, NativeIndex: Integer; SB, Total: UInt64; E: TEntry;
   end;
 begin
   SF := 0; SD := 0; SB := 0; MarkPartial := False;
-  // Die Verzeichnissumme stammt aus dem RAM-Index. Bei Einzelauswahl
-  // nur den aktuellen Eintrag abfragen statt die ganze Liste zu durchlaufen.
-  if FMarkedEntries.Count = 0 then
-  begin
-    NativeIndex := NativeSelectedIndex;
-    if (NativeIndex >= 0) and (NativeIndex < Entries.Count) then
-      AddSelected(Entries[NativeIndex]);
-  end
-  else
+  // Ausschliesslich rote Markierungen; der blaue Cursor zaehlt nicht.
+  // Ohne Markierungen keine Eintraege durchlaufen.
+  if FMarkedEntries.Count > 0 then
     for I := 0 to Entries.Count - 1 do
     begin
       E := Entries[I];
-      if not E.IsParent and IsTransferSelected(I, -1) then AddSelected(E);
+      if not E.IsParent and FMarkedEntries.ContainsKey(MarkedKey(I)) then
+        AddSelected(E);
     end;
   Total := FStatusBytes;
   Partial := FStatusFilePartial;

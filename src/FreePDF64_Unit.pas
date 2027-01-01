@@ -155,11 +155,22 @@ type
   TClickSplitter = class(TSplitter)
   end;
 
+  TFolderStatusEntry = record
+    Name: string;
+    Bytes: Int64; // -1 = Verzeichnis, sonst Dateigroesse
+  end;
+
+  // Lebensdauer an den vorhandenen Statusauftrag bzw. das Dateifenster binden.
+  IFolderStatusEntries = interface
+    procedure Add(const Key: string; const Entry: TFolderStatusEntry);
+    function Lookup(const Key: string; out Entry: TFolderStatusEntry): Boolean;
+  end;
+
   IFolderStatusJob = interface
     procedure Execute;
     function TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
       out Success: Boolean; out SizeValues: TSizeColumnValues;
-      out DirectoryNames: TArray<string>): Boolean;
+      out DirectoryNames: TArray<string>; out Entries: IFolderStatusEntries): Boolean;
   end;
 
   ISystemFileScanJob = interface
@@ -911,6 +922,10 @@ type
       FStatusBaseFileCount, FStatusBaseDirCount: array[1..2] of Integer;
       FStatusBaseBytes: array[1..2] of UInt64;
       FStatusBaseDirectoryNames: array[1..2] of TArray<string>;
+      FStatusBaseEntries: array[1..2] of IFolderStatusEntries;
+      FStatusBaseText: array[1..2] of string;
+      FStatusAliasesReady: array[1..2] of Boolean;
+      FMarkedStatusPending: array[1..2] of Boolean;
       FStatusBaseHidden, FStatusBaseSystem: array[1..2] of Boolean;
       FOneDriveRoots: TStringList;
       FOneDriveTimer: TTimer;
@@ -1253,8 +1268,12 @@ type
       procedure CancelDirectorySizes(Side: Integer);
       procedure DirectorySizeTick(Sender: TObject);
       procedure SetFolderStatusBase(Side: Integer; const Path: string;
-        FileCount, DirCount: Integer; TotalSize: Int64; const DirectoryNames: TArray<string>);
+        FileCount, DirCount: Integer; TotalSize: Int64; const DirectoryNames: TArray<string>;
+        const Entries: IFolderStatusEntries);
       procedure UpdateDirectorySizeStatus(Side: Integer);
+      procedure RequestMarkedStatus(Side: Integer);
+      procedure UpdateMarkedStatus(Side: Integer);
+      procedure WMMarkedStatus(var Msg: TMessage); message WM_APP + 205;
       procedure DrawSizeCell(AList: TLMDShellList; var Msg: TMessage);
       procedure FormatNativeAttributeCell(AList: TLMDShellList; Side: Integer;
         var Msg: TMessage);
@@ -1841,6 +1860,16 @@ type
       out SizeValues: TSizeColumnValues): Boolean;
   end;
 
+  TFolderStatusEntries = class(TInterfacedObject, IFolderStatusEntries)
+  private
+    FEntries: TDictionary<string, TFolderStatusEntry>;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(const Key: string; const Entry: TFolderStatusEntry);
+    function Lookup(const Key: string; out Entry: TFolderStatusEntry): Boolean;
+  end;
+
   TFolderStatusJob = class(TInterfacedObject, IFolderStatusJob)
   private
     FPath: string;
@@ -1849,12 +1878,13 @@ type
     FTotalSize: Int64;
     FSizeValues: TSizeColumnValues;
     FDirectoryNames: TArray<string>;
+    FEntries: IFolderStatusEntries;
   public
     constructor Create(const Path: string; ShowHidden, ShowSystem: Boolean);
     procedure Execute;
     function TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
       out Success: Boolean; out SizeValues: TSizeColumnValues;
-      out DirectoryNames: TArray<string>): Boolean;
+      out DirectoryNames: TArray<string>; out Entries: IFolderStatusEntries): Boolean;
   end;
 
 function FPSetWindowSubclass(hWnd: HWND; pfnSubclass: TFPListSubclassProc;
@@ -3863,7 +3893,11 @@ begin
     FOneDrivePath[I] := '';
   end;
   FreeAndNil(FStatusJobTimer);
-  for I := 1 to 2 do FStatusJobs[I] := nil;
+  for I := 1 to 2 do
+  begin
+    FStatusJobs[I] := nil;
+    FStatusBaseEntries[I] := nil;
+  end;
   FreeAndNil(FSystemFilesTimer);
   for I := 1 to 2 do CancelSystemFileSupplement(I);
   for I := Low(FDriveLabelJobs) to High(FDriveLabelJobs) do
@@ -4425,14 +4459,38 @@ function ZipFolder(AList: TLMDShellList): Boolean; forward;
 procedure ReadZipFolderStatus(const Path: string; out FileCount, DirCount: Integer;
   out TotalSize: Int64); forward;
 
+constructor TFolderStatusEntries.Create;
+begin
+  inherited Create;
+  FEntries := TDictionary<string, TFolderStatusEntry>.Create;
+end;
+
+destructor TFolderStatusEntries.Destroy;
+begin
+  FEntries.Free;
+  inherited;
+end;
+
+procedure TFolderStatusEntries.Add(const Key: string; const Entry: TFolderStatusEntry);
+begin
+  FEntries.AddOrSetValue(LowerCase(Key), Entry);
+end;
+
+function TFolderStatusEntries.Lookup(const Key: string; out Entry: TFolderStatusEntry): Boolean;
+begin
+  Result := FEntries.TryGetValue(LowerCase(Key), Entry);
+end;
+
 procedure ScanFolderStatus(const Path: string; ShowHidden, ShowSystem: Boolean;
   out FileCount, DirCount: Integer; out TotalSize: Int64;
-  out SizeValues: TSizeColumnValues; out DirectoryNames: TArray<string>);
+  out SizeValues: TSizeColumnValues; out DirectoryNames: TArray<string>; out Entries: IFolderStatusEntries);
 var
   SR: TSearchRec;
   SearchResult: Integer;
   Names: TList<string>;
+  Entry: TFolderStatusEntry;
 begin
+  Entries := TFolderStatusEntries.Create;
   FileCount := 0;
   DirCount := 0;
   TotalSize := 0;
@@ -4447,17 +4505,21 @@ begin
       if (SR.Name = '.') or (SR.Name = '..') then Continue;
       if not ShowHidden and ((SR.Attr and $02) <> 0) then Continue;
       if not ShowSystem and ((SR.Attr and $04) <> 0) then Continue;
+      Entry.Name := SR.Name;
       if (SR.Attr and faDirectory) <> 0 then
       begin
+        Entry.Bytes := -1;
         Inc(DirCount);
         Names.Add(SR.Name);
       end
       else
       begin
         Inc(FileCount);
+        Entry.Bytes := SR.Size;
         Inc(TotalSize, SR.Size);
         if SR.Size >= 0 then IncludeSizeColumnValue(SizeValues, UInt64(SR.Size));
       end;
+      Entries.Add(SR.Name, Entry);
     until FindNext(SR) <> 0;
     DirectoryNames := Names.ToArray;
   finally
@@ -4468,10 +4530,10 @@ end;
 
 procedure ReadFolderStatus(const Path: string; out FileCount, DirCount: Integer;
   out TotalSize: Int64; out SizeValues: TSizeColumnValues;
-  out DirectoryNames: TArray<string>);
+  out DirectoryNames: TArray<string>; out Entries: IFolderStatusEntries);
 begin
   ScanFolderStatus(Path, FreePDF64_Form.VersteckteDateienanzeigen1.Checked,
-    SystemFilesEnabled, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
+    SystemFilesEnabled, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames, Entries);
 end;
 
 // Nur Win32-Verzeichniseinträge lesen, ohne Shell-Objekte, COM oder VCL.
@@ -4567,7 +4629,7 @@ begin
   try
     try
       ScanFolderStatus(FPath, FShowHidden, FShowSystem, FFileCount, FDirCount, FTotalSize,
-        FSizeValues, FDirectoryNames);
+        FSizeValues, FDirectoryNames, FEntries);
       FSuccess := True;
     except
       FSuccess := False;
@@ -4579,7 +4641,7 @@ end;
 
 function TFolderStatusJob.TryRead(out FileCount, DirCount: Integer; out TotalSize: Int64;
   out Success: Boolean; out SizeValues: TSizeColumnValues;
-  out DirectoryNames: TArray<string>): Boolean;
+  out DirectoryNames: TArray<string>; out Entries: IFolderStatusEntries): Boolean;
 begin
   Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
   if not Result then Exit;
@@ -4589,6 +4651,7 @@ begin
   Success := FSuccess;
   SizeValues := FSizeValues;
   DirectoryNames := FDirectoryNames;
+  Entries := FEntries;
 end;
 
 function NewFolderStatusJob(const Path: string; ShowHidden, ShowSystem: Boolean): IFolderStatusJob;
@@ -4628,13 +4691,14 @@ end;
 
 procedure SB_Left(AForce: Boolean = False);
 var Path, NewText: string; FileCount, DirCount: Integer; TotalSize: Int64;
-  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
+  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>; Entries: IFolderStatusEntries;
 begin
   // Verzeichniszaehlung waehrend eines Transfers zurueckstellen.
   if TransferUIActive and not AForce then Exit;
   Inc(FreePDF64_Form.FStatusRevision[1]);
   FreePDF64_Form.FStatusJobPending[1] := False;
   FreePDF64_Form.FStatusBaseValid[1] := False;
+  FreePDF64_Form.FStatusBaseEntries[1] := nil;
   if Assigned(FreePDF64_Form.FZipViews[1]) then
   begin
     NewText := FreePDF64_Form.FZipViews[1].StatusText;
@@ -4655,9 +4719,9 @@ begin
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
   else
   begin
-    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
+    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames, Entries);
     FreePDF64_Form.SetSizeColumnValues(1, Path, SizeValues);
-    FreePDF64_Form.SetFolderStatusBase(1, Path, FileCount, DirCount, TotalSize, DirectoryNames);
+    FreePDF64_Form.SetFolderStatusBase(1, Path, FileCount, DirCount, TotalSize, DirectoryNames, Entries);
     Exit;
   end;
   NewText := 'Datei(en)/Verzeichnis(se): ' +
@@ -4669,13 +4733,14 @@ end;
 
 procedure SB_Right(AForce: Boolean = False);
 var Path, NewText: string; FileCount, DirCount: Integer; TotalSize: Int64;
-  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
+  SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>; Entries: IFolderStatusEntries;
 begin
   // Verzeichniszaehlung waehrend eines Transfers zurueckstellen.
   if TransferUIActive and not AForce then Exit;
   Inc(FreePDF64_Form.FStatusRevision[2]);
   FreePDF64_Form.FStatusJobPending[2] := False;
   FreePDF64_Form.FStatusBaseValid[2] := False;
+  FreePDF64_Form.FStatusBaseEntries[2] := nil;
   if Assigned(FreePDF64_Form.FZipViews[2]) then
   begin
     NewText := FreePDF64_Form.FZipViews[2].StatusText;
@@ -4696,9 +4761,9 @@ begin
     ReadZipFolderStatus(Path, FileCount, DirCount, TotalSize)
   else
   begin
-    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames);
+    ReadFolderStatus(Path, FileCount, DirCount, TotalSize, SizeValues, DirectoryNames, Entries);
     FreePDF64_Form.SetSizeColumnValues(2, Path, SizeValues);
-    FreePDF64_Form.SetFolderStatusBase(2, Path, FileCount, DirCount, TotalSize, DirectoryNames);
+    FreePDF64_Form.SetFolderStatusBase(2, Path, FileCount, DirCount, TotalSize, DirectoryNames, Entries);
     Exit;
   end;
   NewText := 'Datei(en)/Verzeichnis(se): ' +
@@ -13090,6 +13155,7 @@ begin
   if Changed then
   begin
     AList.Invalidate;
+    FreePDF64_Form.RequestMarkedStatus(Side);
     if Side = 1 then
       FreePDF64_Form.PDF_Erstellung.Caption := 'Markiert: ' +
         IntToStr(PDFCreationSelectionCount(AList)) + ' => Erstellung starten!';
@@ -15313,6 +15379,7 @@ begin
     CancelDirectorySizes(1);
     FStatusBaseValid[1] := False;
     FStatusBaseDirectoryNames[1] := nil;
+    FStatusBaseEntries[1] := nil;
     if Assigned(FDirectorySizeValues[1]) then FDirectorySizeValues[1].Clear;
     FSizeColumnDirty[1] := True;
   end
@@ -15321,6 +15388,7 @@ begin
     CancelDirectorySizes(2);
     FStatusBaseValid[2] := False;
     FStatusBaseDirectoryNames[2] := nil;
+    FStatusBaseEntries[2] := nil;
     if Assigned(FDirectorySizeValues[2]) then FDirectorySizeValues[2].Clear;
     FSizeColumnDirty[2] := True;
   end;
@@ -23782,6 +23850,7 @@ begin
     end;
   finally Dec(FRefreshDepth); end;
   L.Invalidate;
+  RequestMarkedStatus(Side);
 end;
 
 function TFreePDF64_Form.SwitchFolderTab(Side, Index: Integer;
@@ -27491,6 +27560,7 @@ begin
     if Changed then
     begin
       AList.Invalidate;
+      RequestMarkedStatus(Side);
     end;
   finally
     Ctx.Free;
@@ -27512,6 +27582,7 @@ begin
     FMarkedPaths[ASide].Remove(Key);
   FMarkedDrawKnown[ASide] := False;
   SendMessage(AList.Handle, LVM_REDRAWITEMS, AIndex, AIndex);
+  RequestMarkedStatus(ASide);
 end;
 
 procedure TFreePDF64_Form.ToggleSpaceMark(AList: TLMDShellList;
@@ -27555,6 +27626,7 @@ begin
   end;
   FMarkedDrawKnown[ASide] := False;
   AList.Invalidate;
+  RequestMarkedStatus(ASide);
 end;
 
 procedure TFreePDF64_Form.ClearMarkedItems(AList: TLMDShellList; ASide: Integer);
@@ -27587,7 +27659,11 @@ begin
 
   // Der native Auswahlwechsel invalidiert seine Zeilen selbst. Nur das
   // Entfernen roter, eigener Markierungen benoetigt alle sichtbaren Zeilen.
-  if HadMarks then AList.Invalidate;
+  if HadMarks then
+  begin
+    AList.Invalidate;
+    RequestMarkedStatus(ASide);
+  end;
 end;
 
 procedure TFreePDF64_Form.ApplyMarkedSelection(AList: TLMDShellList;
@@ -27713,6 +27789,7 @@ begin
        (ATargetIndex > LastChanged) then
       SendMessage(AList.Handle, LVM_REDRAWITEMS, ATargetIndex, ATargetIndex);
   end;
+  RequestMarkedStatus(ASide);
 end;
 
 function TFreePDF64_Form.MarkedForDrawing(AList: TLMDShellList;
@@ -30068,8 +30145,10 @@ end;
 
 procedure TFreePDF64_Form.SetFolderStatusBase(Side: Integer;
   const Path: string; FileCount, DirCount: Integer; TotalSize: Int64;
-  const DirectoryNames: TArray<string>);
+  const DirectoryNames: TArray<string>; const Entries: IFolderStatusEntries);
 begin
+  FStatusBaseEntries[Side] := Entries;
+  FStatusAliasesReady[Side] := False;
   FStatusBasePath[Side] := Path;
   FStatusBaseFileCount[Side] := FileCount;
   FStatusBaseDirCount[Side] := DirCount;
@@ -30083,15 +30162,15 @@ begin
 end;
 
 procedure TFreePDF64_Form.UpdateDirectorySizeStatus(Side: Integer);
-var F: TLMDShellFolder; Status: TStatusBar; Name, NewText, Prefix: string;
+var F: TLMDShellFolder; Name, NewText, Prefix: string;
     U: TDirectorySizeUpdate; Bytes: UInt64; CompleteCount: Integer;
     Attempted, Partial: Boolean;
 begin
   if not FStatusBaseValid[Side] or Assigned(FZipViews[Side]) then Exit;
   if Side = 1 then
-  begin F := LMDShellFolder1; Status := StatusBar_Left; end
+  begin F := LMDShellFolder1; end
   else
-  begin F := LMDShellFolder2; Status := StatusBar_Right; end;
+  begin F := LMDShellFolder2; end;
   if not Assigned(F.ActiveFolder) or
      not SameText(F.ActiveFolder.PathName, FStatusBasePath[Side]) or
      (FStatusBaseHidden[Side] <> VersteckteDateienanzeigen1.Checked) or
@@ -30123,6 +30202,153 @@ begin
   else
     NewText := NewText + IntToStr(FStatusBaseFileCount[Side]) + ' Datei(en) in ' +
       FormatByteString(Bytes);
+  FStatusBaseText[Side] := NewText;
+  UpdateMarkedStatus(Side);
+end;
+
+procedure TFreePDF64_Form.RequestMarkedStatus(Side: Integer);
+begin
+  if (csDestroying in ComponentState) or not FormLoaded or
+     Assigned(FZipViews[Side]) or not HandleAllocated then Exit;
+  if not FMarkedStatusPending[Side] then
+    FMarkedStatusPending[Side] := PostMessage(Handle, WM_APP + 205, Side, 0);
+end;
+
+procedure TFreePDF64_Form.WMMarkedStatus(var Msg: TMessage);
+var Side: Integer;
+begin
+  Side := Integer(Msg.WParam);
+  if not (Side in [1, 2]) then Exit;
+  FMarkedStatusPending[Side] := False;
+  UpdateMarkedStatus(Side);
+end;
+
+procedure TFreePDF64_Form.UpdateMarkedStatus(Side: Integer);
+var
+  F: TLMDShellFolder;
+  L: TLMDShellList;
+  Status: TStatusBar;
+  Key, FolderPrefix, NewText, Prefix: string;
+  SF, SD: Integer;
+  Bytes: UInt64;
+  Partial: Boolean;
+  Entries: IFolderStatusEntries;
+
+  // Bei ausgeblendeten Endungen/lokalisierten Namen ausschliesslich den
+  // vorhandenen LMD-Namenscache heranziehen, nie erneut das Verzeichnis lesen.
+  procedure AddAliases;
+  var
+    Ctx: TRttiContext; Field: TRttiField; Cache, Obj: TObject; Raw: TList;
+    Item: TLMDCustomShellItem; I: Integer; P, Name: string;
+    Entry, Existing: TFolderStatusEntry;
+    procedure AddAlias(const DisplayName: string);
+    begin
+      if (DisplayName <> '') and (DisplayName <> '..') and
+         not Entries.Lookup(DisplayName, Existing) then Entries.Add(DisplayName, Entry);
+    end;
+  begin
+    FStatusAliasesReady[Side] := True;
+    Ctx := TRttiContext.Create;
+    try
+      try
+        Field := Ctx.GetType(L.ClassType).GetField('FItemsCache');
+        if Field = nil then Exit;
+        Cache := Field.GetValue(L).AsObject;
+        if Cache = nil then Exit;
+        Field := Ctx.GetType(Cache.ClassType).GetField('FList');
+        if Field = nil then Exit;
+        Obj := Field.GetValue(Cache).AsObject;
+        if not (Obj is TList) then Exit;
+        Raw := TList(Obj);
+        if Raw.Count <> L.Items.Count then Exit;
+        for I := 0 to Raw.Count - 1 do
+        begin
+          if not (TObject(Raw[I]) is TLMDCustomShellItem) then Continue;
+          Item := TLMDCustomShellItem(Raw[I]);
+          if Item.DisplayName = '..' then Continue;
+          if Entries.Lookup(Item.DisplayName, Existing) and
+             Entries.Lookup(Item.ExtDisplayName, Existing) then Continue;
+          P := ExcludeTrailingPathDelimiter(Item.PathName);
+          if not SameText(IncludeTrailingPathDelimiter(ExtractFileDir(P)),
+            FolderPrefix) then Continue;
+          Name := ExtractFileName(P);
+          if not Entries.Lookup(Name, Entry) then Continue;
+          AddAlias(Item.DisplayName);
+          AddAlias(Item.ExtDisplayName);
+        end;
+      except
+        // Unbekannter Shell-Cache: exakt bekannte Dateinamen bleiben nutzbar.
+      end;
+    finally
+      Ctx.Free;
+    end;
+  end;
+
+  procedure AddBytes(Value: UInt64);
+  begin
+    if Value > High(UInt64) - Bytes then
+    begin Bytes := High(UInt64); Partial := True; end
+    else Bytes := Bytes + Value;
+  end;
+
+  procedure AddMarked(const Name: string);
+  var Entry: TFolderStatusEntry; U: TDirectorySizeUpdate;
+  begin
+    if (Name = '') or (Name = '..') then Exit;
+    if not Entries.Lookup(Name, Entry) then
+    begin
+      if not FStatusAliasesReady[Side] then AddAliases;
+      if not Entries.Lookup(Name, Entry) then Exit;
+    end;
+    if Entry.Bytes >= 0 then
+    begin
+      Inc(SF);
+      AddBytes(UInt64(Entry.Bytes));
+    end
+    else
+    begin
+      Inc(SD);
+      if Assigned(FDirectorySizeValues[Side]) and
+         FDirectorySizeValues[Side].TryGetValue(Entry.Name, U) and U.HasSize then
+      begin
+        Partial := Partial or U.Partial;
+        AddBytes(U.Bytes);
+      end
+      else Partial := True;
+    end;
+  end;
+
+begin
+  if (csDestroying in ComponentState) or not FStatusBaseValid[Side] or
+     Assigned(FZipViews[Side]) or FNetworkView[Side] then Exit;
+  Entries := FStatusBaseEntries[Side];
+  if not Assigned(Entries) then Exit;
+  if Side = 1 then
+  begin F := LMDShellFolder1; L := LMDShellList1; Status := StatusBar_Left; end
+  else
+  begin F := LMDShellFolder2; L := LMDShellList2; Status := StatusBar_Right; end;
+  if not Assigned(F.ActiveFolder) or
+     not SameText(F.ActiveFolder.PathName, FStatusBasePath[Side]) or
+     (FStatusBaseHidden[Side] <> VersteckteDateienanzeigen1.Checked) or
+     (FStatusBaseSystem[Side] <> SystemFilesEnabled) then Exit;
+  FolderPrefix := IncludeTrailingPathDelimiter(FStatusBasePath[Side]);
+  SF := 0; SD := 0; Bytes := 0; Partial := False;
+  // Ausschliesslich rote Markierungen; der blaue Cursor zaehlt nicht.
+  // Nur markierte Schluessel nachschlagen, nicht die gesamte Dateiliste.
+  if Assigned(FMarkedPaths[Side]) and (FMarkedPaths[Side].Count > 0) then
+  begin
+    for Key in FMarkedPaths[Side].Keys do
+      if SameText(Copy(Key, 1, Length(FolderPrefix)), FolderPrefix) then
+        AddMarked(Copy(Key, Length(FolderPrefix) + 1, MaxInt));
+  end;
+  NewText := FStatusBaseText[Side];
+  if SF + SD > 0 then
+  begin
+    Prefix := '';
+    if Partial then Prefix := '≥ ';
+    NewText := NewText + Format(' | Markiert: %d/%d - %s%s',
+      [SF, SD, Prefix, FormatByteString(Bytes)]);
+  end;
   if Status.SimpleText <> NewText then Status.SimpleText := NewText;
 end;
 
@@ -30182,7 +30408,7 @@ end;
 procedure TFreePDF64_Form.FolderStatusTick(Sender: TObject);
 var Side, FileCount, DirCount: Integer; TotalSize: Int64;
     Success: Boolean; F: TLMDShellFolder; Status: TStatusBar; NewText: string;
-    SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>;
+    SizeValues: TSizeColumnValues; DirectoryNames: TArray<string>; Entries: IFolderStatusEntries;
 begin
   if csDestroying in ComponentState then Exit;
   if TransferUIActive or SearchShellGuardActive or (FRefreshDepth <> 0) or
@@ -30192,7 +30418,7 @@ begin
   begin
     if FFolderRedrawLocked[Side] then Continue;
     if Assigned(FStatusJobs[Side]) and
-       FStatusJobs[Side].TryRead(FileCount, DirCount, TotalSize, Success, SizeValues, DirectoryNames) then
+       FStatusJobs[Side].TryRead(FileCount, DirCount, TotalSize, Success, SizeValues, DirectoryNames, Entries) then
     begin
       FStatusJobs[Side] := nil;
       if Side = 1 then
@@ -30208,12 +30434,13 @@ begin
       begin
         if Success then
         begin
-          SetFolderStatusBase(Side, FStatusJobPath[Side], FileCount, DirCount, TotalSize, DirectoryNames);
+          SetFolderStatusBase(Side, FStatusJobPath[Side], FileCount, DirCount, TotalSize, DirectoryNames, Entries);
           SetSizeColumnValues(Side, FStatusJobPath[Side], SizeValues);
         end
         else
         begin
           FStatusBaseValid[Side] := False;
+          FStatusBaseEntries[Side] := nil;
           NewText := 'Verzeichnisstatus nicht verfügbar';
           if Status.SimpleText <> NewText then Status.SimpleText := NewText;
         end;
