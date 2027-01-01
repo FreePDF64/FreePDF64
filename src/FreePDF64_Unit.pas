@@ -16843,7 +16843,7 @@ procedure TFreePDF64_Form.ZipTestGuard;
   begin
     // Schnellsuche und Dateien > Beenden bleiben immer erreichbar.
     if (M = Schnellsuche1) or (M = Exit1) or (M = StartBoxMenu) or
-       (M = Eigenschaften1) or (M = FDirectorySizesMenu) or
+       (M = Eigenschaften1) or (M = FDirectorySizesMenu) or (M = Allemarkieren1) or
        (M = Suche2) or (M = ShowFolders1) or
        (M = Einstellungen1) or (M = Aktualisieren1) or (M = Umbenennen1) then Exit;
     // Programmweite Menues einschliesslich aller Untermenues auch im
@@ -16854,7 +16854,7 @@ procedure TFreePDF64_Form.ZipTestGuard;
        IsAncestorOf(StartBoxMenu) or IsAncestorOf(Eigenschaften1) or
        IsAncestorOf(Suche2) or IsAncestorOf(ShowFolders1) or
        IsAncestorOf(Einstellungen1) or IsAncestorOf(Aktualisieren1) or
-       IsAncestorOf(Umbenennen1) then
+       IsAncestorOf(Umbenennen1) or IsAncestorOf(Allemarkieren1) then
     begin
       for J := 0 to M.Count - 1 do GuardMenu(M.Items[J]);
     end
@@ -28580,49 +28580,27 @@ begin
 end;
 
 procedure TFreePDF64_Form.Allemarkieren1Click(Sender: TObject);
-var
-  I: Integer;
 begin
-  if Assigned(FZipViews[1]) and FZipViews[1].ListView.Focused then
+  if not FormLoaded or TransferUIActive then Exit;
+  if Assigned(FZipViews[1]) and
+     (FZipViews[1].ListView.Focused or (ActiveControl = FZipViews[1].ListView)) then
   begin FZipViews[1].SelectArchiveItems; Exit; end;
-  if Assigned(FZipViews[2]) and FZipViews[2].ListView.Focused then
+  if Assigned(FZipViews[2]) and
+     (FZipViews[2].ListView.Focused or (ActiveControl = FZipViews[2].ListView)) then
   begin FZipViews[2].SelectArchiveItems; Exit; end;
-  if LMDShellList1.Focused then
+
+  // Wie Strg+A die dauerhafte rote Markierung verwenden, nicht die
+  // native Windows-Mehrfachauswahl. Auch bei Menuefokus die aktive Liste nutzen.
+  if LMDShellList1.Focused or (ActiveControl = LMDShellList1) then
   begin
-    if LMDShellList1.SelCount > 1 then
-    begin
-      LMDShellList1.ClearSelection;
-      LMDShellList1.ItemIndex := 0;
-    end
-    else
-    begin
-      LMDShellList1.Cursor := crHourGlass;
-      FDriveMulti[1] := True;
-      LMDShellList1.SelectAll;
-      // Der Navigationseintrag '..' gehoert niemals zur Dateiauswahl.
-      for I := 0 to LMDShellList1.Items.Count - 1 do
-        if LMDShellList1.Items[I].Caption = '..' then
-          LMDShellList1.Items[I].Selected := False;
-      LMDShellList1.Cursor := crDefault;
-    end;
+    if not LMDShellList1.IsEditing then
+      MarkAllItems(LMDShellList1, LMDShellFolder1, 1);
   end
-  else if LMDShellList2.Focused then
-    if LMDShellList2.SelCount > 1 then
-    begin
-      LMDShellList2.ClearSelection;
-      LMDShellList2.ItemIndex := 0;
-    end
-    else
-    begin
-      LMDShellList2.Cursor := crHourGlass;
-      FDriveMulti[2] := True;
-      LMDShellList2.SelectAll;
-      // Der Navigationseintrag '..' gehoert niemals zur Dateiauswahl.
-      for I := 0 to LMDShellList2.Items.Count - 1 do
-        if LMDShellList2.Items[I].Caption = '..' then
-          LMDShellList2.Items[I].Selected := False;
-      LMDShellList2.Cursor := crDefault;
-    end;
+  else if LMDShellList2.Focused or (ActiveControl = LMDShellList2) then
+  begin
+    if not LMDShellList2.IsEditing then
+      MarkAllItems(LMDShellList2, LMDShellFolder2, 2);
+  end;
 end;
 
 // Extract Extension OHNE Punkt!
