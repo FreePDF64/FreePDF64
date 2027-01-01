@@ -5000,7 +5000,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '31.12.2026';
+  Datum := '01.01.2027';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -20281,12 +20281,6 @@ begin
   FFolderTabsMultiLineMenu.OnClick := FolderTabsMultiLineClick;
   Ansicht1.Insert(TatsaechlicheNamen1.MenuIndex + 1,
     FFolderTabsMultiLineMenu);
-
-  Ansicht1.Remove(Schriftarten1);
-  PDFMenuItem := TMenuItem.Create(MainMenu1);
-  PDFMenuItem.Caption := '-';
-  Ansicht1.Insert(FFolderTabsMultiLineMenu.MenuIndex + 1, PDFMenuItem);
-  Ansicht1.Insert(PDFMenuItem.MenuIndex + 1, Schriftarten1);
 
   // Grundzustände
   PDFPanelH := PDFPanel.Height;

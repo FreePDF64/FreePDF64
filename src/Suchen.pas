@@ -2243,7 +2243,7 @@ begin
   StatusBar1.Panels[0].Text := '';
   StatusBar1.Panels[1].Text := '';
 
-  ReportName := ExtractFilePath(Application.ExeName) + 'FreePDF64-Suchergebnis-' + IntToStr(GetCurrentProcessId) + '.txt';
+  ReportName := ExtractFilePath(Application.ExeName) + 'FreePDF64-Suchergebnis.txt';
   AssignFile(f, ReportName);
   Rewrite(f);
   // Überschriftszeilen

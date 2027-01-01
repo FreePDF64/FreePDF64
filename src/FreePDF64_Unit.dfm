@@ -1913,10 +1913,6 @@
     end
     object Ansicht1: TMenuItem
       Caption = 'Ansicht'
-      object Schriftarten1: TMenuItem
-        Caption = 'Schriftarten...'
-        OnClick = SchriftartenClick
-      end
       object Gitternetzlinien1: TMenuItem
         Caption = 'Gitternetzlinien'
         Checked = True
@@ -1957,6 +1953,10 @@
         Caption = 'Einstellungen...'
         ShortCut = 16453
         OnClick = Einstellungen1Click
+      end
+      object Schriftarten1: TMenuItem
+        Caption = 'Schriftarten...'
+        OnClick = SchriftartenClick
       end
       object N3: TMenuItem
         Caption = '-'
