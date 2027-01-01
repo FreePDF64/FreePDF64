@@ -282,6 +282,7 @@ type
     Logdatei: TMenuItem;
     Logdateiansehen1: TMenuItem;
     N8: TMenuItem;
+    SearchMenuSeparator: TMenuItem;
     PropertiesBtn: TToolButton;
     FavPopUp: TPopupMenu;
     FavRename: TMenuItem;

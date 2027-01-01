@@ -2148,6 +2148,19 @@
       object N8: TMenuItem
         Caption = '-'
       end
+      object Suche2: TMenuItem
+        Caption = 'Suchen...'
+        ShortCut = 16454
+        OnClick = SearchBtnClick
+      end
+      object Schnellsuche1: TMenuItem
+        Caption = 'Schnellsuche...'
+        ShortCut = 24646
+        OnClick = Schnellsuche1Click
+      end
+      object SearchMenuSeparator: TMenuItem
+        Caption = '-'
+      end
       object Drucker1: TMenuItem
         Caption = 'Drucker'
         OnClick = Drucker1Click
@@ -2171,16 +2184,6 @@
       object Papierkorb1: TMenuItem
         Caption = 'Papierkorb'
         OnClick = Papierkorb1Click
-      end
-      object Suche2: TMenuItem
-        Caption = 'Suchen...'
-        ShortCut = 16454
-        OnClick = SearchBtnClick
-      end
-      object Schnellsuche1: TMenuItem
-        Caption = 'Schnellsuche...'
-        ShortCut = 24646
-        OnClick = Schnellsuche1Click
       end
       object SuchemitAltF71: TMenuItem
         Caption = 'Suchen mit Alt+F7'
