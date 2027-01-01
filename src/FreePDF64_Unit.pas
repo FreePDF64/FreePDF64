@@ -23793,8 +23793,33 @@ begin
     FZipViews[Side].LoadTabState(S);
     Exit;
   end;
+  // Ohne gespeicherten Tab-Zustand bleibt die Cursorzeile sofort blau.
+  // ClearMarkedItems entfernt auch LVIS_SELECTED; auf die spaetere
+  // Normalisierung per Laufwerkstimer darf hier nicht gewartet werden.
+  if not Assigned(S) or (S.Count < 4) then
+  begin
+    FocusIndex := -1;
+    if L.HandleAllocated and (L.Items.Count > 0) then
+    begin
+      FocusIndex := ListView_GetNextItem(L.Handle, -1, LVNI_FOCUSED);
+      if FocusIndex < 0 then
+        FocusIndex := ListView_GetNextItem(L.Handle, -1, LVNI_SELECTED);
+      // Bei einem neuen Ordner steht '..' bereits an erster Stelle.
+      if (FocusIndex < 0) or (FocusIndex >= L.Items.Count) then
+        FocusIndex := 0;
+    end;
+    Inc(FRefreshDepth);
+    try
+      ClearMarkedItems(L, Side);
+      if FocusIndex >= 0 then
+        ListView_SetItemState(L.Handle, FocusIndex,
+          LVIS_SELECTED or LVIS_FOCUSED, LVIS_SELECTED or LVIS_FOCUSED);
+    finally
+      Dec(FRefreshDepth);
+    end;
+    Exit;
+  end;
   ClearMarkedItems(L, Side);
-  if not Assigned(S) or (S.Count < 4) then Exit;
   FocusIndex := -1; TopIndex := -1;
   Inc(FRefreshDepth);
   try
@@ -23829,6 +23854,9 @@ begin
     State := Default(TLVItem);
     State.stateMask := LVIS_SELECTED or LVIS_FOCUSED;
     SendMessage(L.Handle, LVM_SETITEMSTATE, WPARAM(-1), LPARAM(@State));
+    // Ein inzwischen entfernter Eintrag darf die Cursorzeile nicht leeren.
+    if (FocusIndex < 0) and (L.Items.Count > 0) then
+      FocusIndex := 0;
     if FocusIndex >= 0 then
     begin
       State.state := LVIS_SELECTED or LVIS_FOCUSED;
@@ -28927,6 +28955,7 @@ end;
 procedure TFreePDF64_Form.MemoZoomWheel(Delta: Integer);
 var
   Steps, NewSize, FirstLine, TopChar, TargetLine: Integer;
+  Ini: TIniFile;
 begin
   // Auch Mausräder mit kleineren Delta-Werten korrekt unterstützen.
   Inc(FMemoZoomWheelRemainder, Delta);
@@ -28951,6 +28980,22 @@ begin
     Memo1.Perform(EM_LINESCROLL, 0, LPARAM(TargetLine - FirstLine))
   else
     MemoPreviewUpdatePosition;
+
+  // Nur die Memo-Schriftgroesse sofort im portablen INI speichern.
+  // Die uebrigen Einstellungen und Startpositionen bleiben unveraendert.
+  if FindCmdLineSwitch('viewer-independent', ['-'], True) or
+     FindCmdLineSwitch('viewer-empty', ['-'], True) then Exit;
+  try
+    Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
+    try
+      Ini.WriteInteger('Position', 'Memo Font Size', Memo1.Font.Size);
+    finally
+      Ini.Free;
+    end;
+  except
+    on E: Exception do
+      OutputDebugString(PChar('FreePDF64 Memo Font Size: ' + E.Message));
+  end;
 end;
 
 function TFreePDF64_Form.MemoPreviewScrollDirection(const Msg: TMessage): Integer;
