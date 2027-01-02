@@ -16041,9 +16041,10 @@ begin
     Bg := CreateSolidBrush(RGB(204, 232, 255));
     Edge := CreateSolidBrush(RGB(0, 120, 215));
     if (Bg = 0) or (Edge = 0) then Exit;
-    Winapi.Windows.FillRect(DC, RowRect, Bg);
-    IntersectClipRect(DC, RowRect.Left + 1, RowRect.Top + 1,
-      RowRect.Right - 1, RowRect.Bottom - 1);
+    DrawCompactSelectionBackground(DC, RowRect, IconRect, AList.CurrentPPI,
+      AList.Color, Bg, Edge);
+    IntersectClipRect(DC, RowRect.Left, RowRect.Top,
+      RowRect.Right, RowRect.Bottom);
     SelectObject(DC, AList.Font.Handle);
     SetBkMode(DC, TRANSPARENT);
     SetTextColor(DC, TextColor);
@@ -16083,7 +16084,6 @@ begin
     end;
     RestoreDC(DC, SavedDC);
     SavedDC := 0;
-    Winapi.Windows.FrameRect(DC, RowRect, Edge);
     Msg.Result := CDRF_SKIPDEFAULT;
     Result := True;
   finally

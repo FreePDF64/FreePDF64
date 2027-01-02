@@ -179,6 +179,8 @@ function SizeColumnWidth(AList: TWinControl; AFont: TFont;
   const Values: TSizeColumnValues; const AdditionalText: string = ''): Integer;
 procedure DrawSortHeader(AList: TWinControl; AColumn: Integer; AAscending: Boolean; var Msg: TMessage);
 procedure InvalidateSortHeader(AList: TWinControl);
+procedure DrawCompactSelectionBackground(DC: HDC; const RowRect, IconRect: TRect;
+  PPI: Integer; ListColor: TColor; Bg, Edge: HBRUSH);
 procedure SetNativeShellIconSize(AWnd: HWND; ASize, AExtra: Integer);
 procedure MapNativeShellIcon(AWnd: HWND; var Msg: TMessage);
 function NormalizeFileIconSize(AValue: Integer): Integer;
@@ -2424,6 +2426,46 @@ begin
   if Assigned(FOnMouseDown) then FOnMouseDown(Sender, Button, Shift, X, Y);
 end;
 
+// Nur die sichtbare Auswahlflaeche verdichten. Native Zeilenhoehe,
+// Symbolzellengroesse, Textursprung und Trefferflaeche bleiben gleich.
+procedure DrawCompactSelectionBackground(DC: HDC; const RowRect, IconRect: TRect;
+  PPI: Integer; ListColor: TColor; Bg, Edge: HBRUSH);
+var Selection: TRect; Inset, LeftInset: Integer; Brush: HBRUSH;
+    OldBrushColor: COLORREF;
+begin
+  if PPI <= 0 then PPI := 96;
+  Selection := RowRect;
+  // Insgesamt ein logischer Pixel weniger Blau, auf beide Seiten
+  // verteilt. Bei ungerader Pixelzahl unten einen Pixel mehr freilassen.
+  Inset := Min(Max(0, RowRect.Bottom - RowRect.Top - 3),
+    Max(1, MulDiv(1, PPI, 96)));
+  Inc(Selection.Top, Inset div 2);
+  Dec(Selection.Bottom, Inset - Inset div 2);
+  // Den Rahmen zum Symbol ruecken, aber nicht in dessen native Zelle.
+  LeftInset := Min(Max(0, IconRect.Left - RowRect.Left - 1),
+    Max(1, MulDiv(1, PPI, 96)));
+  LeftInset := Min(LeftInset, Max(0, RowRect.Right - RowRect.Left - 3));
+  Inc(Selection.Left, LeftInset);
+  // Alte Auswahlpixel in den schmalen Aussenstreifen sicher entfernen.
+  // Stock-Brush: kein weiteres GDI-Objekt pro Zeichenvorgang.
+  Brush := GetStockObject(DC_BRUSH);
+  OldBrushColor := SetDCBrushColor(DC, ColorToRGB(ListColor));
+  if (Brush <> 0) and (OldBrushColor <> CLR_INVALID) then
+  begin
+    Winapi.Windows.FillRect(DC, RowRect, Brush);
+    SetDCBrushColor(DC, OldBrushColor);
+  end
+  else
+  begin
+    if OldBrushColor <> CLR_INVALID then SetDCBrushColor(DC, OldBrushColor);
+    Selection := RowRect;
+  end;
+  Winapi.Windows.FillRect(DC, Selection, Bg);
+  // Rahmen vor Symbol/Text malen, damit selbst grosse Symbole nicht
+  // von der engeren Auswahlkontur abgeschnitten oder ueberzeichnet werden.
+  Winapi.Windows.FrameRect(DC, Selection, Edge);
+end;
+
 function TFreePDFZipList.DrawSelectedArchiveRow(CD: PNMLVCustomDraw): Boolean;
 var
   I, Idx, ImageIndex, SavedDC, Pad, ColCount: Integer;
@@ -2505,9 +2547,10 @@ begin
     Bg := CreateSolidBrush(RGB(204, 232, 255));
     Edge := CreateSolidBrush(RGB(0, 120, 215));
     if (Bg = 0) or (Edge = 0) then Exit;
-    Winapi.Windows.FillRect(DC, RowRect, Bg);
-    IntersectClipRect(DC, RowRect.Left + 1, RowRect.Top + 1,
-      RowRect.Right - 1, RowRect.Bottom - 1);
+    DrawCompactSelectionBackground(DC, RowRect, IconRect, List.CurrentPPI,
+      List.Color, Bg, Edge);
+    IntersectClipRect(DC, RowRect.Left, RowRect.Top,
+      RowRect.Right, RowRect.Bottom);
     SelectObject(DC, List.Font.Handle);
     SetBkMode(DC, TRANSPARENT);
     SetTextColor(DC, TextColor);
@@ -2536,7 +2579,6 @@ begin
     end;
     RestoreDC(DC, SavedDC);
     SavedDC := 0;
-    Winapi.Windows.FrameRect(DC, RowRect, Edge);
     Result := True;
   finally
     if SavedDC <> 0 then RestoreDC(DC, SavedDC);
