@@ -1183,7 +1183,7 @@ type
       procedure RefreshDriveLabels(Mask: DWORD; Refresh: Boolean);
       function DriveChoiceCaption(Index: Integer): string;
       procedure DriveBarMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
-      procedure NormalizeDriveSelection;
+      procedure NormalizeDriveSelection(ExplicitTabSwitch: Boolean = False);
       function DriveBarMask: DWORD;
       procedure DriveBarTick(Sender: TObject);
       procedure DriveNavigationTick(Sender: TObject);
@@ -22788,7 +22788,7 @@ begin
 end;
 
 // Nur die aktive Liste soll eine Auswahl besitzen. Mehrfachauswahl bleibt erlaubt.
-procedure TFreePDF64_Form.NormalizeDriveSelection;
+procedure TFreePDF64_Form.NormalizeDriveSelection(ExplicitTabSwitch: Boolean);
 var
   A, B: TLMDShellList;
   I, Side, SelectedCount, SelectedIndex, CursorIndex: Integer;
@@ -22802,7 +22802,11 @@ begin
   if A.IsEditing or B.IsEditing then Exit;
   Side := 1;
   if A = LMDShellList2 then Side := 2;
-  if (GetAsyncKeyState(VK_LBUTTON) < 0) or (GetAsyncKeyState(VK_RBUTTON) < 0) then Exit;
+  // Bei einem erfolgreich abgeschlossenen Registerkartenwechsel ist die
+  // Maus auf der Tab-Leiste, nicht in der Dateiliste. Der normale Schutz
+  // fuer Mausmarkierung/Drag bleibt fuer alle anderen Aufrufer erhalten.
+  if not ExplicitTabSwitch and
+     ((GetAsyncKeyState(VK_LBUTTON) < 0) or (GetAsyncKeyState(VK_RBUTTON) < 0)) then Exit;
   FDriveSelectionBusy := True;
   try
     // Nur native ListView-Indizes lesen, keine virtuellen ListItems
@@ -24240,18 +24244,32 @@ begin
     FFolderTabBusy := False;
   end;
   SyncFolderTab(Side);
+  // Die native Tab-Auswahl erst nach dem Fokusabgleich setzen.
   if Assigned(FZipViews[Side]) then
   begin
     if FZipViews[Side].ListView.CanFocus then FZipViews[Side].ListView.SetFocus;
   end
   else if L.CanFocus then L.SetFocus;
-  // Die native Tab-Auswahl erst nach dem Fokusabgleich setzen.
   FFolderTabBusy := True;
   try
     if FFolderTabs[Side].TabIndex <> FFolderTabIndex[Side] then
       FFolderTabs[Side].TabIndex := FFolderTabIndex[Side];
   finally
     FFolderTabBusy := False;
+  end;
+  // OnEnter kann vor Abschluss des nativen Fokuswechsels laufen.
+  // Beim Mausklick ist zudem die linke Taste oft noch gedrueckt; der
+  // regulaere Auswahlabgleich wuerde dann erst im 1000-ms-Timer laufen.
+  // Nur nach erfolgreichem Tab-Wechsel und mit echtem Listenfokus direkt
+  // abgleichen, ohne den Schutz bei normalen Dateimarkierungen aufzuheben.
+  if Result and (Index <> Old) and not Assigned(FZipViews[Side]) and
+     L.HandleAllocated and (GetFocus = L.Handle) then
+  begin
+    FActiveListSide := Side;
+    NormalizeDriveSelection(True);
+    // Bei gesperrtem Listenaufbau zeichnet WMFit die fertige Markierung.
+    // Sonst die bereits invalidierte Liste vor den Nebenanzeigen zeichnen.
+    if not FolderPaintLocked(Side) then UpdateWindow(L.Handle);
   end;
   QueueFolderTabVisual(Side, FFolderTabIndex[Side]);
   UpdateZipNormalCommands;
