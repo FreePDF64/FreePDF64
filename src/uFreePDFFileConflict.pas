@@ -108,6 +108,16 @@ type
     procedure CheckClose(Sender: TObject; var CanClose: Boolean);
   end;
 
+  // Der native Mini-Dialog ist kein TForm. Die Rückfrage kann trotzdem
+  // direkt diesem HWND gehören, auch wenn das Hauptfenster im Tray ist.
+  TTransferConflictDialog = class(TForm)
+  private
+    FUseNativeOwner: Boolean;
+    FNativeOwner: HWND;
+  protected
+    procedure CreateParams(var Params: TCreateParams); override;
+  end;
+
   TBackgroundJob = class
   public
     Paths: TStringList;
@@ -135,7 +145,7 @@ type
     FFont, FBoldFont: HFONT;
     FTitle, FFileName, FStatus, FRate, FPauseText: string;
     FProgress: Integer;
-    FPauseEnabled, FStopEnabled: Boolean;
+    FPauseEnabled, FStopEnabled, FPromptActive: Boolean;
     FPressed: TMiniCommand;
     function S(Value: Integer): Integer;
     procedure CreateFonts;
@@ -155,7 +165,7 @@ type
   private
     FJobs: TObjectList<TBackgroundJob>;
     FJob: TBackgroundJob;
-    FTickBusy, FShuttingDown, FMiniRequested: Boolean;
+    FTickBusy, FShuttingDown, FMiniRequested, FPromptActive: Boolean;
     FMini: TBackgroundMiniWindow;
     FPauseButton, FHideButton, FClearButton: TButton;
     FQueueInfo, FSourceInfo, FTargetInfo, FRateInfo: TLabel;
@@ -168,6 +178,8 @@ type
     procedure UpdateRate;
     procedure UpdateMini;
     procedure DismissMini;
+    procedure PresentPrompt(const DialogProc: TThreadProcedure);
+    function PromptWindow: HWND;
     procedure BackgroundTick(Sender: TObject);
     procedure PauseClick(Sender: TObject);
     procedure HideClick(Sender: TObject);
@@ -957,11 +969,25 @@ begin
   Result := ERROR_NOT_SUPPORTED;
 end;
 
+procedure TTransferConflictDialog.CreateParams(var Params: TCreateParams);
+begin
+  inherited;
+  if FUseNativeOwner then Params.WndParent := FNativeOwner;
+end;
+
+function HiddenBackgroundProgress(AOwner: TForm): Boolean;
+begin
+  Result := (AOwner is TBackgroundProgress) and not AOwner.Visible;
+end;
+
 function SearchTransferConflict(AOwner: TForm; const ASource, APath: string;
   ACanReplace: Boolean): Integer;
 var
-  D: TForm;
+  D: TTransferConflictDialog;
   PPI: Integer;
+  MiniMode: Boolean;
+  Mon: Vcl.Forms.TMonitor;
+  Work: TRect;
   function S(V: Integer): Integer;
   begin Result := MulDiv(V, PPI, 96); end;
   procedure AddFile(const Heading, Path: string; Y: Integer);
@@ -1005,13 +1031,36 @@ var
     begin B.Default := True; D.ActiveControl := B; end;
   end;
 begin
-  D := TForm.CreateNew(AOwner);
+  MiniMode := HiddenBackgroundProgress(AOwner);
+  D := TTransferConflictDialog.CreateNew(AOwner);
   try
     if DirectoryExists(ASource) and DirectoryExists(APath) then
       D.Caption := 'FreePDF64 – Verzeichnis bereits vorhanden'
     else D.Caption := 'FreePDF64 – Datei bereits vorhanden';
-    D.BorderStyle := bsDialog; D.Position := poOwnerFormCenter;
-    D.PopupMode := pmExplicit; D.PopupParent := AOwner;
+    D.BorderStyle := bsDialog;
+    D.PopupMode := pmExplicit;
+    if MiniMode then
+    begin
+      // Keinen unsichtbaren grossen Fortschrittsdialog als PopupParent.
+      // Auf dem Monitor der Mini-Anzeige zentrieren, nicht darüber.
+      D.FUseNativeOwner := True;
+      D.FNativeOwner := TBackgroundProgress(AOwner).PromptWindow;
+      D.Position := poDesigned;
+      if D.FNativeOwner <> 0 then
+        Mon := Screen.MonitorFromWindow(D.FNativeOwner)
+      else
+        Mon := AOwner.Monitor;
+      if not Assigned(Mon) then Mon := Screen.PrimaryMonitor;
+      Work := Mon.WorkareaRect;
+      // Bereits das erste HWND auf dem Zielmonitor anlegen (Per-Monitor-DPI).
+      D.Left := Work.Left + (Work.Right - Work.Left - D.Width) div 2;
+      D.Top := Work.Top + (Work.Bottom - Work.Top - D.Height) div 2;
+    end
+    else
+    begin
+      D.Position := poOwnerFormCenter;
+      D.PopupParent := AOwner;
+    end;
     D.Scaled := True; D.HandleNeeded; PPI := D.CurrentPPI;
     if PPI <= 0 then PPI := 96;
     ApplyFreePDFDialogFont(D);
@@ -1024,6 +1073,9 @@ begin
     Btn('Überspringen',0,236,mrIgnore);
     Btn('Alle überspringen',1,236,mrAll);
     Btn('Abbruch',2,236,mrCancel);
+    if MiniMode then
+      D.SetBounds(Work.Left + (Work.Right - Work.Left - D.Width) div 2,
+        Work.Top + (Work.Bottom - Work.Top - D.Height) div 2, D.Width, D.Height);
     Result := D.ShowModal;
   finally D.Free; end;
 end;
@@ -1033,7 +1085,12 @@ function SearchTransferError(AOwner: TForm; const APath, ADest, AAction: string;
 var
   D: TTaskDialog;
   B: TTaskDialogButtonItem;
+  PromptWnd: HWND;
+  MiniMode: Boolean;
 begin
+  MiniMode := HiddenBackgroundProgress(AOwner);
+  if MiniMode then PromptWnd := TBackgroundProgress(AOwner).PromptWindow
+  else PromptWnd := AOwner.Handle;
   D := TTaskDialog.Create(AOwner);
   try
     D.Caption := 'FreePDF64';
@@ -1047,7 +1104,8 @@ begin
         Format('Fehlercode: 0x%.8x', [AError]);
     D.MainIcon := tdiWarning;
     D.CommonButtons := [tcbCancel];
-    D.Flags := [tfAllowDialogCancellation, tfPositionRelativeToWindow];
+    D.Flags := [tfAllowDialogCancellation];
+    if not MiniMode then D.Flags := D.Flags + [tfPositionRelativeToWindow];
     B := D.Buttons.Add as TTaskDialogButtonItem;
     B.Caption := 'Wiederholen';
     B.ModalResult := mrRetry;
@@ -1058,7 +1116,7 @@ begin
     B.Caption := 'Alle Fehler überspringen';
     B.ModalResult := mrAll;
     Result := mrCancel;
-    if D.Execute(AOwner.Handle) then
+    if D.Execute(PromptWnd) then
       Result := D.ModalResult;
   finally
     D.Free;
@@ -1092,11 +1150,15 @@ begin
              SearchShellGuardActive or
              (Assigned(FreePDF64_Form) and
               not FreePDF64_Form.BackgroundTransferCanFinish) then Exit;
-          // Auch ein ausgeblendeter Auftrag muss seine Konflikte anzeigen.
+          // Hintergrundmodus beibehalten: nur die eigentliche Rückfrage
+          // zeigen. Die grosse Ansicht bleibt ausschliesslich manuell oeffnbar.
           if Progress is TBackgroundProgress then
-            TBackgroundProgress(Progress).ShowDetails
-          else if not Progress.Visible then Progress.Show;
-          DialogProc();
+            TBackgroundProgress(Progress).PresentPrompt(DialogProc)
+          else
+          begin
+            if not Progress.Visible then Progress.Show;
+            DialogProc();
+          end;
           Presented := True;
         end);
       if Presented then Exit(True);
@@ -1629,6 +1691,7 @@ end;
 function TBackgroundMiniWindow.HitTest(X, Y: Integer): TMiniCommand;
 var P: TPoint; C: TMiniCommand;
 begin
+  if FOwner.FPromptActive then Exit(mcNone);
   P := Point(X, Y);
   for C in [mcHide, mcOpen, mcPause, mcStop] do
     if PtInRect(ButtonRect(C), P) then
@@ -1716,10 +1779,10 @@ begin
     end;
     TextLine(FStatus, Rect(S(8), S(64), S(316), S(82)), False, False, True);
     TextLine(FRate, Rect(S(8), S(83), S(316), S(101)), False, False, True);
-    Button(mcOpen, 'Öffnen', True);
+    Button(mcOpen, 'Öffnen', not FPromptActive);
     Button(mcPause, FPauseText, FPauseEnabled);
     Button(mcStop, 'Abbruch', FStopEnabled);
-    Button(mcHide, '×', True);
+    Button(mcHide, '×', not FPromptActive);
     if OldFont <> 0 then SelectObject(CanvasDC, OldFont);
     if CanvasDC = BufferDC then BitBlt(DC, 0, 0, W, H, BufferDC, 0, 0, SRCCOPY);
   finally
@@ -1790,7 +1853,10 @@ begin
         Exit(0);
       end;
     WM_CLOSE:
-      begin FOwner.DismissMini; Exit(0); end;
+      begin
+        if not FOwner.FPromptActive then FOwner.DismissMini;
+        Exit(0);
+      end;
   end;
   Result := DefWindowProc(FWindow, Msg, WParam, LParam);
 end;
@@ -1828,12 +1894,14 @@ begin
     Title := FOwner.FJobs[0].Action + ' im Hintergrund';
   Progress := EnsureRange(Progress, 0, 1000);
   PauseText := FOwner.FPauseButton.Caption;
-  PauseEnabled := FOwner.FPauseButton.Enabled;
-  StopEnabled := FOwner.StopButton.Enabled;
+  // Während einer modalen Rückfrage entscheidet der Anwender im Dialog.
+  // Die Fortschrittsanzeige bleibt sichtbar und zeigt den Status "Rückfrage".
+  PauseEnabled := FOwner.FPauseButton.Enabled and not FOwner.FPromptActive;
+  StopEnabled := FOwner.StopButton.Enabled and not FOwner.FPromptActive;
   Changed := (FTitle <> Title) or (FFileName <> FileName) or
     (FStatus <> Status) or (FRate <> Rate) or (FProgress <> Progress) or
     (FPauseText <> PauseText) or (FPauseEnabled <> PauseEnabled) or
-    (FStopEnabled <> StopEnabled);
+    (FStopEnabled <> StopEnabled) or (FPromptActive <> FOwner.FPromptActive);
   FTitle := Title;
   FFileName := FileName;
   FStatus := Status;
@@ -1844,6 +1912,8 @@ begin
   FPauseText := PauseText;
   FPauseEnabled := PauseEnabled;
   FStopEnabled := StopEnabled;
+  FPromptActive := FOwner.FPromptActive;
+  if FPromptActive then FPressed := mcNone;
   Place;
   if Changed then InvalidateRect(FWindow, nil, False);
 end;
@@ -2000,9 +2070,35 @@ begin
   if Assigned(FMini) then FMini.Hide;
 end;
 
+function TBackgroundProgress.PromptWindow: HWND;
+begin
+  // GUI-Thread: aktuelles natives Mini-HWND verwenden, ohne es zu aktivieren
+  // oder das Hauptfenster bzw. die grosse Ansicht sichtbar zu machen.
+  if Assigned(FMini) and (FMini.FWindow <> 0) and
+     IsWindowVisible(FMini.FWindow) then Exit(FMini.FWindow);
+  // Bei bewusst geschlossener/nicht verfügbarer Mini-Anzeige nur den
+  // Dialog zeigen. Ein minimiertes Hauptfenster nicht als Owner verwenden.
+  if Assigned(FreePDF64_Form) and FreePDF64_Form.HandleAllocated and
+     FreePDF64_Form.Visible and not IsIconic(FreePDF64_Form.Handle) then
+    Exit(FreePDF64_Form.Handle);
+  Result := Application.Handle;
+end;
+
+procedure TBackgroundProgress.PresentPrompt(const DialogProc: TThreadProcedure);
+begin
+  FPromptActive := True;
+  try
+    UpdateBackgroundDisplay;
+    DialogProc();
+  finally
+    FPromptActive := False;
+    UpdateBackgroundDisplay;
+  end;
+end;
+
 procedure TBackgroundProgress.ShowDetails;
 begin
-  if FShuttingDown or not Busy then Exit;
+  if FPromptActive or FShuttingDown or not Busy then Exit;
   DismissMini;
   // Das Mini-Fenster bleibt auch beim Minimieren/Tray sichtbar. Ein
   // ausdrückliches Öffnen der Details stellt dann das Hauptfenster wieder her.
