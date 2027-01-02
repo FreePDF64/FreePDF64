@@ -729,6 +729,7 @@ type
       FFavoriteBottomLine: array[1..2] of TPanel;
       FFavoriteAdd: array[1..2] of TSpeedButton;
       FHistoryEntries: array[1..2] of TStringList;
+      FHistoryShadow: array[1..2] of TPanel;
       FHistoryLists: array[1..2] of TListBox;
       FHistorySearch: array[1..2] of TEdit;
       FHistoryFontMode: Integer;
@@ -10991,8 +10992,9 @@ begin
   inherited;
   // Windows zeigt den vertikalen Balken nur bei mehr Eintraegen als
   // sichtbaren Zeilen und aktualisiert ihn bei Groessen-/Listenaenderungen.
-  Params.Style := (Params.Style or WS_VSCROLL) and not
+  Params.Style := (Params.Style or WS_VSCROLL or WS_BORDER) and not
     (WS_HSCROLL or LBS_DISABLENOSCROLL);
+  Params.ExStyle := Params.ExStyle and not WS_EX_CLIENTEDGE;
 end;
 
 procedure THistoryMenuListBox.DrawItem(Index: Integer; Rect: TRect; State: TOwnerDrawState);
@@ -11086,13 +11088,37 @@ begin
   begin
     FHistoryEntries[Side] := TStringList.Create;
     FHistoryEntries[Side].CaseSensitive := False;
+
+    // Ein schmaler, nicht fokussierbarer Schatten hinter dem vorhandenen
+    // Popup. Kein separates Fenster und keine Erfassung des Hintergrunds.
+    FHistoryShadow[Side] := TPanel.Create(Self);
+    with FHistoryShadow[Side] do
+    begin
+      Visible := False;
+      Parent := Self;
+      Align := alNone;
+      Anchors := [akLeft, akTop];
+      Caption := '';
+      BevelOuter := bvNone;
+      BorderStyle := bsNone;
+      ParentBackground := False;
+      ParentColor := False;
+      StyleElements := [];
+      Color := clBtnShadow;
+      TabStop := False;
+      Enabled := False;
+    end;
+
     Box := THistoryMenuListBox.Create(Self);
     FHistoryLists[Side] := Box;
     Box.Visible := False;
     Box.Parent := Self;
     Box.Align := alNone;
     Box.Anchors := [akLeft, akTop];
+    Box.ParentCtl3D := False;
+    Box.Ctl3D := False;
     Box.BorderStyle := bsSingle;
+    Box.StyleElements := [];
     Box.Style := lbOwnerDrawFixed;
     Box.IntegralHeight := False;
     Box.Sorted := False;
@@ -11176,6 +11202,7 @@ end;
 
 procedure TFreePDF64_Form.HideHistoryPopup(Side: Integer);
 begin
+  if Assigned(FHistoryShadow[Side]) then FHistoryShadow[Side].Visible := False;
   if HistoryPopupVisible(Side) then
   begin
     ClearHistoryHint(Side);
@@ -11451,10 +11478,14 @@ begin
   if PPI <= 0 then PPI := 96;
   Box.Canvas.Font.Assign(Box.Font);
   // Einheitliche Menuezeilen, auf die aktuelle Schrift und DPI abgestimmt.
-  RowH := Max(MulDiv(21, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
+  RowH := Max(MulDiv(20, PPI, 96), Box.Canvas.TextHeight('Ag') + MulDiv(4, PPI, 96));
   Box.ItemHeight := RowH;
   if not LayoutHistoryPopup(Side, False) then Exit;
   Box.ScrollWidth := 0;
+  // Schatten zuerst anzeigen (auch beim erstmaligen Erzeugen des HWND).
+  // Dann Liste und Suchfeld davor anordnen; der Schatten nimmt keinen Fokus.
+  FHistoryShadow[Side].BringToFront;
+  FHistoryShadow[Side].Visible := True;
   Box.BringToFront;
   Box.Visible := True;
   Search.BringToFront;
@@ -11473,13 +11504,16 @@ function TFreePDF64_Form.LayoutHistoryPopup(Side: Integer; WidthOnly: Boolean): 
 var
   Box: TListBox;
   Search: TEdit;
-  FileList: TWinControl;
-  Btn: TSpeedButton;
+  FileList, OtherList: TWinControl;
+  Btn, OtherBtn: TSpeedButton;
+  Shadow: TPanel;
   Entry: string;
   Pt, AnchorScreen, AnchorTop, WorkTopLeft, WorkBottomRight, PaneTopLeft: TPoint;
   Available, WindowAvailable, PaneRect, Work, WorkClient: TRect;
-  PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, Border,
-    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW, SearchH: Integer;
+  PPI, W, H, I, RowH, X, Y, MaxH, Rows, TextW, DesiredW, BorderW, BorderH,
+    MeasuredW, MaxTextW, BelowY, AboveY, BelowH, AboveH, DesiredH, ScrollW,
+    SearchH, ShadowOffset, OtherBottom: Integer;
+  FaceColor, ShadowColor: COLORREF;
   OpenAbove: Boolean;
   DC: HDC;
   ListFont, OldFont: HGDIOBJ;
@@ -11488,24 +11522,31 @@ begin
   Result := False;
   Box := FHistoryLists[Side];
   Search := FHistorySearch[Side];
+  Shadow := FHistoryShadow[Side];
   if Side = 1 then
   begin
     Btn := HistoryBtnL;
+    OtherBtn := HistoryBtnR;
     FileList := LMDShellList1;
+    OtherList := LMDShellList2;
   end
   else
   begin
     Btn := HistoryBtnR;
+    OtherBtn := HistoryBtnL;
     FileList := LMDShellList2;
+    OtherList := LMDShellList1;
   end;
   // Im Archivmodus die tatsaechliche ZIP-Dateiliste als Begrenzung verwenden.
   if Assigned(FZipViews[Side]) then FileList := FZipViews[Side].ListView;
+  if Assigned(FZipViews[3 - Side]) then OtherList := FZipViews[3 - Side].ListView;
   if not Assigned(FileList) or not Assigned(FileList.Parent) or
      (FileList.Width <= 0) or (FileList.Height <= 0) then Exit;
   PPI := CurrentPPI;
   if PPI <= 0 then PPI := 96;
   RowH := Max(1, Integer(SendMessage(Box.Handle, LB_GETITEMHEIGHT, 0, 0)));
   SearchH := Max(MulDiv(25, PPI, 96), RowH + MulDiv(5, PPI, 96));
+  ShadowOffset := Max(1, MulDiv(2, PPI, 96));
   // Schnittmenge aus dem jeweiligen Dateifenster, dem FreePDF64-Clientbereich
   // und dem sichtbaren Monitor-Arbeitsbereich. Die History bleibt innerhalb
   // der linken bzw. rechten Dateiliste, auch bei asymmetrischem Splitter,
@@ -11525,8 +11566,31 @@ begin
     PaneTopLeft.X + FileList.Width, PaneTopLeft.Y + FileList.Height);
   if not Winapi.Windows.IntersectRect(Available, WindowAvailable, PaneRect) then Exit;
 
-  // Die vertikale Scrollleiste darf nicht als Rahmenhoehe eingehen.
-  Border := Max(Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI)),
+  // Gemeinsame Unterkante: die kuerzere der beiden Dateilisten ist
+  // massgebend, auch wenn ihre nativen Rahmen/Margins unterschiedlich sind.
+  // Auf mehreren Monitoren auch deren sichtbare Arbeitsbereiche beachten.
+  if Assigned(OtherList) and Assigned(OtherList.Parent) and OtherList.Visible and
+     (OtherList.Width > 0) and (OtherList.Height > 0) then
+  begin
+    PaneTopLeft := ScreenToClient(OtherList.Parent.ClientToScreen(
+      Point(OtherList.Left, OtherList.Top)));
+    OtherBottom := PaneTopLeft.Y + OtherList.Height;
+    Work := Screen.MonitorFromPoint(OtherBtn.ClientToScreen(
+      Point(OtherBtn.Width div 2, OtherBtn.Height div 2))).WorkareaRect;
+    WorkBottomRight := ScreenToClient(Point(Work.Right, Work.Bottom));
+    OtherBottom := Min(OtherBottom, WorkBottomRight.Y);
+    if OtherBottom > Available.Top then
+      Available.Bottom := Min(Available.Bottom, OtherBottom);
+  end;
+  // Rahmen UND Schatten bleiben innerhalb der gemeinsamen Begrenzung.
+  Dec(Available.Right, ShadowOffset);
+  Dec(Available.Bottom, ShadowOffset);
+  if (Available.Right <= Available.Left) or
+     (Available.Bottom <= Available.Top) then Exit;
+
+  // Flacher nativer WS_BORDER; der Scrollbalken beeinflusst nur die Breite.
+  BorderW := Max(2, 2 * GetSystemMetricsForDpi(SM_CXBORDER, PPI));
+  BorderH := Max(Max(2, 2 * GetSystemMetricsForDpi(SM_CYBORDER, PPI)),
     Box.Height - Box.ClientHeight);
   if WidthOnly then
     Rows := Max(1, Box.ClientHeight div RowH)
@@ -11536,13 +11600,16 @@ begin
     AboveY := Max(Available.Top, Min(AnchorTop.Y, Available.Bottom));
     BelowH := Available.Bottom - BelowY;
     AboveH := AboveY - Available.Top;
-    DesiredH := Max(1, Box.Items.Count) * RowH + Border + SearchH;
-    // Erst unterhalb oeffnen; bei Platzmangel nach oben ausweichen, wenn
-    // dadurch mehr vollstaendige Zeilen in den sichtbaren Bereich passen.
-    OpenAbove := (DesiredH > BelowH) and (AboveH > BelowH);
+    DesiredH := Max(1, Box.Items.Count) * RowH + BorderH + SearchH;
+    // Unter der Pfadleiste oeffnen. Nur ohne Platz fuer eine volle Zeile
+    // plus Suchfeld nach oben ausweichen.
+    OpenAbove := (BelowH < RowH + BorderH + SearchH) and (AboveH > BelowH);
     if OpenAbove then MaxH := AboveH else MaxH := BelowH;
-    if MaxH < RowH + Border + SearchH then Exit;
-    Rows := Min(Max(1, Box.Items.Count), (MaxH - Border - SearchH) div RowH);
+    if MaxH < RowH + BorderH + SearchH then Exit;
+    // Kleine Listen bleiben klein. Lange Listen nutzen auch die letzte
+    // Resthoehe: die Unterkante wird nicht mehr auf ganze Zeilen gerundet.
+    H := Min(DesiredH, MaxH);
+    Rows := Max(1, (H - BorderH - SearchH) div RowH);
   end;
   ScrollW := 0;
   // Die Breite orientiert sich an der gesamten verbleibenden History,
@@ -11555,7 +11622,7 @@ begin
   TextW := 0;
   // Kein festes Zeichenlimit mehr. Die tatsaechliche freie Breite
   // des Dateifensters bestimmt die maximal darstellbare Textbreite.
-  MaxTextW := Max(0, Available.Right - Available.Left - Border - ScrollW -
+  MaxTextW := Max(0, Available.Right - Available.Left - BorderW - ScrollW -
     MulDiv(34, PPI, 96));
   DC := GetDC(Box.Handle);
   OldFont := 0;
@@ -11591,9 +11658,9 @@ begin
   // Ordnersymbol, Abstand und Rand kommen zusaetzlich zur Textbreite hinzu.
   TextW := Min(TextW, MaxTextW);
   Inc(TextW, MulDiv(34, PPI, 96));
-  DesiredW := Max(MulDiv(180, PPI, 96), TextW + Border + ScrollW);
+  DesiredW := Max(MulDiv(180, PPI, 96), TextW + BorderW + ScrollW);
   W := Min(DesiredW, Available.Right - Available.Left);
-  if W <= Border then Exit;
+  if W <= BorderW then Exit;
   X := Max(Available.Left, Min(Pt.X, Available.Right - W));
   if WidthOnly then
   begin
@@ -11603,12 +11670,21 @@ begin
   end
   else
   begin
-    H := Min(Rows * RowH + Border + SearchH, MaxH);
     if OpenAbove then Y := AboveY - H else Y := BelowY;
     Y := Max(Available.Top, Min(Y, Available.Bottom - H));
     Box.SetBounds(X, Y, W, H - SearchH);
     Search.SetBounds(X, Y + H - SearchH, W, SearchH);
   end;
+  // Dezent aus den aktuellen Windows-Systemfarben gemischt.
+  // Fester Offset statt Transparenz, Timer oder zusaetzlicher Shell-Abfragen.
+  FaceColor := COLORREF(ColorToRGB(clBtnFace));
+  ShadowColor := COLORREF(ColorToRGB(clBtnShadow));
+  Shadow.Color := RGB(
+    (Integer(GetRValue(FaceColor)) + Integer(GetRValue(ShadowColor))) div 2,
+    (Integer(GetGValue(FaceColor)) + Integer(GetGValue(ShadowColor))) div 2,
+    (Integer(GetBValue(FaceColor)) + Integer(GetBValue(ShadowColor))) div 2);
+  Shadow.SetBounds(Box.Left + ShadowOffset, Box.Top + ShadowOffset,
+    Box.Width, Search.Top + Search.Height - Box.Top);
   Result := True;
 end;
 
@@ -16952,7 +17028,8 @@ procedure TFreePDF64_Form.ZipTestGuard;
       // Favoriten, Verzeichnis-History und direkte Spruenge sind Navigation.
       if (C = HistoryBtnL) or (C = HistoryBtnR) or
          (C = FHistoryLists[1]) or (C = FHistoryLists[2]) or
-         (C = FHistorySearch[1]) or (C = FHistorySearch[2]) then Continue;
+         (C = FHistorySearch[1]) or (C = FHistorySearch[2]) or
+         (C = FHistoryShadow[1]) or (C = FHistoryShadow[2]) then Continue;
       if (C = FavLinks) or (C = FavRechts) or (C = QuellBtn) or
          (C = ZielBtn) or (C = FFavoritePopup[1]) or
          (C = FFavoritePopup[2]) then Continue;
