@@ -1,6 +1,6 @@
 ﻿unit uFreePDFFileConflict;
 interface
-uses Vcl.Forms, System.Classes, System.SysUtils, System.Generics.Collections;
+uses Vcl.Forms, System.Classes, System.SysUtils, System.Generics.Collections, Winapi.Windows;
 function TransferUIActive: Boolean;
 procedure BeginSearchShellGuard;
 procedure EndSearchShellGuard;
@@ -43,6 +43,10 @@ procedure TransferBatch(AOwner: TForm; Paths: TStrings; const Dest, ActionName: 
   const ListChildren: TTransferListChildren = nil);
 // Modellose, serielle Aufträge aus den normalen Dateifenstern.
 function BackgroundTransferActive: Boolean;
+// Ausschliesslich fuer Windows-Sitzungsende; normale X-/Tray-Logik bleibt unveraendert.
+function TransferSessionPending: Boolean;
+function TransferSessionMayEnd(AWnd: HWND): Boolean;
+procedure ClearTransferSessionBlockReason(AWnd: HWND);
 function BackgroundTransferStatus: string;
 procedure ShowBackgroundTransfer;
 procedure ShutdownBackgroundTransfers;
@@ -56,7 +60,7 @@ procedure TransferOne(AOwner: TForm; const S, Dest, ActionName: string;
   const PrepareEntry: TTransferPrepareEntry = nil;
   const ListChildren: TTransferListChildren = nil);
 implementation
-uses uFreePDFDialogFonts, Winapi.Windows, Winapi.MMSystem, System.Math, System.Types,
+uses uFreePDFDialogFonts, Winapi.MMSystem, System.Math, System.Types,
   Winapi.Messages, Winapi.CommCtrl, Vcl.Controls, Vcl.ComCtrls, Vcl.ExtCtrls,
   Vcl.StdCtrls, Vcl.Dialogs, Vcl.Graphics, FreePDF64_Unit;
 type
@@ -67,6 +71,9 @@ type
   end;
 
   TTransferProgress = class(TForm)
+  private
+    procedure WMQueryEndSession(var Msg: TMessage); message WM_QUERYENDSESSION;
+    procedure WMEndSession(var Msg: TMessage); message WM_ENDSESSION;
   public
     Bar, TotalBar: TProgressBar;
     Info, TotalInfo, ByteInfo: TLabel;
@@ -173,6 +180,7 @@ type
     procedure AddJob(Paths: TStrings; const Dest, Action: string;
       AMove: Boolean; var ATotal: TTransferTotals);
     function Busy: Boolean;
+    function SessionTransferPending: Boolean;
     function StatusText: string;
     procedure Shutdown;
     destructor Destroy; override;
@@ -254,6 +262,24 @@ begin
     Info.Caption := 'Abbruch angefordert – warte auf Netzlaufwerk ...';
   end
   else Info.Caption := 'Abbruch wird durchgeführt ...';
+end;
+
+procedure TTransferProgress.WMQueryEndSession(var Msg: TMessage);
+begin
+  // OnCloseQuery dient der Bedienung des Fortschrittsfensters. Insbesondere
+  // BackgroundClose liefert auch bei einem leeren Auftragsfenster FALSE.
+  // Windows darf dadurch weder abgewiesen noch ein laufender Job abgebrochen werden.
+  Msg.Result := Ord(TransferSessionMayEnd(Handle));
+end;
+
+procedure TTransferProgress.WMEndSession(var Msg: TMessage);
+begin
+  ClearTransferSessionBlockReason(Handle);
+  Msg.Result := 0;
+  // Falls das Fortschrittsfenster die Bestaetigung zuerst erhaelt,
+  // die Sicherung an das Hauptfenster weiterleiten (gleicher GUI-Thread).
+  if Assigned(FreePDF64_Form) and FreePDF64_Form.HandleAllocated then
+    SendMessage(FreePDF64_Form.Handle, WM_ENDSESSION, Msg.WParam, Msg.LParam);
 end;
 
 procedure TTransferProgress.CheckClose(Sender: TObject; var CanClose: Boolean);
@@ -1889,6 +1915,19 @@ begin
   Result := Assigned(FJob) or (Assigned(FJobs) and (FJobs.Count > 0));
 end;
 
+function TBackgroundProgress.SessionTransferPending: Boolean;
+begin
+  // Ein beendeter Worker kann noch auf die GUI-Auswertung warten, z.B.
+  // waehrend eines Dialogs. Das allein ist keine laufende Dateioperation.
+  Result := Assigned(FJobs) and (FJobs.Count > 0);
+  if Result then Exit;
+  if not Assigned(FJob) then Exit;
+  if Assigned(Worker) then
+    Result := WaitForSingleObject(Worker.Handle, 0) <> WAIT_OBJECT_0
+  else
+    Result := InterlockedCompareExchange(FinishedFlag, 0, 0) = 0;
+end;
+
 function TBackgroundProgress.StatusText: string;
 begin
   Result := '';
@@ -2306,6 +2345,34 @@ function BackgroundTransferActive: Boolean;
 begin
   Result := False;
   if Assigned(BackgroundProgress) then Result := BackgroundProgress.Busy;
+end;
+
+// Eigene Importnamen vermeiden Abhaengigkeiten von Delphi-Header-Versionen.
+function FPSessionBlockReasonCreate(Wnd: HWND; Reason: PWideChar): BOOL; stdcall;
+  external 'user32.dll' name 'ShutdownBlockReasonCreate';
+function FPSessionBlockReasonDestroy(Wnd: HWND): BOOL; stdcall;
+  external 'user32.dll' name 'ShutdownBlockReasonDestroy';
+
+function TransferSessionPending: Boolean;
+begin
+  Result := TransferUIActive;
+  if not Result and Assigned(BackgroundProgress) then
+    Result := BackgroundProgress.SessionTransferPending;
+end;
+
+procedure ClearTransferSessionBlockReason(AWnd: HWND);
+begin
+  if AWnd <> 0 then FPSessionBlockReasonDestroy(AWnd);
+end;
+
+function TransferSessionMayEnd(AWnd: HWND): Boolean;
+begin
+  Result := not TransferSessionPending;
+  if Result then
+    ClearTransferSessionBlockReason(AWnd)
+  else if AWnd <> 0 then
+    FPSessionBlockReasonCreate(AWnd,
+      PWideChar('FreePDF64: Dateioperationen laufen noch oder warten auf Ausführung.'));
 end;
 
 function BackgroundTransferStatus: string;

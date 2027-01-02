@@ -822,6 +822,7 @@ type
       FSortAscending, FSortAscending2: Boolean;
       FDirectoryNavigation1: Boolean;
       FExplicitExit: Boolean;
+      FSessionEndConfirmed, FSessionHookInstalled: Boolean;
       FList1OldWndProc, FList2OldWndProc: TWndMethod;
       FSelectAfterDeleteIndex: Integer;
       FDeleteSelectionList: TLMDShellList;
@@ -1383,7 +1384,11 @@ type
       procedure PlaySoundFile(FileName: string);
       procedure WMSysCommand(var Message: TWMSysCommand); message WM_SYSCOMMAND;
       procedure WMSettingChange(var Message: TMessage); message WM_SETTINGCHANGE;
-      procedure WMQueryEndSession(var Msg: TWMQueryEndSession); message WM_QUERYENDSESSION;
+      procedure WMQueryEndSession(var Msg: TMessage); message WM_QUERYENDSESSION;
+      procedure WMEndSession(var Msg: TMessage); message WM_ENDSESSION;
+      function ApplicationSessionHook(var Msg: TMessage): Boolean;
+      procedure SaveWindowsSessionState;
+      procedure ConfirmWindowsSessionEnd;
       procedure ActiveControlChanged(Sender: TObject);
       procedure PDFVerknuepfungClick(Sender: TObject);
     protected
@@ -3852,6 +3857,11 @@ var
   I: Integer;
 begin
   FormLoaded := False;
+  if FSessionHookInstalled then
+  begin
+    Application.UnhookMainWindow(ApplicationSessionHook);
+    FSessionHookInstalled := False;
+  end;
   ShutdownBackgroundTransfers;
   CancelBackspace;
   FreeAndNil(FBackspaceRetryTimer);
@@ -3861,7 +3871,12 @@ begin
   if HandleAllocated then RemoveProp(Handle, PChar(SearchMainMarker));
   UnregisterMainHotkey;
   ReleaseStartBox;
-  MemoPreviewClear(False);
+  if FSessionEndConfirmed then
+    // Nur das Handle schliessen. Markierte Tempordner werden beim naechsten
+    // Start bereits durch RetryPendingZipCleanup bereinigt.
+    FreeAndNil(FMemoPreviewStream)
+  else
+    MemoPreviewClear(False);
   if Assigned(FMemoOldWndProc) then
   begin
     Memo1.WindowProc := FMemoOldWndProc;
@@ -3873,12 +3888,15 @@ begin
   DoneExplorerDrop;
   QuickClose(False);
   FreeAndNil(FZipKeyEvents);
-  SaveZipColumnWidths(1);
-  SaveZipColumnWidths(2);
+  if not FSessionEndConfirmed then
+  begin
+    SaveZipColumnWidths(1);
+    SaveZipColumnWidths(2);
+  end;
   FreeAndNil(FZipViews[1]);
   FreeAndNil(FZipViews[2]);
   // Die Vorschau und alle Archiv-Ebenen haben ihre Handles bereits freigegeben.
-  CleanupFinishedZipSession;
+  if not FSessionEndConfirmed then CleanupFinishedZipSession;
   FreeAndNil(FZipDisabledControls);
   FreeAndNil(FZipDisabledMenus);
   FreeAndNil(FDriveTimer);
@@ -3962,12 +3980,13 @@ begin
     Exit;
   end;
   try
-    try
-      SaveDirectoryHistory;
-      Favoritenspeichern1Click(Self);
-    except
-      ShowMessage('Fehler festgestellt!');
-    end;
+    if not FSessionEndConfirmed then
+      try
+        SaveDirectoryHistory;
+        Favoritenspeichern1Click(Self);
+      except
+        ShowMessage('Fehler festgestellt!');
+      end;
   finally
     for I := 1 to 2 do FreeAndNil(FHistoryEntries[I]);
   end;
@@ -15102,6 +15121,12 @@ end;
 
 procedure TFreePDF64_Form.FormClose(Sender: TObject; var Action: TCloseAction);
 begin
+  if FSessionEndConfirmed then
+  begin
+    if TransferSessionPending then Action := caNone
+    else Application.Terminate;
+    Exit;
+  end;
   // Kein Aufraeumen waehrend eines aktiven Dateitransfers.
   if TransferUIActive or BackgroundTransferActive then
   begin Action := caNone; Exit; end;
@@ -15110,27 +15135,87 @@ begin
   Application.Terminate;
 end;
 
-procedure TFreePDF64_Form.WMQueryEndSession(var Msg: TWMQueryEndSession);
+procedure TFreePDF64_Form.WMQueryEndSession(var Msg: TMessage);
 begin
-  // Kein reguläres Herunterfahren während aktiver/angestellter Aufträge.
-  if BackgroundTransferActive then
-  begin Msg.Result := 0; Exit; end;
-  try
-    Application.ProcessMessages;
-    // Code, um Ressourcen freizugeben
-    Msg.Result := 1; // Erlaubt das Herunterfahren
-  except
-    on E: Exception do
-    begin
-      ShowMessage('Fehler beim Beenden von FreePDF64!' + E.Message);
-      Msg.Result := 0; // Shutdown verhindern
-    end;
+  // Reine Abfrage: kein ProcessMessages, keine Shell-Abfrage, kein Dialog.
+  Msg.Result := Ord(TransferSessionMayEnd(Handle));
+end;
+
+function TFreePDF64_Form.ApplicationSessionHook(var Msg: TMessage): Boolean;
+begin
+  // Auch das versteckte VCL-Anwendungsfenster kann die Nachricht erhalten
+  // (z.B. wenn FreePDF64 in den Infobereich minimiert ist).
+  Result := True;
+  case Msg.Msg of
+    WM_QUERYENDSESSION:
+      Msg.Result := Ord(TransferSessionMayEnd(Application.Handle));
+    WM_ENDSESSION:
+      begin
+        ClearTransferSessionBlockReason(Application.Handle);
+        Msg.Result := 0;
+        if Msg.WParam <> 0 then ConfirmWindowsSessionEnd;
+      end;
+  else
+    Result := False;
   end;
+end;
+
+procedure TFreePDF64_Form.WMEndSession(var Msg: TMessage);
+begin
+  ClearTransferSessionBlockReason(Handle);
+  Msg.Result := 0;
+  // FALSE: Windows hat das Herunterfahren abgebrochen. Nichts beenden.
+  if Msg.WParam <> 0 then ConfirmWindowsSessionEnd;
+end;
+
+procedure TFreePDF64_Form.SaveWindowsSessionState;
+begin
+  // Nur die ohnehin beim Beenden gespeicherten Werte, keine Startposition
+  // oder automatisches "Alle Einstellungen speichern".
+  if not FormLoaded or FindCmdLineSwitch('viewer-independent', ['-'], True) or
+     FindCmdLineSwitch('viewer-empty', ['-'], True) then Exit;
+  try
+    SaveCounter;
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 Shutdown Counter: ' + E.Message));
+  end;
+  try
+    SaveDirectoryHistory;
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 Shutdown History: ' + E.Message));
+  end;
+  try
+    Favoritenspeichern1Click(Self);
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 Shutdown Favoriten: ' + E.Message));
+  end;
+  try
+    SaveZipColumnWidths(1);
+    SaveZipColumnWidths(2);
+  except
+    on E: Exception do OutputDebugString(PChar('FreePDF64 Shutdown ZIP: ' + E.Message));
+  end;
+end;
+
+procedure TFreePDF64_Form.ConfirmWindowsSessionEnd;
+begin
+  // WM_ENDSESSION kann mehrmals ueber verschiedene Fenster eintreffen.
+  if FSessionEndConfirmed then Exit;
+  FSessionEndConfirmed := True;
+  SaveWindowsSessionState;
+  // Bei erzwungenem Windows-Shutdown mit aktiver Dateioperation NICHT
+  // selbst einen blockierenden Worker-Wait oder erzwungenen Abbruch starten.
+  if not TransferSessionPending then Application.Terminate;
 end;
 
 procedure TFreePDF64_Form.FormCloseQuery(Sender: TObject;
   var CanClose: Boolean);
 begin
+  if FSessionEndConfirmed then
+  begin
+    CanClose := not TransferSessionPending;
+    Exit;
+  end;
   HideStartBox;
   if BackgroundTransferActive and (FExplicitExit or not KlickaufX.Checked) then
   begin
@@ -20229,6 +20314,8 @@ var
   WantMainHotkey: Boolean;
 begin
   WantMainHotkey := True;
+  Application.HookMainWindow(ApplicationSessionHook);
+  FSessionHookInstalled := True;
   BackgroundMenu := TMenuItem.Create(MainMenu1);
   BackgroundMenu.Caption := 'Hintergrundübertragungen';
   BackgroundMenu.OnClick := BackgroundTransferClick;
