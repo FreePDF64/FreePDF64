@@ -13772,7 +13772,7 @@ end;
 procedure TFreePDF64_Form.SchriftZusatzabstandChange(Sender: TObject);
 begin
   if TComboBox(Sender).ItemIndex < 0 then Exit;
-  FListExtraSpacing := EnsureRange(TComboBox(Sender).ItemIndex,0,10);
+  FListExtraSpacing := EnsureRange(TComboBox(Sender).ItemIndex - 1,-1,10);
   ApplyInterfaceRowSpacing;
   RedrawFileListSettings;
 end;
@@ -13847,7 +13847,7 @@ begin
   Spacing := nil;
   IconSize := nil;
   OriginalIconSize := NormalizeFileIconSize(FFileIconSize);
-  OriginalSpacing := EnsureRange(FListExtraSpacing,0,10);
+  OriginalSpacing := EnsureRange(FListExtraSpacing,-1,10);
   OriginalTargets := TList<TFont>.Create;
   OriginalFonts := TObjectList<TFont>.Create(True);
   Accepted := False;
@@ -13983,15 +13983,15 @@ begin
         L.AutoSize := False;
         L.SetBounds(PX(12), OptionsY + PX(3), PX(166), PX(22));
         L.Caption := 'Zusatzabstand (px):';
-        L.Hint := 'Vertikaler Zusatzabstand in logischen Pixeln';
+        L.Hint := 'Vertikaler Zusatzabstand in logischen Pixeln (-1 = kompakter, 0 = Standard)';
         L.ShowHint := True;
         Spacing := TComboBox.Create(D);
         Spacing.Parent := G;
         Spacing.Style := csDropDownList;
         Spacing.SetBounds(PX(180), OptionsY, PX(60), PX(26));
-        for J := 0 to 10 do Spacing.Items.Add(IntToStr(J));
-        Spacing.ItemIndex := EnsureRange(FListExtraSpacing, 0, 10);
-        Spacing.Hint := 'Zusatzabstand in logischen Pixeln (0 = Standard)';
+        for J := -1 to 10 do Spacing.Items.Add(IntToStr(J));
+        Spacing.ItemIndex := EnsureRange(FListExtraSpacing, -1, 10) + 1;
+        Spacing.Hint := '-1 = kompakter (Symbole bei Bedarf geringfügig kleiner); 0 = Standard';
         Spacing.ShowHint := True;
         Spacing.OnChange := SchriftZusatzabstandChange;
         L := TLabel.Create(D);
@@ -14029,7 +14029,7 @@ begin
     if D.ShowModal <> mrOk then Exit;
     Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
     try
-      Ini.WriteInteger('InterfaceFonts', 'ExtraRowSpacing', Spacing.ItemIndex);
+      Ini.WriteInteger('InterfaceFonts', 'ExtraRowSpacing', EnsureRange(Spacing.ItemIndex - 1, -1, 10));
       Ini.WriteInteger('InterfaceFonts', 'IconSize', FileIconSizeAtIndex(IconSize.ItemIndex));
       for I := 1 to 2 do
       begin
@@ -14058,7 +14058,7 @@ begin
     finally
       Ini.Free;
     end;
-    FListExtraSpacing := EnsureRange(Spacing.ItemIndex, 0, 10);
+    FListExtraSpacing := EnsureRange(Spacing.ItemIndex - 1, -1, 10);
     ApplyFileIconSize(FileIconSizeAtIndex(IconSize.ItemIndex));
     Accepted := True;
   finally
@@ -14351,7 +14351,7 @@ var
 begin
   Ini := TIniFile.Create(ExtractFilePath(Application.ExeName) + 'FreePDF64.ini');
   try
-    FListExtraSpacing := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'ExtraRowSpacing', 0), 0, 10);
+    FListExtraSpacing := EnsureRange(Ini.ReadInteger('InterfaceFonts', 'ExtraRowSpacing', 0), -1, 10);
     FFileIconSize := NormalizeFileIconSize(Ini.ReadInteger('InterfaceFonts', 'IconSize', 16));
     HasInterfaceFonts := Ini.SectionExists('InterfaceFonts');
     ListName := Ini.ReadString('InterfaceFonts', 'Name1', '');
@@ -19982,7 +19982,7 @@ begin
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending1 := True;
   FormatNativeAttributeCell(LMDShellList1, 1, Msg);
-  if ((FFileIconSize > 16) or (FListExtraSpacing > 0)) and
+  if ((FFileIconSize > 16) or (FListExtraSpacing <> 0)) and
      (Msg.Msg = CN_NOTIFY) and LMDShellList1.HandleAllocated then
     MapNativeShellIcon(LMDShellList1.Handle, Msg);
   DrawSortHeader(LMDShellList1, FSortColumn, FSortAscending, Msg);
@@ -20199,7 +20199,7 @@ begin
     if PNMHdr(Msg.LParam)^.code = LVN_COLUMNCLICK then
       FFolderSortPending2 := True;
   FormatNativeAttributeCell(LMDShellList2, 2, Msg);
-  if ((FFileIconSize > 16) or (FListExtraSpacing > 0)) and
+  if ((FFileIconSize > 16) or (FListExtraSpacing <> 0)) and
      (Msg.Msg = CN_NOTIFY) and LMDShellList2.HandleAllocated then
     MapNativeShellIcon(LMDShellList2.Handle, Msg);
   DrawSortHeader(LMDShellList2, FSortColumn2, FSortAscending2, Msg);

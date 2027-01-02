@@ -577,6 +577,7 @@ type
     Original, Display, PrivateList: HIMAGELIST;
     Source: IFPImageList;
     LogicalSize, PixelSize, IconHeight, CellHeight, Extra: Integer;
+    CompactFolderIndex, CompactOpenFolderIndex: Integer;
     Busy, Pending: Boolean;
     IndexMap: TDictionary<Integer,Integer>;
     ReverseMap: TList<Integer>;
@@ -651,6 +652,16 @@ begin
   Result := FileIconSizeAtIndex(FileIconSizeIndex(AValue));
 end;
 
+// Bei 24 x 24 bleibt die Symbolflaeche unveraendert. Nur das
+// regulaere Ordnersymbol belegt 20 x 20 logische Pixel. Aus der
+// bereits DPI-skalierten Zellbreite berechnen (keine doppelte Skalierung).
+function CompactFolderPixels(ALogicalSize, ACellWidth: Integer): Integer;
+begin
+  Result := ACellWidth;
+  if ALogicalSize = 24 then
+    Result := MulDiv(ACellWidth,20,24);
+end;
+
 constructor TShellIconState.Create;
 begin
   inherited;
@@ -710,14 +721,18 @@ begin
 end;
 
 // Das ListView berechnet die Report-Zeilen aus Schrift und SmallImages.
-// Bei Zusatzabstand nur die transparente Bildflaeche vergroessern, nie
-// das Symbol selbst. Keine State-ImageList mit abweichender Hoehe.
+// Positiver Zusatzabstand vergroessert nur die transparente Bildflaeche.
+// -1 reduziert die Bildflaeche vertikal um einen logischen Pixel; die
+// native ListView-Schrift-Mindesthoehe bleibt automatisch erhalten.
+// Keine State-ImageList mit abweichender Hoehe.
 function PaddedIconHeight(Wnd: HWND; IconHeight, Extra, DPI: Integer;
   AFont: HFONT = 0): Integer;
 var DC: HDC; OldFont, FontHandle: HGDIOBJ; TM: TTextMetric;
 begin
   Result := IconHeight;
   if Extra = 0 then Exit;
+  if Extra < 0 then
+    Exit(Max(1,IconHeight-MulDiv(-Extra,DPI,96)));
   DC := GetDC(Wnd);
   if DC <> 0 then
   try
@@ -737,17 +752,32 @@ begin
   Inc(Result,MulDiv(Extra,DPI,96));
 end;
 
-// Nur bei einem Cache-Miss: Symbol in Original-Pixelgroesse mittig in
-// eine transparente 32-Bit-Zelle kopieren; Maske separat erhalten.
-// ImageList_AddIcon wuerde ein kleineres Icon auf die Zellhoehe strecken.
+// Nur bei einem Cache-Miss: Symbol mittig in eine transparente
+// 32-Bit-Zelle kopieren; Maske separat erhalten. Bei -1 ggf. die
+// Symbolgroesse proportional an die kompaktere Zelle anpassen.
 function StoreCenteredIcon(AList: HIMAGELIST; Slot: Integer; Icon: HICON;
-  IconWidth, IconHeight, CellHeight: Integer): Integer;
+  IconWidth, IconHeight, CellHeight: Integer; ContentSize: Integer = 0): Integer;
 var BI: TBitmapInfo; Bits: Pointer; Color, Mask: HBITMAP;
-    CD, MD: HDC; OldColor, OldMask: HGDIOBJ; Y: Integer;
+    CD, MD: HDC; OldColor, OldMask: HGDIOBJ; X, Y, DrawWidth, DrawHeight: Integer;
 begin
   Result := -1;
   if Icon = 0 then Exit;
-  if CellHeight = IconHeight then Exit(ImageList_ReplaceIcon(AList,Slot,Icon));
+  DrawWidth := IconWidth;
+  DrawHeight := IconHeight;
+  if ContentSize > 0 then
+  begin
+    DrawWidth := Min(IconWidth,ContentSize);
+    DrawHeight := Min(IconHeight,ContentSize);
+  end;
+  // Nur im Kompaktmodus kann die Zelle niedriger als das Symbol sein.
+  // Proportional einpassen statt abschneiden oder vertikal stauchen.
+  if DrawHeight > CellHeight then
+  begin
+    DrawWidth := Max(1,MulDiv(DrawWidth,CellHeight,DrawHeight));
+    DrawHeight := CellHeight;
+  end;
+  if (CellHeight = DrawHeight) and (IconWidth = DrawWidth) then
+    Exit(ImageList_ReplaceIcon(AList,Slot,Icon));
   Color := 0; Mask := 0; CD := 0; MD := 0; OldColor := 0; OldMask := 0;
   try
     BI := Default(TBitmapInfo);
@@ -769,9 +799,10 @@ begin
     GdiFlush;
     FillChar(Bits^,IconWidth*CellHeight*4,0);
     PatBlt(MD,0,0,IconWidth,CellHeight,WHITENESS);
-    Y := (CellHeight-IconHeight) div 2;
-    if not DrawIconEx(CD,0,Y,Icon,IconWidth,IconHeight,0,0,DI_NORMAL) then Exit;
-    if not DrawIconEx(MD,0,Y,Icon,IconWidth,IconHeight,0,0,DI_MASK) then Exit;
+    X := (IconWidth-DrawWidth) div 2;
+    Y := (CellHeight-DrawHeight) div 2;
+    if not DrawIconEx(CD,X,Y,Icon,DrawWidth,DrawHeight,0,0,DI_NORMAL) then Exit;
+    if not DrawIconEx(MD,X,Y,Icon,DrawWidth,DrawHeight,0,0,DI_MASK) then Exit;
     GdiFlush;
     // Vor Uebergabe an die ImageList beide Bitmaps aus den DCs loesen.
     SelectObject(CD,OldColor); OldColor := 0;
@@ -790,20 +821,31 @@ end;
 
 function CacheShellIcon(S: TShellIconState; AIndex: Integer): Integer;
 const MaxCachedIcons = 256;
-var H: HICON; Slot, OldIndex: Integer;
+var H: HICON; Slot, OldIndex, ContentSize, RenderSize: Integer;
 begin
   if AIndex < 0 then Exit(AIndex);
   if S.IndexMap.TryGetValue(AIndex, Result) then Exit;
   Result := -1;
+  ContentSize := 0;
+  RenderSize := S.PixelSize;
+  if (S.LogicalSize = 24) and
+     ((AIndex = S.CompactFolderIndex) or (AIndex = S.CompactOpenFolderIndex)) then
+  begin
+    ContentSize := CompactFolderPixels(S.LogicalSize,S.PixelSize);
+    RenderSize := ContentSize;
+  end;
+  // Bereits beim Cache-Miss auf die Zielflaeche skalieren; kein
+  // zusaetzliches Skalieren beim Scrollen oder Zeichnen der Auswahl.
+  RenderSize := Min(RenderSize,S.CellHeight);
   if S.LogicalSize = 16 then H := ImageList_GetIcon(S.Original,AIndex,ILD_TRANSPARENT)
-  else H := ScaledListIcon(S.Source, S.Original, AIndex, S.PixelSize);
+  else H := ScaledListIcon(S.Source, S.Original, AIndex, RenderSize);
   if H = 0 then Exit;
   try
     // Nur sichtbare/benutzte Icons, maximal 256 pro Liste. Die ersten
     // Eintraege gehoeren den Overlays und werden nicht recycelt.
     if S.ReverseMap.Count < MaxCachedIcons then
     begin
-      Result := StoreCenteredIcon(S.PrivateList,-1,H,S.PixelSize,S.IconHeight,S.CellHeight);
+      Result := StoreCenteredIcon(S.PrivateList,-1,H,S.PixelSize,S.IconHeight,S.CellHeight,ContentSize);
       if Result >= 0 then
       begin
         while S.ReverseMap.Count <= Result do S.ReverseMap.Add(-1);
@@ -814,7 +856,7 @@ begin
     begin
       Slot := EnsureRange(S.NextRecycle,S.FirstDynamicIndex,S.ReverseMap.Count-1);
       OldIndex := S.ReverseMap[Slot];
-      Result := StoreCenteredIcon(S.PrivateList,Slot,H,S.PixelSize,S.IconHeight,S.CellHeight);
+      Result := StoreCenteredIcon(S.PrivateList,Slot,H,S.PixelSize,S.IconHeight,S.CellHeight,ContentSize);
       if Result >= 0 then
       begin
         S.IndexMap.Remove(OldIndex);
@@ -854,6 +896,8 @@ begin
   if S.PrivateList <> 0 then ImageList_Destroy(S.PrivateList);
   S.PrivateList := 0;
   S.Source := nil;
+  S.CompactFolderIndex := -1;
+  S.CompactOpenFolderIndex := -1;
   S.IndexMap.Clear;
   S.ReverseMap.Clear;
   S.FirstDynamicIndex := 0;
@@ -868,7 +912,7 @@ end;
 
 procedure RefreshShellIcons(Wnd: HWND; S: TShellIconState);
 var OriginalCOM: IFPImageList; X,Y,DPI,I,Index,Mapped: Integer;
-    Info: TSHFileInfo; ShellDefault: HIMAGELIST;
+    Info: TSHFileInfo; ShellDefault, OpenFolderList: HIMAGELIST;
 begin
   if S.Busy then Exit;
   S.Pending := False;
@@ -892,15 +936,32 @@ begin
       S.IconHeight := S.PixelSize;
     end;
     S.CellHeight := PaddedIconHeight(Wnd,S.IconHeight,S.Extra,DPI);
-    if (S.Extra = 0) and (X = S.PixelSize) and (Y = S.IconHeight) then Exit;
-    OriginalCOM := nil;
-    FPQueryImageList(S.Original, FP_IID_ImageList, OriginalCOM);
+    if (S.LogicalSize <> 24) and (S.Extra = 0) and
+       (X = S.PixelSize) and (Y = S.IconHeight) then Exit;
     // Nur bei bekannter Original-Systembildliste die groessere Shell-
     // Quelle verwenden; bei fremden LMD-Listen zwingend Originalindizes.
     FillChar(Info,SizeOf(Info),0);
     ShellDefault := HIMAGELIST(SHGetFileInfo(PChar('folder'),
       FILE_ATTRIBUTE_DIRECTORY,Info,SizeOf(Info),
       SHGFI_SYSICONINDEX or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES));
+    // Diese Indizes gelten nur fuer die verifizierte Systembildliste.
+    // Andere (Datei-, Spezialordner- und Overlay-)Symbole bleiben wie bisher.
+    // Keine Pfad-/Attributabfrage fuer einzelne sichtbare Dateien/Ordner.
+    if (S.LogicalSize = 24) and (S.Original = ShellDefault) then
+    begin
+      S.CompactFolderIndex := Info.iIcon;
+      FillChar(Info,SizeOf(Info),0);
+      OpenFolderList := HIMAGELIST(SHGetFileInfo(PChar('folder'),
+        FILE_ATTRIBUTE_DIRECTORY,Info,SizeOf(Info),
+        SHGFI_SYSICONINDEX or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES or SHGFI_OPENICON));
+      if OpenFolderList = S.Original then
+        S.CompactOpenFolderIndex := Info.iIcon;
+    end;
+    if (S.Extra = 0) and (S.CompactFolderIndex < 0) and
+       (S.CompactOpenFolderIndex < 0) and (X = S.PixelSize) and
+       (Y = S.IconHeight) then Exit;
+    OriginalCOM := nil;
+    FPQueryImageList(S.Original, FP_IID_ImageList, OriginalCOM);
     if S.Original = ShellDefault then
     begin
       // Falls der optionale ComCtl32-Export fehlt, die bekannte
@@ -911,8 +972,10 @@ begin
       else S.Source := BestShellImageList(S.PixelSize);
     end
     else S.Source := OriginalCOM;
-    if (S.Extra = 0) and Assigned(S.Source) and (S.Original = ShellDefault) and
-       (S.Source.GetIconSize(X,Y) >= 0) and (X = S.PixelSize) and (Y = S.PixelSize) then
+    if (S.Extra = 0) and (S.CompactFolderIndex < 0) and
+       (S.CompactOpenFolderIndex < 0) and Assigned(S.Source) and
+       (S.Original = ShellDefault) and (S.Source.GetIconSize(X,Y) >= 0) and
+       (X = S.PixelSize) and (Y = S.PixelSize) then
     begin
       // Exakt passende Systemgroesse: native Zeichnung ohne eigenen Cache.
       S.Display := HIMAGELIST(Pointer(S.Source));
@@ -1033,7 +1096,7 @@ var Data: NativeUInt; S: TShellIconState;
 begin
   if AWnd = 0 then Exit;
   ASize := NormalizeFileIconSize(ASize);
-  AExtra := EnsureRange(AExtra,0,10);
+  AExtra := EnsureRange(AExtra,-1,10);
   Data := 0;
   if SortGetSubclass(AWnd,ShellIconProc,ShellIconSubclassID,Data) then
   begin
@@ -1100,7 +1163,7 @@ end;
 
 procedure TFreePDFZipList.SetExtraRowSpacing(AValue: Integer);
 begin
-  FExtraRowSpacing := EnsureRange(AValue,0,10);
+  FExtraRowSpacing := EnsureRange(AValue,-1,10);
   UpdateIconSize;
 end;
 
@@ -2767,10 +2830,19 @@ end;
 function TFreePDFZipList.IconFor(const E: TEntry): Integer;
 var K,N: string; Info: TSHFileInfo; Attr: DWORD;
     Source: IFPImageList; H: HICON; SystemList: HIMAGELIST;
+    ContentSize, RenderSize: Integer;
 begin
   if E.Folder then begin K := '<folder>'; N := 'folder'; Attr := FILE_ATTRIBUTE_DIRECTORY; end
   else begin K := LowerCase(ExtractFileExt(E.Name)); N := 'file'+K; Attr := FILE_ATTRIBUTE_NORMAL; end;
   if IconCache.TryGetValue(K,Result) then Exit;
+  ContentSize := 0;
+  RenderSize := Images.Width;
+  if E.Folder and (FIconLogicalSize = 24) then
+  begin
+    ContentSize := CompactFolderPixels(FIconLogicalSize,Images.Width);
+    RenderSize := ContentSize;
+  end;
+  RenderSize := Min(RenderSize,Images.Height);
   Result := -1; FillChar(Info,SizeOf(Info),0);
   if FIconLogicalSize > 16 then
   begin
@@ -2782,9 +2854,9 @@ begin
       Source := nil;
       if Assigned(FArchiveIconSource) then
         FArchiveIconSource.QueryInterface(FP_IID_ImageList,Source);
-      H := ScaledListIcon(Source,SystemList,Info.iIcon,Images.Width);
+      H := ScaledListIcon(Source,SystemList,Info.iIcon,RenderSize);
       if H <> 0 then
-        try Result := StoreCenteredIcon(Images.Handle,-1,H,Images.Width,Images.Width,Images.Height);
+        try Result := StoreCenteredIcon(Images.Handle,-1,H,Images.Width,Images.Width,Images.Height,ContentSize);
         finally DestroyIcon(H); end;
     end;
   end;
@@ -2793,7 +2865,7 @@ begin
     FillChar(Info,SizeOf(Info),0);
     if SHGetFileInfo(PChar(N),Attr,Info,SizeOf(Info),
        SHGFI_ICON or SHGFI_SMALLICON or SHGFI_USEFILEATTRIBUTES) <> 0 then
-      try Result := StoreCenteredIcon(Images.Handle,-1,Info.hIcon,Images.Width,Images.Width,Images.Height);
+      try Result := StoreCenteredIcon(Images.Handle,-1,Info.hIcon,Images.Width,Images.Width,Images.Height,ContentSize);
       finally if Info.hIcon <> 0 then DestroyIcon(Info.hIcon); end;
   end;
   IconCache.AddOrSetValue(K,Result);

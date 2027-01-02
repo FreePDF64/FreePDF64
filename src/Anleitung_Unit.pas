@@ -390,6 +390,7 @@ begin
     'Umschalt+F3|Vorheriger Treffer.' + #10 +
     'Esc|Suchbegriff löschen und zum Memo zurückkehren; bei leerem Suchfeld die Vorschau schließen.' + #10 +
     'Optionen > Schriftarten|Drei Schriftgruppen mit Vorschau und portabler Speicherung: Dateiliste (auch ZIP), Hauptfenster (inkl. Laufwerksleisten, Registerkarten, Funktionstasten und Statuszeilen) und Dialogfenster (8 bis 10 pt). Die Favoriten verwenden die Windows-Menüschrift; für die History ist die Schriftquelle wählbar.' + #10 +
+    'Zusatzabstand|Der vertikale Zeilenabstand in beiden Dateifenstern (auch Archive) ist von -1 bis 10 logischen Pixeln einstellbar (-1 = kompakter, 0 = Standard). Bei -1 können Symbole geringfügig proportional verkleinert werden.' + #10 +
     'Strg+Mausrad|Schriftgröße im Memo ändern (8 bis 32 pt), auch bei Fokus im Suchfeld. Die neue Schriftgröße wird automatisch in der FreePDF64.ini gespeichert.' + #10 +
     'Bild hoch / Bild runter|Im Memo seitenweise blättern, auch bei Fokus im Suchfeld.' + #10 +
     'Pos1 / Ende|Bei Fokus im Memo oder im leeren Suchfeld zum Textanfang bzw. Textende springen.' + #10 +
