@@ -5001,7 +5001,7 @@ procedure TFreePDF64_Form.AbfrageaufeinneuesUpdate1Click(Sender: TObject);
 var
   Datum: String;
 begin
-  Datum := '01.01.2027';
+  Datum := '02.01.2027';
   Delete(Datum, 11, 9); // Entfernt die letzten 9 Zeichen
   if MessageDlgCenter('Aktuell genutzt wird:' + ' Version ' +
     LMDVersionInfo1.ProductVersion + ' - 64 bit (' + Datum + ')' +
@@ -10886,8 +10886,13 @@ var
   Paths: TStringList;
   I: Integer;
   P, A, E: string;
+  Permanent: Boolean;
 begin
   if TransferUIActive then Exit;
+  // Nur der direkte Klick auf den Button wertet Umschalt aus.
+  // Tastatur- und Menübefehle behalten ihre eigene Löschlogik.
+  Permanent := (Sender = Btn_Delete) and (GetKeyState(VK_SHIFT) < 0) and
+    (GetKeyState(VK_CONTROL) >= 0) and (GetKeyState(VK_MENU) >= 0);
   if (FActiveListSide in [1,2]) and Assigned(FZipViews[FActiveListSide]) then
   begin ZipModify(False); Exit; end;
   if (Assigned(FZipViews[1]) or Assigned(FZipViews[2])) and
@@ -10933,7 +10938,7 @@ begin
     Exit;
   end;
 
-  DeleteFileSelection(Liste, False);
+  DeleteFileSelection(Liste, Permanent);
 end;
 
 procedure TFreePDF64_Form.Btn_DeleteMouseDown(Sender: TObject;
@@ -16483,6 +16488,49 @@ begin
           ToggleFavoritePopup(Side);
         Exit;
       end;
+    end;
+  end;
+  // Umschalt+F8 / Umschalt+Entf vor LMD und VCL abfangen.
+  // Nur Einträge der tatsächlich fokussierten Dateiliste löschen.
+  if (Msg.message = WM_KEYDOWN) and (Msg.wParam in [VK_F8, VK_DELETE]) and
+     FormLoaded and (Screen.ActiveForm = Self) and (Application.ModalLevel = 0) and
+     (KeyDataToShiftState(LongInt(Msg.lParam)) * [ssShift, ssCtrl, ssAlt] = [ssShift]) and
+     not FFolderTabBusy and not FHistoryMenuActive and not FDriveMenuActive and
+     not StartBoxHasFocus and not MemoSearchOwnsFocus then
+  begin
+    Side := 0;
+    for PartialIndex := 1 to 2 do
+    begin
+      V := FZipViews[PartialIndex];
+      if Assigned(V) then
+      begin
+        if V.Showing and V.ListView.HandleAllocated and
+           (Msg.hwnd = V.ListView.Handle) and V.ListView.Focused then
+          Side := PartialIndex;
+      end
+      else
+      begin
+        if PartialIndex = 1 then TargetList := LMDShellList1
+        else TargetList := LMDShellList2;
+        if TargetList.HandleAllocated and (Msg.hwnd = TargetList.Handle) and
+           TargetList.Focused and not TLMDShellList(TargetList).IsEditing then
+          Side := PartialIndex;
+      end;
+      if Side <> 0 then Break;
+    end;
+    if Side <> 0 then
+    begin
+      Handled := True;
+      // Kein zweiter Löschvorgang durch automatische Tastenwiederholung.
+      if ((NativeUInt(Msg.lParam) and $40000000) = 0) and
+         not FNetworkView[Side] then
+      begin
+        FActiveListSide := Side;
+        if Assigned(FZipViews[Side]) then ZipModify(False)
+        else if Side = 1 then DeleteFileSelection(LMDShellList1, True)
+        else DeleteFileSelection(LMDShellList2, True);
+      end;
+      Exit;
     end;
   end;
   // Alt+Enter vor LMD und der VCL-Menüverarbeitung abfangen.
@@ -28262,7 +28310,7 @@ end;
 
 procedure TFreePDF64_Form.Loeschen1Click(Sender: TObject);
 begin
-  Btn_Delete.Click;
+  Btn_DeleteClick(Self);
 end;
 
 procedure TFreePDF64_Form.LogBtMouseDown(Sender: TObject; Button: TMouseButton;

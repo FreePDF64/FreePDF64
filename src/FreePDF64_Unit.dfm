@@ -642,6 +642,9 @@
       Top = 1
       Width = 120
       Height = 24
+      Hint = 
+        'Klick: In den Papierkorb (sofern verf'#252'gbar)'#13#10'Umschalt+Klick: End' +
+        'g'#252'ltig l'#246'schen'#13#10'ZIP: immer endg'#252'ltig l'#246'schen'
       Align = alLeft
       BiDiMode = bdLeftToRight
       Caption = 'F8 L'#246'schen'

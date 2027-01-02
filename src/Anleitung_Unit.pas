@@ -343,6 +343,7 @@ begin
     'F7|Neuer Ordner.' + #10 +
     'F8 / Entf|In den Papierkorb löschen, sofern verfügbar. Andernfalls warnt Windows vor endgültigem Löschen.' + #10 +
     'Umschalt+F8 / Umschalt+Entf|Nach Sicherheitsabfrage endgültig löschen (ohne Papierkorb).' + #10 +
+    'Umschalt+Klick auf Löschen|Ausgewählte Dateien und Ordner nach Sicherheitsabfrage endgültig löschen.' + #10 +
     '@Weitere Befehle' + #10 +
     'Alt+Eingabetaste|Windows-Eigenschaften der Datei oder des Ordners anzeigen (nicht im ZIP-Archiv).' + #10 +
     'F9|Datei- oder Ordnerinformationen.');
@@ -359,6 +360,7 @@ begin
     'Umschalt+Pfeil hoch/runter|Verlassene Einträge markieren oder entmarkieren (wie in normalen Dateifenstern).' + #10 +
     'F7|Neuen Ordner erstellen (nur ZIP).' + #10 +
     'F8 / Entf / Umschalt+F8 / Umschalt+Entf|Markierte Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
+    'Löschen-Button (auch mit Umschalt)|Archiveinträge nach Bestätigung endgültig löschen (nur ZIP).' + #10 +
     'Rücktaste / .. öffnen|Eine Ebene nach oben wechseln. Auf der obersten Ebene eines inneren Archivs zum übergeordneten Archiv zurückkehren.' + #10 +
     'GZ, TGZ, TAR und TAR.GZ sind schreibgeschützt. Öffnen, Vorschau, Kopieren und Entpacken sind möglich. Verknüpfungen und nicht Windows-kompatible Pfade werden nicht übernommen.' + #10 +
     '@Verschachtelte Archive' + #10 +
